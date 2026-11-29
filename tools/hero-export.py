@@ -107,24 +107,27 @@ for name, strip in frames.items():
 
 # The desktop shortcut's icon, mascot/agent-panel.ico, at the sizes Windows asks for. Its pose is the idle glance
 # (idle-4): facing the viewer, symmetric, smiling, it reads better small than the rest pose, whose turned head and
-# tilted cap leave a lopsided blob. Up to 48 px (the desktop's size at 100 %) the whole figure's face is a few
-# pixels, so these sizes show a bust: a square as wide as the head and cap (the widest rows of the drawing's top
-# ICON_HEAD) plus ICON_PAD, its bottom edge on ICON_CUT, the row just above the white gloves (measured), so the
-# shirt runs off the edge and no glove shows as a stray white fleck; the air left above the cap stays. From 64 px
-# up, the whole figure in a square standing on its feet. Each size is one Lanczos pass from the 512 px source.
+# tilted cap leave a lopsided blob. Up to 48 px (the desktop's size at 100 %, and every size the tray draws without
+# a 5h figure) the whole figure's face is a few pixels, so these sizes show the head filling the square: from
+# ICON_TOP_PAD above the cap's top down to ICON_CUT, the row just under the chin (measured), centred on the head and
+# cap (the widest rows of the drawing's top ICON_HEAD). That square is narrower than the cap's brim, so only the
+# brim's outermost tips and the hair's sides run off the edges; the cap's dome, its FA and the face stay whole.
+# From 64 px up, the whole figure in a square standing on its feet. Each size is one Lanczos pass from the 512 px
+# source.
 ICON_POSE = "idle-4.png"
 ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 ICON_BUST_UP_TO = 48
 ICON_HEAD = 0.62  # share of the drawing's height, from its top, that holds the head and cap
-ICON_CUT = 360
-ICON_PAD = 2      # source px
+ICON_CUT = 354
+ICON_TOP_PAD = 4  # source px of air above the cap
+ICON_PAD = 2      # source px round the whole figure
 a = load(ICON_POSE)
 ys, xs = np.where(ink(a).any(1))[0], np.where(ink(a).any(0))[0]
 head = np.where(ink(a)[ys[0]:ys[0] + int(ICON_HEAD * (ys[-1] - ys[0]))].any(0))[0]
-side = head[-1] - head[0] + 1 + 2 * ICON_PAD
+side = ICON_CUT - (ys[0] - ICON_TOP_PAD)
 cx = (head[0] + head[-1] + 1) / 2
-if ICON_CUT - side > ys[0]:
-    raise SystemExit("the icon's bust cuts into the cap")
+if side < 0.8 * (head[-1] - head[0] + 1):
+    raise SystemExit("the icon's head square cuts more than the brim's tips")
 bust = (cx - side / 2, ICON_CUT - side, cx + side / 2, ICON_CUT)
 side = max(xs[-1] - xs[0], ys[-1] - ys[0]) + 1 + 2 * ICON_PAD
 cx = (xs[0] + xs[-1] + 1) / 2

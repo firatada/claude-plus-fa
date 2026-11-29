@@ -2765,11 +2765,11 @@ def usage_image(pct, n):
     text = "!" if pct >= 100 else str(pct)
     im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, n - 1, n - 1), radius=max(2, n // 5), fill=bg)
-    for px in range(n * 2, 4, -1):  # the largest size that leaves 1 px each side and 2 px above and below
+    d.rounded_rectangle((0, 0, n - 1, n - 1), radius=max(2, n // 7), fill=bg)  # the whole slot, corners barely round
+    for px in range(n * 2, 4, -1):  # the largest size that leaves 1 px of tile round the text
         f = tray_font(px)
         l, t, r, b = d.textbbox((0, 0), text, font=f)
-        if r - l <= n - 2 and b - t <= n - 4:
+        if r - l <= n - 2 and b - t <= n - 2:
             break
     d.text(((n - (r - l)) / 2 - l, (n - (b - t)) / 2 - t), text, font=f, fill=ink)
     return im
