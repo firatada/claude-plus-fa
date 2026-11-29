@@ -25,7 +25,8 @@ NAMES = ("local", "CACHE_LEAD", "CACHE_LOOK", "USAGE_LINE", "KEEPALIVE_LEAD", "K
          "KEEPALIVE_WAIT", "KEEPALIVE_TEXT", "stretch_rec", "cache_base", "keepalive_fits", "keepalive_due",
          "cache_stage", "cache_view", "cache_rings", "keepalive_on", "keepalive_argv", "k_tokens", "keepalive_outcome",
          "keepalive_forks", "keepalive_load", "keepalive_save", "keepalive_log", "append_log", "cache_of", "running",
-         "KEEPALIVE_COMPACT_AT", "COMPACT_LINE", "idle_compaction_on")
+         "KEEPALIVE_COMPACT_AT", "COMPACT_LINE", "idle_compaction_on", "KEEPALIVE_FORK", "chrome_default", "chrome_on",
+         "command_line")
 T0 = 1_800_000_000.0
 MIN = 60
 
@@ -41,6 +42,7 @@ def panel(tmp):
     ns = {"os": os, "json": json, "re": re, "datetime": datetime, "time": time, "threading": threading,
           "subprocess": subprocess, "shutil": __import__("shutil"), "uuid": uuid, "CREATE_NO_WINDOW": 0x08000000,
           "LOCAL": os.path.join(tmp, "claude-plus.local.json"), "STATE_DIR": state, "CLAUDE": tmp,
+          "CLAUDE_JSON": os.path.join(tmp, ".claude.json"),
           "KEEPALIVE_FILE": os.path.join(state, "keepalive.json"), "KEEPALIVE_LOG": os.path.join(state, "keepalive.log"),
           "KEEPING": set(), "clean_env": lambda: {"X": "1"}, "folder_exists": lambda s: True,
           "alive": lambda pid: True, "is_voice_dir": lambda cwd: False, "is_test_dir": lambda cwd: False}
@@ -347,6 +349,24 @@ class Outcome(unittest.TestCase):
         self.assertEqual(argv[-1], self.p["KEEPALIVE_TEXT"])
         self.assertNotIn("--dangerously-skip-permissions", argv)  # the fork may not run tools unasked
         self.assertNotIn("--model", self.p["keepalive_argv"]("claude.exe", "SID", "FORK", None))
+        self.assertNotIn("--chrome", argv)  # a -p run has Claude in Chrome off unless asked
+        chrome = self.p["keepalive_argv"]("claude.exe", "SID", "FORK", "claude-opus-5-5", True)
+        self.assertEqual(chrome, argv[:-1] + ["--chrome", argv[-1]])  # only the flag added
+
+    def test_chrome_as_the_session_has_it(self):
+        on, path = self.p["chrome_on"], self.p["CLAUDE_JSON"]
+        self.assertFalse(on("claude --resume X --dangerously-skip-permissions"))  # no ~/.claude.json: off
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"claudeInChromeDefaultEnabled": True, "other": 1}, f)
+        self.assertTrue(on("claude --resume X --dangerously-skip-permissions"))  # the default every session gets
+        self.assertTrue(on(""))  # a command line that cannot be read: the default
+        self.assertFalse(on("claude --no-chrome --resume X"))  # the session's own flag wins
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"claudeInChromeDefaultEnabled": False}, f)
+        os.utime(path, (T0, T0))  # a new mtime: read again
+        self.assertFalse(on("claude --resume X"))
+        self.assertTrue(on("claude --chrome --resume X"))
+        self.assertFalse(on("claude --resume X --chromeless"))  # whole words only
 
 
 class FakePopen:
@@ -397,6 +417,8 @@ class Run(unittest.TestCase):
             def push(self):
                 pass
         self.panel = P()
+        self.cmds = []
+        p["command_line"] = lambda pid: self.cmds.append(pid) or "claude --resume s1 --dangerously-skip-permissions"
         self.panel.kept, self.panel.keep_busy = p["keepalive_load"](), False
         self.s = session(path=self.path, tokens=118632, now=T0)
 
@@ -436,7 +458,7 @@ class Run(unittest.TestCase):
         self.answer(31694)
         self.panel.keep_alive(dict(self.s, pid=4242))
         rec = self.p["keepalive_load"]()["s1"]
-        self.assertEqual(rec["missed_pid"], 4242)
+        self.assertEqual((rec["missed_pid"], rec["missed_by"]), (4242, self.p["KEEPALIVE_FORK"]))
         self.assertIn("no more for this session until it is restarted", text(self.p["KEEPALIVE_LOG"]))
         newer = dict(self.s, pid=4242, at=T0 + 70 * MIN)  # the user's next prompt: a new stretch
         self.assertFalse(self.p["keepalive_due"](newer, rec, T0 + 122 * MIN, True))
@@ -447,6 +469,31 @@ class Run(unittest.TestCase):
         self.assertEqual((rec["stretch"], rec["sent"], rec["missed_pid"]), (T0 + 70 * MIN, 1, 4242))
         self.assertIn("refreshed", rec)
         self.assertTrue(self.p["cache_view"](dict(newer, pid=5151), T0 + 125 * MIN, rec, True, True)["kept"]["ok"])
+
+    def test_the_fork_gets_chrome_as_the_session_has_it(self):
+        self.answer(118630)
+        self.panel.keep_alive(dict(self.s, pid=4242))  # no ~/.claude.json: off
+        self.assertNotIn("--chrome", FakePopen.calls[-1][0])
+        self.assertEqual(self.cmds, [4242])  # the session's own process asked
+        self.assertNotIn("Chrome on", text(self.p["KEEPALIVE_LOG"]))
+        with open(self.p["CLAUDE_JSON"], "w", encoding="utf-8") as f:
+            json.dump({"claudeInChromeDefaultEnabled": True}, f)
+        self.panel.keep_alive(dict(self.s, pid=4242))
+        argv = FakePopen.calls[-1][0]
+        self.assertEqual(argv[-2:], ["--chrome", self.p["KEEPALIVE_TEXT"]])
+        self.assertIn("s1 keep-alive 2/3, context 119k, Chrome on: refreshed", text(self.p["KEEPALIVE_LOG"]))
+
+    def test_a_miss_under_an_older_fork_command_no_longer_stops_them(self):
+        os.makedirs(self.p["STATE_DIR"], exist_ok=True)
+        old = {"stretch": T0 - 100 * MIN, "sent": 1, "last": time.time(), "failed": "missed the cache", "missed_pid": 4242}
+        with open(self.p["KEEPALIVE_FILE"], "w", encoding="utf-8") as f:
+            json.dump({"sessions": {"s1": old, "s2": dict(old, missed_by=self.p["KEEPALIVE_FORK"])}, "forks": {}}, f)
+        recs = self.p["keepalive_load"]()
+        self.assertNotIn("missed_pid", recs["s1"])  # recorded before missed_by: an older command
+        self.assertEqual(recs["s2"]["missed_pid"], 4242)  # this command's miss still holds
+        later = dict(self.s, pid=4242)
+        self.assertTrue(self.p["keepalive_due"](later, recs["s1"], T0 + 55 * MIN, True))
+        self.assertFalse(self.p["keepalive_due"](dict(later, id="s2"), recs["s2"], T0 + 55 * MIN, True))
 
     def test_a_run_that_cannot_start_still_counts(self):
         def boom(*a, **k):

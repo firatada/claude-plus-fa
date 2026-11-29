@@ -493,6 +493,9 @@ KEEPALIVE_COMPACT_AT = 200000  # from this context on Claude Code compacts an id
 KEEPALIVE_WAIT = 180   # seconds a keep-alive may run before it is stopped and counted as failed
 KEEPALIVE_TEXT = ("Keep-alive from claude-plus. This is not a task: use no tool, do not continue or check any work. "
                   "Reply with the single word ok.")  # hooks know it by its first words, "Keep-alive from claude-plus"
+KEEPALIVE_FORK = 2     # the fork's command, numbered: a miss recorded under an older one (missed_by) stops no newer one
+                       # (2: Claude in Chrome as the session has it, keepalive_argv())
+CLAUDE_JSON = os.path.join(os.path.expanduser("~"), ".claude.json")  # Claude Code's own settings and state
 KEEPALIVE_FILE = os.path.join(STATE_DIR, "keepalive.json")  # {"sessions": {id: record}, "forks": {id: {...}}}
 KEEPALIVE_LOG = os.path.join(STATE_DIR, "keepalive.log")
 KEEPING = set()        # the forks running now (their session ids): running() leaves them out
@@ -801,7 +804,47 @@ def keepalive_on():
     return local("keepalive") is True
 
 
-def keepalive_argv(exe, sid, fork, model=None):
+def chrome_default(_memo={}):
+    """Claude in Chrome's default for an interactive session: "claudeInChromeDefaultEnabled" in ~/.claude.json, off
+    unless true; read again only when the file changes."""
+    try:
+        key = (CLAUDE_JSON, os.path.getmtime(CLAUDE_JSON))
+    except OSError:
+        return False
+    if key not in _memo:
+        try:
+            with open(CLAUDE_JSON, encoding="utf-8") as f:
+                v = json.load(f)
+            _memo.clear()
+            _memo[key] = isinstance(v, dict) and v.get("claudeInChromeDefaultEnabled") is True
+        except (OSError, ValueError):
+            return False
+    return _memo[key]
+
+
+def command_line(pid):
+    """A process's command line ("" when it cannot be read)."""
+    if not pid:
+        return ""
+    try:
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine" % int(pid)],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=20, creationflags=CREATE_NO_WINDOW)
+        return p.stdout.decode("utf-8", "replace").strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def chrome_on(cmd):
+    """Whether a Claude Code process started with this command line has Claude in Chrome on: --chrome or --no-chrome
+    on it, otherwise chrome_default()."""
+    words = cmd.split()
+    if "--no-chrome" in words:
+        return False
+    return "--chrome" in words or chrome_default()
+
+
+def keepalive_argv(exe, sid, fork, model=None, chrome=False):
     """The keep-alive's command: a headless resume of the session, forked under a new id chosen here (so the other
     features can leave it out before it starts), nothing saved to disk (no transcript; the original is untouched),
     every hook off (prompt hooks, Stop hooks and the context guard never see it), on the session's own model.
@@ -811,11 +854,14 @@ def keepalive_argv(exe, sid, fork, model=None):
     rules) in dontAsk mode refuses each call before it runs, and --max-turns 1 ends the run after one refused round.
     The tool list stays as it is, so the prefix and the cache do too (measured: trials.md, 2026-11-27).
     stream-json (with --verbose, which it needs) carries each reply whole, with the API's own reason for a cache
-    miss (message.diagnostics.cache_miss_reason) that the plain json result leaves out (trials.md, 2026-11-29)."""
+    miss (message.diagnostics.cache_miss_reason) that the plain json result leaves out (trials.md, 2026-11-29).
+    `chrome`: the session has Claude in Chrome on (chrome_on()), so the fork gets --chrome. A -p run has it off by
+    default, and then drops the Chrome tools the session had loaded before a compaction from the tool list; with
+    none of them left the request reads only up to the system prompt ("tools_changed", trials.md, 2026-11-29)."""
     return ([exe, "-p", "--resume", sid, "--fork-session", "--session-id", fork, "--no-session-persistence",
              "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--max-turns", "1",
              "--settings", json.dumps({"disableAllHooks": True, "permissions": {"ask": ["*"]}})]
-            + (["--model", model] if model else []) + [KEEPALIVE_TEXT])
+            + (["--model", model] if model else []) + (["--chrome"] if chrome else []) + [KEEPALIVE_TEXT])
 
 
 def k_tokens(n):
@@ -877,13 +923,19 @@ def keepalive_forks():
 
 def keepalive_load():
     """The keep-alive records by session id from KEEPALIVE_FILE ({} when missing or unreadable), so a restart of the
-    panel neither forgets how many were sent nor sends them again."""
+    panel neither forgets how many were sent nor sends them again. A miss recorded under an older fork command
+    (`missed_by` not KEEPALIVE_FORK) no longer stops keep-alives for its session."""
     try:
         with open(KEEPALIVE_FILE, encoding="utf-8") as f:
             v = json.load(f).get("sessions")
-        return v if isinstance(v, dict) else {}
     except (OSError, ValueError, AttributeError):
         return {}
+    if not isinstance(v, dict):
+        return {}
+    for r in v.values():
+        if isinstance(r, dict) and r.get("missed_pid") and r.get("missed_by") != KEEPALIVE_FORK:
+            r.pop("missed_pid")
+    return v
 
 
 def keepalive_save(recs, forks):
@@ -4923,9 +4975,9 @@ class Panel:
         sid, fork, t0 = s["id"], str(uuid.uuid4()), time.time()
         old = self.kept.get(sid) or {}
         rec = dict(stretch_rec(s, old) or {"stretch": s["at"], "sent": 0})
-        if old.get("missed_pid"):
-            rec["missed_pid"] = old["missed_pid"]  # a miss outlives its stretch: see keepalive_fits()
-        tokens, code, out, errs = (s.get("cache") or {}).get("tokens"), None, b"", b""
+        if old.get("missed_pid"):  # a miss outlives its stretch: see keepalive_fits()
+            rec["missed_pid"], rec["missed_by"] = old["missed_pid"], old.get("missed_by")
+        tokens, code, out, errs, chrome = (s.get("cache") or {}).get("tokens"), None, b"", b"", False
         try:
             st = os.stat(s["path"])
             c = cache_of(s["path"], st.st_size)
@@ -4934,7 +4986,8 @@ class Panel:
             cwd = s["cwd"].replace("/", "\\") if s["cwd"].startswith("//") else s["cwd"]
             KEEPING.add(fork)
             self.kept = keepalive_save(self.kept, {fork: {"session": sid, "at": t0}})
-            p = subprocess.Popen(keepalive_argv(exe, sid, fork, c.get("model")), cwd=cwd, env=clean_env(),
+            chrome = chrome_on(command_line(s.get("pid")))  # the fork's tool list as the session's (keepalive_argv())
+            p = subprocess.Popen(keepalive_argv(exe, sid, fork, c.get("model"), chrome), cwd=cwd, env=clean_env(),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  creationflags=CREATE_NO_WINDOW)
             try:
@@ -4956,12 +5009,14 @@ class Panel:
         else:
             rec["failed"] = why
             if why.startswith("missed the cache") and s.get("pid"):
-                rec["missed_pid"] = s["pid"]  # none again in this Claude Code process (keepalive_fits())
+                rec["missed_pid"], rec["missed_by"] = s["pid"], KEEPALIVE_FORK  # none again in this process
+                # (keepalive_fits()), until a newer fork command
         self.kept[sid] = rec
         KEEPING.discard(fork)
         self.kept = keepalive_save(self.kept, {})
         self.keep_busy = False
-        keepalive_log(sid[:8], "keep-alive %d/%d, context %s:" % (rec["sent"], KEEPALIVE_MAX, k_tokens(tokens or 0)),
+        keepalive_log(sid[:8], "keep-alive %d/%d, context %s%s:" % (rec["sent"], KEEPALIVE_MAX, k_tokens(tokens or 0),
+                                                                   ", Chrome on" if chrome else ""),
                       ("refreshed (read %s, wrote %s, reply %r, %.1f s)" % (
                           k_tokens(nums["read"]), k_tokens(nums["wrote"]), nums["reply"], secs)) if good else
                       ("not refreshed, %s (%.1f s); %s" % (why, secs, "no more for this session until it is restarted"
