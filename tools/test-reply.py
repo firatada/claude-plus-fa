@@ -445,6 +445,81 @@ class Sent(unittest.TestCase):
         self.assertEqual(load_quote_reply().parse(out, set(range(10))), ([], [], False))
 
 
+class Whole(unittest.TestCase):
+    """The whole reply answered (the bottom bar's "Answer the whole reply" box, key "<message id>#whole"): kept as any
+    answer, sent last of all after its reply's quoted text, under the "I read your reply" heading even alone."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def panel(self):
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        return p
+
+    def test_kept_across_restarts_and_while_its_reply_is_shown(self):
+        path = os.path.join(self.dir, "drafts.json")
+        ar.Drafts(path).put("s1", "m1#whole", "", "Ship it all.", now=100)
+        d = ar.Drafts(path)  # a restart
+        self.assertEqual(d.get("s1")["m1#whole"]["text"], "Ship it all.")
+        self.assertFalse(d.expire("s1", 200, shown={"m1"}))  # a newer prompt, the reply still shown (pinned)
+        self.assertIn("m1#whole", d.get("s1"))
+        self.assertTrue(d.expire("s1", 200, shown=set()))  # its reply no longer shown: it goes as any answer
+        self.assertEqual(d.get("s1"), {})
+
+    def test_sent_last_of_all_after_the_last_quoted_line_and_its_answer(self):
+        self.assertEqual(ar.span_of("whole"), ar.WHOLE)
+        self.assertEqual((ar.span_of("3-6"), ar.span_of("3"), ar.span_of("")), (4, 0, 0))
+        out = ar.format_answered_replies([(PLAN, "17:42", [(-1, "", "Ship it all.", ar.WHOLE)] + PLAN_ANSWERS +
+                                           [(12, "Reply with :1 yes or :2 no if you like.", "no")])])
+        self.assertTrue(out.endswith('> Reply with :1 yes or :2 no if you like.\n\nMy answer to "Reply with `:1` yes or `:2` '
+                                     'no if you like.": no\n\nMy answer to your whole reply of 17:42, as a whole: Ship it all.'), out[-300:])
+        self.assertEqual(out.count("as a whole"), 1)
+        self.assertEqual(ar.answer_block("A", "", [(-1, "", "a :3 note", ar.WHOLE)]).split("\n")[-1],
+                         "My answer to your whole reply, as a whole: a `:3` note")  # no marker for quote-reply.py
+
+    def test_only_the_whole_answer_comes_under_the_i_read_your_reply_heading(self):
+        out = ar.format_answered_replies([(PLAN, "17:42", [(-1, "", "Fine by me.", ar.WHOLE)])])
+        head = PLAN_SENT.split("\n")[0]
+        self.assertTrue(out.startswith(head + "\n\n> Here is the plan for the release.\n>\n> 1. **Pricing:**"), out[:300])
+        self.assertTrue(out.endswith("> Reply with :1 yes or :2 no if you like.\n\nMy answer to your whole reply of 17:42, as a whole: Fine by me."))
+        self.assertNotIn("Your reply of", out)
+        self.assertEqual(ar.format_answered_replies([(PLAN, "17:42", [(-1, "", "  ", ar.WHOLE)])]), "")  # emptied
+        self.assertEqual(load_quote_reply().parse(out, {1, 2}), ([], [], False))
+
+    def test_the_panel_sends_it_last_with_its_pictures_numbered_in_reading_order(self):
+        p = self.panel()
+        p.seen("s1", "m1", "First?\n\nSecond?", ar.time.mktime((2026, 11, 29, 9, 5, 0, 0, 0, -1)))
+        tok = "\ue000%s\ue001"
+        answers = [{"key": "m1#0", "passage": "First?", "text": "see " + tok % r"C:\x\a.png", "line": 0},
+                   {"key": "m1#whole", "passage": "", "line": -1,
+                    "text": "and " + tok % r"C:\x\b.png" + " with " + tok % r"C:\x\notes.txt"}]
+        when = ar.when_of(p.reply_seen[("s1", "m1")][1])
+        out = p.reply_text("s1", answers)
+        self.assertIn('My answer to "First?": see [Image 1]\n[Image 1: C:\\x\\a.png]\n\n> Second?', out)
+        self.assertIn("My answer to your whole reply of %s, as a whole: and [Image 2] with [File 1]\n"
+                      "[Image 2: C:\\x\\b.png]\n[File 1: C:\\x\\notes.txt]\n\nC:\\x\\a.png\nC:\\x\\b.png" % when, out)
+        self.assertTrue(out.endswith("C:\\x\\a.png\nC:\\x\\b.png"))  # the pictures' paths, for Claude Code to attach
+        # Send to Session: each picture pasted alone at its place, the whole answer's last
+        pieces = ar.send_pieces(p.reply_text("s1", answers, split=True))
+        self.assertEqual([x for x in pieces if x.startswith("C:")], ["C:\\x\\a.png", "C:\\x\\b.png"])
+        self.assertTrue(pieces[-1].startswith(" with [File 1]\n[File 1: C:\\x\\notes.txt]"), pieces[-1])
+        self.assertTrue(pieces[-3].endswith("My answer to your whole reply of %s, as a whole: and " % when), pieces[-3])
+
+    def test_several_replies_each_whole_answer_after_its_own_quoted_text(self):
+        p = self.panel()
+        p.seen("s1", "m1", "One.", None)
+        p.seen("s1", "m2", "Two.\n\nMore.", None)
+        out = p.reply_text("s1", [{"key": "m1#whole", "passage": "", "text": "w1", "line": -1},
+                                  {"key": "m2#0", "passage": "Two.", "text": "a2", "line": 0},
+                                  {"key": "m2#whole", "passage": "", "text": "w2", "line": -1}])
+        head = ar.HEAD % "your reply"
+        self.assertEqual(out, head + "\n\n> One.\n\nMy answer to your whole reply, as a whole: w1\n\n" + head +
+                         '\n\n> Two.\n\nMy answer to "Two.": a2\n\n> More.\n\nMy answer to your whole reply, as a whole: w2')
+
+
 def load_quote_reply():
     spec = importlib.util.spec_from_file_location("qr", os.path.join(ROOT, "quote-reply.py"))
     qr = importlib.util.module_from_spec(spec)
@@ -705,6 +780,12 @@ out.areaClip = {area: areaClip("m1#1-3", RC, {"m1#1-3": {text: "Onaylıyorum"}, 
 // the page's copy of the answers after the store expired some: kept when stored, or while its reply is shown
 out.kept = Object.keys(keptAnswers({"pin#0": {}, "pin#1-3": {}, "cur#2": {}, "old#0": {}, "gone#0": {}},
   {"pin#0": {}, "pin#1-3": {}}, new Set(["cur"]))).sort();
+// the whole reply's answer: after everything in its reply, before the next reply's; counted with the others
+const wa = {"m2#whole": {text: "w2"}, "m1#whole": {text: "w1"}, "m1#0": {text: "a"}, "m2#0": {text: "b"}, "pin#whole": {text: "other chip"}};
+const ws = {"m1#0": "A", "m2#0": "B", "m1#whole": "", "m2#whole": ""};
+out.wholeSend = sendList(wa, ws, ["m1#0", "m1#whole", "m2#0", "m2#whole"], {"m1#0": 0, "m2#0": 0}).map(a => [a.key, a.passage, a.line]);
+out.wholeCount = sendList(wa, ws, []).length;
+out.wholeKept = Object.keys(keptAnswers({"m1#whole": {}, "old#whole": {}}, {}, new Set(["m1"])));
 console.log(JSON.stringify(out));
 """
 
@@ -827,6 +908,11 @@ class Markdown(unittest.TestCase):
 
     def test_each_block_names_its_last_line_where_its_answer_goes(self):
         self.assertEqual(self.md["planEnds"], PLAN_ENDS)
+
+    def test_the_whole_answer_goes_after_its_replys_blocks_and_is_counted(self):
+        self.assertEqual(self.md["wholeSend"], [["m1#0", "A", 0], ["m1#whole", "", -1], ["m2#0", "B", 0], ["m2#whole", "", -1]])
+        self.assertEqual(self.md["wholeCount"], 4)  # the one under another chip waits
+        self.assertEqual(self.md["wholeKept"], ["m1#whole"])
 
     def test_updates_wait_for_a_box_only_while_its_window_has_the_keyboard(self):
         # a box in a window behind the terminal (it keeps the focus) holds nothing: the tab follows the terminal in
@@ -1514,7 +1600,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.o["boxesAfterPara"], 1)  # a click elsewhere in the paragraph still opens its box
 
     def test_answer_boxes_have_no_spell_check(self):
-        self.assertEqual(self.o["spell"], [[False, "off", "off"]])
+        self.assertEqual(self.o["spell"], [[False, "off", "off"]] * 2)  # the paragraph's box and the whole reply's
         self.assertTrue(self.o["spellArea"])
 
     def test_a_missing_file_shows_one_short_note_at_its_link(self):
@@ -1558,7 +1644,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   });
   const els = ["m1#1", "m1#2", "m2#0"].map(k => document.querySelector(`.reply[data-id="${k.split("#")[0]}"] [data-n="${k.split("#")[1]}"]`).getBoundingClientRect());
   const top = Math.min(...els.map(q => q.top)), right = Math.max(...els.map(q => q.right)), nq = nt.getBoundingClientRect();
-  o.released = {shown: !area.hidden, tinted: tinted(), boxes: document.querySelectorAll(".ansrow").length, frames: document.querySelectorAll(".agroup").length,
+  o.released = {shown: !area.hidden, tinted: tinted(), boxes: document.querySelectorAll("#replies .ansrow").length, frames: document.querySelectorAll(".agroup").length,
     sel: getSelection().toString(), copied: (T.area || []).slice(),
     note: {shown: !nt.hidden, text: nt.textContent, button: nt.tagName === "BUTTON" || nt.classList.contains("b"),
       onEdge: Math.abs(nq.top + nq.height / 2 - (top - 4)) <= 1, atRight: nq.right <= right + 10 && nq.right >= right - 20}};
@@ -1568,7 +1654,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const n1 = T.area.length;
   await drag(body, box("#body").left + 4, tbl.top + 2, 300, tbl.bottom, () =>
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})));
-  o.esc = [area.hidden, nt.hidden, tinted().length, T.area.length - n1, document.querySelectorAll(".ansrow").length];
+  o.esc = [area.hidden, nt.hidden, tinted().length, T.area.length - n1, document.querySelectorAll("#replies .ansrow").length];
   // one block alone: its own box, no frame, still copied, no rectangle left
   await drag(body, box("#body").left + 4, tbl.top + 2, 300, tbl.bottom);
   o.lone = [document.activeElement.closest(".ansrow") && document.activeElement.closest(".ansrow").dataset.for, document.querySelectorAll(".agroup").length,
@@ -1578,12 +1664,12 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   ev(p1, "pointerdown", q.left + 3, q.top + q.height / 2); document.activeElement.blur();  // what a real press does
   ev(p1, "pointerup", q.left + 3, q.top + q.height / 2); ev(p1, "click", q.left + 3, q.top + q.height / 2);
   await later(20);
-  o.click = [...document.querySelectorAll(".ansrow")].map(r => r.dataset.for);
+  o.click = [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
   document.activeElement.blur();
-  const t = document.querySelector("#replies .reply:nth-child(2) .para"), tq = t.getBoundingClientRect(), n0 = document.querySelectorAll(".ansrow").length;
+  const t = document.querySelector("#replies .reply:nth-child(2) .para"), tq = t.getBoundingClientRect(), n0 = document.querySelectorAll("#replies .ansrow").length;
   const nCopies = T.area.length;
   await drag(t, tq.left + 2, tq.top + tq.height / 2, tq.left + 60, tq.top + tq.height / 2);
-  o.textDrag = [area.hidden, [...document.querySelectorAll(".ansrow")].length - n0, T.area.slice(nCopies),
+  o.textDrag = [area.hidden, [...document.querySelectorAll("#replies .ansrow")].length - n0, T.area.slice(nCopies),
     document.activeElement.closest(".ansrow") && document.activeElement.closest(".ansrow").dataset.for];
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
@@ -1907,7 +1993,7 @@ addEventListener("error", e => errs.push(e.message));
   ev(body, "pointerup", 400, y1); ev(body, "mouseup", 400, y1); ev(body, "click", 400, y1);
   await later(30);
   const t = document.activeElement;
-  o.second = [t.closest(".ansrow") && t.closest(".ansrow").dataset.for, frame(), document.querySelectorAll(".ansrow").length, t.selectionStart,
+  o.second = [t.closest(".ansrow") && t.closest(".ansrow").dataset.for, frame(), document.querySelectorAll("#replies .ansrow").length, t.selectionStart,
     document.querySelectorAll(".agroup .agroup").length];
   o.copied = T.area;
   o.errs = errs;
@@ -1955,7 +2041,7 @@ addEventListener("error", e => errs.push(e.message));
   const B = n => document.querySelector(`#replies [data-n="${n}"]`).getBoundingClientRect();
   const area = document.getElementById("area"), o = {};
   const frame = () => [...document.querySelectorAll(".agroup")].map(g => [...g.querySelectorAll("[data-n]")].map(e => +e.dataset.n));
-  const rows = () => [...document.querySelectorAll(".ansrow")].map(r => r.dataset.for);
+  const rows = () => [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
   // a press on text: its mousedown is prevented (no text selection), the second press of a double click is not
   const p0 = document.querySelector('#replies [data-n="0"]'), q0 = B(0), x = q0.left + 200, y = q0.top + q0.height / 2;
   ev(p0, "pointerdown", x, y);
@@ -3520,6 +3606,142 @@ class FilesPage(unittest.TestCase):
         self.assertEqual(p["add"], ["a", "b", "c"])
         self.assertEqual(p["url"], ["file:///C:/a%20b/%231.png", "file://host/share/x.png"])
         self.assertEqual(p["name"], ["b.png", "b"])
+
+# The whole reply's answer box in the bottom bar ("Answer the whole reply", asked 2026-11-29), in the real page: the
+# same box as every other, beside Copy and Send to Session, as tall as they are at one line and growing with its text
+# without scrolling; it answers the reply shown (the newest under Latest, a pin's when its chip is chosen) and hides
+# with none; its answer is saved as typed, counted, kept across a redraw from the store (a restart), sent last of all
+# for its reply; Tab from the last block's box reaches it; Esc in it never closes it; its pictures are numbered last.
+WHOLE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const st = (o) => Object.assign({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: "First?\n\nSecond?"}],
+    answers: {}, selections: [], note: "", pins: [{id: "p1", label: "old", when: "09:00", text: "Pinned reply."}], quick: ["I approve"]}, o);
+  reply.show(st({}));
+  await later(50);
+  const o = {}, row = document.getElementById("whole"), t = () => row.querySelector(".ans");
+  const h = el => Math.round(el.getBoundingClientRect().height), top = el => Math.round(el.getBoundingClientRect().top);
+  o.rest = {inFoot: !!row.closest("#foot"), beside: row.parentElement === document.getElementById("copy").parentElement,
+    ph: t().dataset.ph, key: row.dataset.for, hidden: row.hidden, chips: [...row.querySelectorAll(".quick button")].map(b => b.textContent),
+    heights: [h(t()), h(document.getElementById("copy")), h(document.getElementById("send"))],
+    tops: [top(t()), top(document.getElementById("copy")), top(document.getElementById("send"))],
+    count: document.getElementById("count").textContent, spell: t().spellcheck};
+  // typed: saved as typed, counted, sent last of all for its reply
+  t().focus();
+  document.execCommand("insertText", false, "Fine by me.");
+  await later(400);
+  o.typed = {drafts: (T.drafts || []).slice(), count: document.getElementById("count").textContent, value: t().value};
+  for (let k = 0; k < 4; k++) { document.execCommand("insertLineBreak"); document.execCommand("insertText", false, "line " + k); }
+  await later(50);
+  o.grown = {h: h(t()), scrolls: t().scrollHeight > t().clientHeight + 1, buttons: [h(document.getElementById("copy")), h(document.getElementById("send"))],
+    buttonTop: top(document.getElementById("copy")) === top(t())};
+  t().select(); document.execCommand("insertText", false, "Fine by me.");
+  t().blur();
+  const p1 = document.querySelector("#replies .para");
+  p1.click();
+  await later(20);
+  document.activeElement.value = "first"; document.activeElement.dispatchEvent(new Event("input", {bubbles: true}));
+  document.activeElement.blur();
+  await later(20);
+  document.getElementById("send").click();
+  await later(50);
+  o.sent = T.sends[0][1].map(a => [a.key, a.text, a.passage, a.line]);
+  // Esc in the empty whole box leaves it and the box stays; Tab from the last block's box goes to it, Shift+Tab back
+  const key = (el, k, shift) => el.dispatchEvent(new KeyboardEvent("keydown", {key: k, shiftKey: !!shift, bubbles: true, cancelable: true}));
+  const last = [...document.querySelectorAll("#replies .para")].pop();
+  last.click();
+  await later(20);
+  key(document.activeElement, "Tab");
+  o.tab = document.activeElement.closest("#whole") === row;
+  key(document.activeElement, "Tab", true);
+  o.backTab = document.activeElement.closest(".ansrow") && document.activeElement.closest(".ansrow").dataset.for;
+  document.activeElement.blur();
+  // a restart: the page drawn afresh from the store (another session first, then this one again with its drafts)
+  reply.show(st({sid: "s2", replies: [{id: "z1", when: "08:00", text: "Other."}], pins: []}));
+  await later(20);
+  o.other = [row.dataset.for, t().value];
+  t().focus();
+  key(t(), "Escape");
+  o.esc = [!!row.querySelector(".ans"), row.hidden, document.activeElement === t()];
+  reply.show(st({answers: {"m1#whole": {text: "Kept", passage: ""}}}));
+  await later(20);
+  o.restart = [row.dataset.for, t().value, document.getElementById("count").textContent];
+  // two replies: the newest; a pin's chip: the pin's; no reply: hidden
+  reply.show(st({replies: [{id: "m1", when: "10:00", text: "First?\n\nSecond?"}, {id: "m2", when: "10:05", text: "Third."}],
+    answers: {"m1#whole": {text: "Kept", passage: ""}}}));
+  await later(20);
+  o.two = [row.dataset.for, t().value, document.getElementById("count").textContent];
+  showView("p1");
+  await later(20);
+  o.pin = [row.dataset.for, t().value];
+  showView(null);
+  reply.show(st({replies: [], note: "Claude is working on your prompt of 10:06.", pins: []}));
+  await later(20);
+  o.none = [row.hidden, getComputedStyle(row).display];
+  // pictures: numbered in reading order, the whole reply's last
+  reply.show(st({sid: "s3", replies: [{id: "m1", when: "10:00", text: "First?"}], pins: [],
+    answers: {"m1#0": {text: "a " + TOK("C:\\x\\a.png"), passage: "First?"}, "m1#whole": {text: "b " + TOK("C:\\x\\b.png") + " " + TOK("C:\\x\\n.txt"), passage: ""}}}));
+  await later(30);
+  o.labels = [...document.querySelectorAll(".ans .ic")].map(c => [c.closest("#whole") ? "whole" : "para", c.dataset.label]);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class WholePage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(WHOLE_TEST, "820,700", budget=5000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_beside_copy_and_send_as_tall_as_they_are(self):
+        r = self.o["rest"]
+        self.assertEqual((r["inFoot"], r["beside"], r["ph"], r["key"], r["hidden"]), (True, True, "Answer the whole reply", "m1#whole", False))
+        self.assertEqual(r["chips"], ["I approve"])  # the same box: its quick answers too
+        self.assertEqual(r["heights"], [34, 34, 34])
+        self.assertEqual(len(set(r["tops"])), 1)
+        self.assertEqual((r["count"], r["spell"]), ("No answer yet", False))
+
+    def test_typed_it_is_saved_and_counted(self):
+        t = self.o["typed"]
+        self.assertEqual(t["drafts"][-1], ["s1", "m1#whole", "", "Fine by me."])
+        self.assertTrue(t["count"].startswith("1 answer"), t["count"])
+
+    def test_it_grows_with_its_text_never_scrolls_and_the_buttons_keep_their_height(self):
+        g = self.o["grown"]
+        self.assertGreater(g["h"], 100)
+        self.assertFalse(g["scrolls"])
+        self.assertEqual(g["buttons"], [34, 34])
+        self.assertTrue(g["buttonTop"])
+
+    def test_sent_last_of_all_for_its_reply(self):
+        self.assertEqual(self.o["sent"], [["m1#0", "first", "First?", 0], ["m1#whole", "Fine by me.", "", -1]])
+
+    def test_tab_reaches_it_from_the_last_block_and_esc_never_closes_it(self):
+        self.assertTrue(self.o["tab"])
+        self.assertEqual(self.o["backTab"], "m1#1")
+        self.assertEqual(self.o["esc"], [True, False, False])  # an empty whole box is left, never closed
+
+    def test_kept_across_a_restart_and_per_session(self):
+        self.assertEqual(self.o["other"], ["z1#whole", ""])
+        self.assertEqual(self.o["restart"][:2], ["m1#whole", "Kept"])
+        self.assertTrue(self.o["restart"][2].startswith("1 answer"))
+
+    def test_it_answers_the_reply_shown_and_hides_with_none(self):
+        self.assertEqual(self.o["two"][:2], ["m2#whole", ""])  # the newest; the older one's answer still counts
+        self.assertTrue(self.o["two"][2].startswith("1 answer"), self.o["two"][2])
+        self.assertEqual(self.o["pin"], ["p1#whole", ""])
+        self.assertEqual(self.o["none"], [True, "none"])
+
+    def test_its_pictures_are_numbered_after_the_replys(self):
+        self.assertEqual(self.o["labels"], [["para", "Image 1"], ["whole", "Image 2"], ["whole", "File 1"]])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

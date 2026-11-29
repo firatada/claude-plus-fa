@@ -38,6 +38,11 @@ ANSWER = 'My answer to "%s":'  # leads a block's own answer inside the quoted re
 ANSWER_BARE = "My answer:"  # leads an answer whose passage has no text to name
 PLAIN = '%s, quoted with "> ":'  # leads a reply sent with no answer in it
 AREA = 'My answer to all %d blocks from "%s" down to here, as a whole:'  # leads an area's answer, after its last line
+# The whole reply answered (the footer's box, "Answer the whole reply"; asked 2026-11-29): its key's block part is WHOLE
+# ("<message id>#whole"), and its answer goes last of all, after the reply's last quoted line, led by WHOLE_LEAD with
+# the reply named as HEAD names it ("your whole reply of HH:MM", "your whole reply" without a time).
+WHOLE = "whole"
+WHOLE_LEAD = "My answer to %s, as a whole:"
 NAME_CUT = 60          # characters of the first line named in ANSWER and AREA
 
 
@@ -555,6 +560,12 @@ def area_size(block):
     return int(m.group(2)) - int(m.group(1)) + 1 if m and int(m.group(2)) >= int(m.group(1)) else 0
 
 
+def span_of(block):
+    """What an answer's key says it answers, from its block part: WHOLE for the whole reply ("whole"), else
+    area_size()'s number of blocks (0 for a block's own answer or a reply sent whole)."""
+    return WHOLE if block == WHOLE else area_size(block)
+
+
 def lead(passage, n):
     """What leads an answer, naming the first non-blank line of what it answers, so Claude reads which block it
     belongs to: ANSWER for a block's own answer (and a one-block area), AREA with their number for an area of several
@@ -581,8 +592,11 @@ def answer_block(text, when, answers, head=True):
     (area_size()): its passage is the area's markdown, line its last line, and its answer is led by AREA, so Claude
     reads it as one answer to every block from the area's first line down to it; a block's own answer at that same
     line comes first. An answer whose block is not found in text (a reply no longer stored) goes at the end after its
-    own passage, quoted. "" when no answer has text. No answers at all (answers []): the reply alone, quoted under
-    PLAIN ("" when it holds no text). head False leaves the heading line out (area_copy())."""
+    own passage, quoted. An answer whose n is WHOLE (the footer's box) answers the whole reply: it goes last of all,
+    after the last quoted line and every answer placed there, led by WHOLE_LEAD ("My answer to your whole reply of
+    HH:MM, as a whole:"); alone, it still comes under HEAD. "" when no answer has text. No answers at all (answers
+    []): the reply alone, quoted under PLAIN ("" when it holds no text). head False leaves the heading line out
+    (area_copy())."""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     if not answers:
         while lines and not lines[0].strip():
@@ -591,10 +605,14 @@ def answer_block(text, when, answers, head=True):
             lines.pop()
         name = "Your reply of " + when if when else "Your reply"
         return "\n".join([PLAIN % name, ""] + quote(lines)) if lines else ""
-    at, loose = {}, []
+    at, loose, whole = {}, [], []
+    name = "your reply of " + when if when else "your reply"
     for line, passage, a, *n in answers:
         a = mine(a)
         if not a:
+            continue
+        if n and n[0] == WHOLE:
+            whole.append(WHOLE_LEAD % name.replace("your reply", "your whole reply", 1) + " " + a)
             continue
         a = lead(passage, n[0] if n else 0) + " " + a
         k = place(lines, line, passage)
@@ -602,9 +620,9 @@ def answer_block(text, when, answers, head=True):
             loose.append((passage, a))
         else:
             at.setdefault(k, []).append(a)
-    if not at and not loose:
+    if not at and not loose and not whole:
         return ""
-    out = [HEAD % ("your reply of " + when if when else "your reply"), ""] if head else []
+    out = [HEAD % name, ""] if head else []
     gap = True  # after the heading or an answer: the reply's blank lines there are left out
     for k, l in enumerate(lines if text else []):
         if gap and not l.strip():
@@ -618,6 +636,8 @@ def answer_block(text, when, answers, head=True):
         out += [""] + quote(passage.strip("\n").split("\n")) + ["", a, ""]
     while out and out[-1] in ("", ">"):
         out.pop()
+    for a in whole:  # last of all
+        out += ([""] if out else []) + [a]
     return "\n".join(out)
 
 

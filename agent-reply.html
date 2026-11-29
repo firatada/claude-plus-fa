@@ -31,7 +31,9 @@
      with_files(), send_pieces()).
      Code blocks show open, whatever their length; a click on their head shuts them to one line and opens them again. The passages selected
      in the terminal for the ":N" reply show marked where they stand, led by their ":N"; one that is not in the
-     reply text is listed at the bottom. The bar at the bottom counts the answers and selections; Send to Session pastes
+     reply text is listed at the bottom. The bar at the bottom counts the answers and selections, and beside Copy and
+     Send to Session holds one more answer box, "Answer the whole reply" (2026-11-29): a note on the whole reply shown,
+     sent last of all after its quoted text ("My answer to your whole reply of HH:MM, as a whole:"); Send to Session pastes
      into the session's prompt, without Enter, each reply answered, whole, with the answers inside it (agent-reply.py
      answer_text(): the reply quoted with "> ", each answer unquoted after the block it answers, led by "My answer to" and the block's first line);
      Copy puts the same text on the clipboard.
@@ -293,7 +295,15 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #miss { flex: none; padding: 6px 28px 6px var(--edge); border-top: 1px solid var(--line); color: var(--muted);
   font: 400 12px/18px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
 #miss .qb { height: 16px; font-size: 10px; }
-#foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px 12px var(--edge); border-top: 1px solid var(--line); }
+/* the bottom bar: the count and the outcome line, then the whole reply's answer box beside Copy and Send to Session;
+   the buttons are as tall as the box's first line and stay level with it while the box grows */
+#foot { flex: none; padding: 8px 16px 12px var(--edge); border-top: 1px solid var(--line); }
+#foot .fline { display: flex; align-items: center; gap: 8px; min-height: 16px; margin-bottom: 6px; }
+#foot .frow { display: flex; align-items: flex-start; gap: 8px; }
+#foot .frow .b { height: 34px; }
+#foot #copy { margin-left: auto; }  /* no reply to answer (the box hidden): the buttons stay at the right */
+#whole { flex: 1 1 auto; min-width: 0; margin: 0; }
+#whole[hidden] { display: none; }
 #count { color: var(--muted); font: 400 12px "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
 #count b { color: var(--text); font-weight: 600; }
 #say { flex: 1; min-width: 0; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; color: var(--green); }
@@ -322,9 +332,10 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
 <div id="miss" hidden></div>
-<div id="foot"><span id="count"></span><span id="say" role="status"></span>
+<div id="foot"><div class="fline"><span id="count"></span><span id="say" role="status"></span></div>
+  <div class="frow"><div class="ansrow whole" id="whole" hidden></div>
   <button type="button" class="b" id="copy"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/><path d="M9.5 2.5h-6a1 1 0 0 0-1 1v6"/></svg>Copy</button>
-  <button type="button" class="b primary" id="send"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h9M7.5 3.5L11 7l-3.5 3.5"/></svg>Send to Session</button>
+  <button type="button" class="b primary" id="send"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h9M7.5 3.5L11 7l-3.5 3.5"/></svg>Send to Session</button></div>
 </div>
 <div class="grip" data-edge="r" aria-hidden="true"></div><div class="grip" data-edge="b" aria-hidden="true"></div><div class="grip" data-edge="rb" aria-hidden="true"></div>
 <script>
@@ -782,6 +793,7 @@ function draw() {
   }
   // the areas answered as a whole: framed, their box open with the answer (one in a reply not shown waits)
   for (const key of Object.keys(answers)) if (areaRange(key)) openAreaBox(key, answers[key].text, false);
+  wholeSync(reps);
   labelChips();
   mark();
   count();
@@ -934,9 +946,8 @@ function ownRow(p) { const r = p && p.nextElementSibling; return r && r.classLis
 // The box: its editable line first (row.firstChild), then the quick answers (QUICK, from the panel's "quick"), each a chip
 // that puts its text in the box; out of the keyboard's order (tabindex -1), so Tab still goes from box to box
 let QUICK = [], quickKey = "[]";
-function boxHtml(label) {
+function boxHtml(label, ph = "Type your answer, or hold Space to speak…") {
   // no spell check (asked 2026-11-25: "Burada yazım denetimi yapmasın"): no red wavy lines under Turkish answers
-  const ph = "Type your answer, or hold Space to speak…";
   return `<div class="ans blank" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" autocorrect="off" autocapitalize="off" data-ph="${ph}" aria-placeholder="${ph}" aria-label="${esc(label)}"></div>` +
     quickHtml();
 }
@@ -965,7 +976,7 @@ function quickSync(list) {
   quickKey = k;
   QUICK = list || [];
   const html = quickHtml();
-  for (const row of $("replies").querySelectorAll(".ansrow")) {
+  for (const row of document.querySelectorAll("#replies .ansrow, #whole")) {
     const old = row.querySelector(".quick");
     if (old) old.outerHTML = html;
     quickFit(row);
@@ -991,8 +1002,8 @@ function openBox(p, text, animate, files) {
   grow(t);
   return t;
 }
-function closeBox(row) {  // only an empty box closes (no text, no picture or file)
-  if (!row || boxFilled(row)) return;
+function closeBox(row) {  // only an empty box closes (no text, no picture or file); the whole reply's box never does
+  if (!row || row.id === "whole" || boxFilled(row)) return;
   aopened.delete(row.dataset.for);
   if (row.classList.contains("area")) { unframe(row); return; }
   const p = row.previousElementSibling;
@@ -1033,6 +1044,31 @@ function openAreaBox(key, text, animate, files) {
   if (text !== undefined && text !== t.value) t.value = text;
   if (files && files.length && withLegacy(t.value, files) !== t.value) t.value = withLegacy(t.value, files);
   t.classList.toggle("has", boxFilled(row));
+  grow(t);
+  return t;
+}
+// The whole reply answered (asked 2026-11-29): one more answer box, in the bottom bar beside Copy and Send to Session,
+// "Answer the whole reply", the same box as every other (keys, quick answers, dictation, pictures and files). It
+// answers the reply shown: a pin's reply when its chip is chosen, else the newest under Latest. Its key is
+// "<message id>#whole"; its answer is kept, counted and sent like the others, last of all for its reply
+// (agent-reply.py WHOLE). Hidden while no reply is shown. Every shown reply's whole key is a source, so the answer
+// one kept from when it was the newest is still counted and sent after its own quoted text.
+const WHOLE = "whole";
+function wholeKey(rid) { return rid + "#" + WHOLE; }
+function wholeSync(reps) {
+  const row = $("whole"), last = reps[reps.length - 1];
+  for (const r of reps) sources[wholeKey(r.id)] = "";
+  row.hidden = !last;
+  if (!last) return null;
+  if (!row.classList.contains("made")) {
+    row.classList.add("made");
+    row.innerHTML = boxHtml("Your answer to the whole reply. Hold Space to speak it.", "Answer the whole reply");
+    boxify(row.firstChild);
+  }
+  const key = wholeKey(last.id), t = row.firstChild, a = answers[key], text = a ? a.text : "";
+  if (row.dataset.for !== key || t.value !== text) { row.dataset.for = key; t.value = text; }
+  t.classList.toggle("has", boxFilled(row));
+  quickFit(row);
   grow(t);
   return t;
 }
@@ -1180,7 +1216,7 @@ function boxDrawn(ed) { ed.classList.toggle("blank", !val(ed)); labelChips(); }
 // order (as Send to Session and Copy send them), the same path keeping its number (agent-reply.py number_of())
 function labelChips() {
   const seen = {img: [], file: []};
-  for (const c of $("replies").querySelectorAll(".ans .ic")) {
+  for (const c of document.querySelectorAll("#replies .ans .ic, #whole .ans .ic")) {  // the whole reply's last
     const k = c.classList.contains("img") ? "img" : "file", p = c.dataset.path;
     if (!seen[k].includes(p)) seen[k].push(p);
     const l = (k === "img" ? "Image " : "File ") + (seen[k].indexOf(p) + 1);
@@ -1292,7 +1328,7 @@ function dropMark(el) {
 }
 function dropTarget(el) {
   const c = el && el.closest ? el : el && el.parentElement;
-  return c ? c.closest("#replies .ansrow") || c.closest("#replies .para") : null;
+  return c ? c.closest("#replies .ansrow, #whole") || c.closest("#replies .para") : null;
 }
 function caretAt(x, y) {  // the place under a drop point
   const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
@@ -1902,8 +1938,18 @@ addEventListener("blur", release);  // another window in front: the box keeps th
 function tabMove(t, back) {
   const row = t.parentElement, all = [...$("replies").querySelectorAll(".para")];
   const before = all.filter(p => p.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length;  // an area's box
-  const j = tabTarget(all.length, row.classList.contains("area") ? (back ? before : before - 1) : all.indexOf(row.previousElementSibling), back);
+  // the whole reply's box comes after the last block (Tab from the last block's box goes to it, Shift+Tab back)
+  const whole = $("whole"), w = !whole.hidden && whole.classList.contains("made");
+  const i = row === whole ? all.length : row.classList.contains("area") ? (back ? before : before - 1) : all.indexOf(row.previousElementSibling);
+  const j = tabTarget(all.length + (w ? 1 : 0), i, back);
   if (j < 0) { t.blur(); closeBox(row); return; }
+  if (j === all.length) {
+    const nt = whole.firstChild;
+    nt.focus();
+    nt.setSelectionRange(nt.value.length, nt.value.length);
+    closeBox(row);
+    return;
+  }
   const q = all[j], nt = openBox(q, undefined, true);
   nt.focus();
   nt.setSelectionRange(nt.value.length, nt.value.length);
@@ -2042,8 +2088,15 @@ function askHide() {
 }
 
 // ---------- Copy and Send to Session ----------
-function ordered() {  // an area's answer stands after its last block's own one (its box is last in its frame)
-  return sendList(answers, sources, [...document.querySelectorAll("#replies .para, #replies .ansrow.area")].map(p => p.dataset.key || p.dataset.for), ends);
+// an area's answer stands after its last block's own one (its box is last in its frame), and a reply's whole answer
+// after everything in that reply, before the next reply's (so pictures are numbered in reading order)
+function ordered() {
+  const order = [];
+  for (const rep of $("replies").querySelectorAll(".reply")) {
+    for (const p of rep.querySelectorAll(".para, .ansrow.area")) order.push(p.dataset.key || p.dataset.for);
+    order.push(wholeKey(rep.dataset.id));
+  }
+  return sendList(answers, sources, order, ends);
 }
 // What Copy and Send to Session hand the panel: the answers (ordered()); with none, each reply shown, as it is (a key
 // "<message id>#" with no text: agent-panel.pyw reply_text() quotes that reply whole, no answer inside)
@@ -2474,7 +2527,7 @@ function drawHead(h) {
   // the folder is a link: a click opens it in File Explorer (as a folder link in a reply opens); the name stays text
   $("meta").innerHTML = h.meta ? `<b>${esc(h.meta.name)}</b> · <a class="lnk" data-url="${esc(h.meta.where)}" data-tip="Opens this folder in File Explorer">${esc(h.meta.where)}</a>${h.meta.line ? " · " + esc(h.meta.line) : ""}` : "";
   document.body.classList.toggle("folded", !h.open);
-  if (h.open) $("replies").querySelectorAll(".ansrow").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
+  if (h.open) document.querySelectorAll("#replies .ansrow, #whole.made").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
   tipHide();
   size();
   return natural();

@@ -844,3 +844,9 @@ Uninstall (2026-10-07): `uninstall.cmd` / `uninstall.py` removes every hook whos
 - Tests: `test-keepalive.py` 28 pass (5 new); every test file passes.
 - Spent: 29 model requests in throwaway sessions, about 4.2M tokens read from cache, 0.57M written (1 h), 1.2k output, about as much as six uncached 240k prompts. The capture runs sent nothing to the model.
 - Option for the maintainer, not applied: `"idleCompaction": false` in `~/.claude/settings.json` stops Claude Code compacting idle sessions; keep-alives then go for sessions over 200k too, and those were the ones that refreshed.
+
+## 2026-11-29 The reply window answers the whole reply
+- Asked by the maintainer after `answer-in-place.md` gained "The whole text can be answered too". Built as one more answer box in the bottom bar's row, beside Copy and Send to Session; the count and the outcome line moved to a line above that row, since at `REPLY_MIN_W` 540 the count, the box and the two buttons did not fit in one row.
+- Which reply it answers when Latest shows several: the newest (assumed; the md says "the reply shown"). An older reply's whole answer stays counted and sent, without a box.
+- Seen in headless Edge (the real page with a stub panel, a throwaway `claude-plus-test-` folder, deleted after): at rest the box reads *Answer the whole reply* with *I approve* inside, 34 px like the buttons; typed on two lines it grew and the buttons kept 34 px at its top; after Send to Session the bar read `2 answers · sent` and the answer stayed.
+- Tests: `test-reply.py` 252 pass (`Whole` 5, `WholePage` 9, one node check; 7 older page checks counted every box on the page and now count those in the replies).

@@ -5529,7 +5529,8 @@ class Panel:
         ([{key "<message id>#<block>", passage, text, line}], as the page's sendList() gives them), its text as the
         window was handed it (reply_seen, by message id) with the answers inside it (agent-reply.py format_answered_replies()).
         A key "<message id>#" (no block: the page's toSend() with no answer typed) names a reply sent as it is; a key
-        "<message id>#<a>-<b>" an area answered as a whole (its blocks a to b, agent-reply.py area_size()). An
+        "<message id>#<a>-<b>" an area answered as a whole (its blocks a to b, agent-reply.py area_size()); a key
+        "<message id>#whole" the whole reply answered (the footer's box: last of all, agent-reply.py span_of()). An
         answer's pictures and files stand where they are in it as their numbers, named with their paths after its
         text (with_files()), the pictures' paths again at the end, each alone on a line, for Claude Code to attach them
         (image_tail()). split (Send to Session): each picture is left as a mark where it stands instead, for
@@ -5547,7 +5548,7 @@ class Panel:
             except (TypeError, ValueError):
                 line = -1
             by[rid].append((line, str(a.get("passage") or ""),
-                            mod.with_files(str(a.get("text") or ""), a.get("files"), num, split), mod.area_size(block)))
+                            mod.with_files(str(a.get("text") or ""), a.get("files"), num, split), mod.span_of(block)))
         groups = []
         for rid in order:
             text, at = self.reply_seen.get((sid, rid)) or (None, None)
