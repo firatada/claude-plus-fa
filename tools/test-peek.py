@@ -542,6 +542,11 @@ class Pasted(unittest.TestCase):
         self.assertEqual(self.typed(TWO_PASTES), "first block and <div>second</div>")
         self.assertEqual(self.typed(IMAGES_THEN_PASTE),
                          "[Image #1] [Image #2] My answers inside your reply of 23:10: > - red For each answer say the colour.")
+        # the heading since 2026-11-29 (agent-reply.py HEAD), read as the old one is
+        new = ('I read your reply of 21:06 and wrote my answers inside it, each under the part it is about (your reply '
+               'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply.')
+        self.assertEqual(self.typed(PASTE_THEN_TYPED.replace("My answers inside your reply of 21:06:", new)),
+                         new + " > a quoted line Buradan hareketle ne yazabiliriz?")
 
     def test_system_lines_are_still_no_prompt(self):
         for t in ("<command-name>/model</command-name>\n<command-message>model</command-message>",

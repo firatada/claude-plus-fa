@@ -132,6 +132,15 @@ class Replies(Base):
         self.assertEqual(t.prompt["text"], "My answers inside your reply of 22:39: > x")
         self.assertEqual(t.prompt["at"], ar.stamp(ts(3)))
 
+    def test_a_pasted_prompt_under_the_new_heading_starts_afresh(self):
+        # the heading changed on 2026-11-29 (HEAD); a prompt sent under either one is the user's prompt
+        pasted = '\n\n<pasted_content id="a1b2">\n%s\n\n> x\n</pasted_content id="a1b2">\n' % (ar.HEAD % "your reply of 22:39")
+        self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user(pasted, 3))
+        t = ar.Transcript(self.path, typed)
+        self.assertEqual(self.replies(t), [])
+        self.assertTrue(t.prompt["text"].startswith("I read your reply of 22:39 and wrote my answers inside it"))
+        self.assertTrue(t.prompt["text"].endswith("do not repeat your reply. > x"))
+
     def test_no_reply_yet(self):
         self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user("two", 3),
                  part("m2", text("Looking."), "tool_use", 4))
@@ -286,7 +295,8 @@ PLAN = ("Here is the plan for the release.\n\n1. **Pricing:** monthly or yearly?
         "Reply with :1 yes or :2 no if you like.")
 PLAN_ENDS = [0, 2, 4, 5, 10, 12]  # the last line of each block of PLAN, as the page's blocks() counts them (Markdown)
 PLAN_SENT = (
-    'My answers inside your reply of 17:42 (your reply is quoted with "> ", my answers start with "My answer"):\n'
+    'I read your reply of 17:42 and wrote my answers inside it, each under the part it is about (your reply is quoted '
+    'with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply.\n'
     "\n"
     "> Here is the plan for the release.\n"
     "\n"
@@ -343,10 +353,12 @@ class Sent(unittest.TestCase):
         text = ar.format_answered_replies([("First reply.\n\nSecond paragraph.", "09:05", [(2, "Second paragraph.", "ok")]),
                                ("Not answered.", "09:10", [(0, "Not answered.", "   ")]),
                                ("Last one.", "", [(0, "Last one.", "fine")])])
-        self.assertEqual(text, 'My answers inside your reply of 09:05 (your reply is quoted with "> ", my answers '
-                               'start with "My answer"):\n\n> First reply.\n>\n> Second paragraph.\n\nMy answer to "Second paragraph.": ok\n\n'
-                               'My answers inside your reply (your reply is quoted with "> ", my answers start with '
-                               '"My answer"):\n\n> Last one.\n\nMy answer to "Last one.": fine')
+        self.assertEqual(text, 'I read your reply of 09:05 and wrote my answers inside it, each under the part it is '
+                               'about (your reply is quoted with "> ", my answers start with "My answer"). Act on my '
+                               'answers; do not repeat your reply.\n\n> First reply.\n>\n> Second paragraph.\n\nMy answer to "Second paragraph.": ok\n\n'
+                               'I read your reply and wrote my answers inside it, each under the part it is about '
+                               '(your reply is quoted with "> ", my answers start with "My answer"). Act on my answers; '
+                               'do not repeat your reply.\n\n> Last one.\n\nMy answer to "Last one.": fine')
         self.assertEqual(ar.format_answered_replies([("x", "1", [(0, "x", " ")])]), "")
 
     def test_a_block_found_by_its_text_when_the_line_does_not_match_and_one_not_found_goes_last(self):
@@ -1852,7 +1864,9 @@ class AreaAnswerPage(unittest.TestCase):
         p.reply_mod, p.reply_seen = ar, {}
         p.seen("s1", "m1", "Intro.\n\n## 1. İki bölümü kaldırmak\n\n1. Birinci madde\n2. İkinci madde\n3. Üçüncü madde\n\nAfter.", None)
         self.assertEqual(p.reply_text("s1", self.o["sent"]),
-                         'My answers inside your reply (your reply is quoted with "> ", my answers start with "My answer"):\n\n'
+                         'I read your reply and wrote my answers inside it, each under the part it is about (your reply '
+                         'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your '
+                         'reply.\n\n'
                          "> Intro.\n>\n> ## 1. İki bölümü kaldırmak\n>\n> 1. Birinci madde\n> 2. İkinci madde\n> 3. Üçüncü madde\n\n"
                          'My answer to "3. Üçüncü madde": Only this one needs a test.\n\n'
                          'My answer to all 4 blocks from "## 1. İki bölümü kaldırmak" down to here, as a whole: Onaylıyorum\n\n'
@@ -2684,7 +2698,7 @@ class AreaClipboard(unittest.TestCase):
         out = ar.area_copy(md, [(0, "Intro.", "first", 0), (3, "2. two", "own", 0), (3, md, "all", 3)])
         self.assertEqual(out, '> Intro.\n\nMy answer to "Intro.": first\n\n> 1. one\n> 2. two\n\n'
                               'My answer to "2. two": own\n\nMy answer to all 3 blocks from "Intro." down to here, as a whole: all')
-        self.assertFalse(out.startswith("My answers inside"))  # no heading line
+        self.assertFalse(out.startswith("I read your reply"))  # no heading line
 
     def fake(self, seq):
         import ctypes, types

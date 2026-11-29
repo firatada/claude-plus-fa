@@ -30,7 +30,10 @@ TOKEN = re.compile("\ue000([^\ue000\ue001]+)\ue001")
 PIECE = re.compile("\ue002([^\ue002\ue003]+)\ue003")
 PIN_MAX = 8            # pinned replies per session
 MARKER = re.compile(r"(?<!\S):(\d+)(?!\S)")  # a ":N" as quote-reply.py reads it
-HEAD = 'My answers inside %s (your reply is quoted with "> ", my answers start with "My answer"):'
+# HEAD asks Claude to act (asked 2026-11-29: a heading that only explained the format sometimes drew a reply close
+# to its own quoted one); %s is "your reply of HH:MM", or "your reply" without a time.
+HEAD = ('I read %s and wrote my answers inside it, each under the part it is about (your reply is quoted with "> ", '
+        'my answers start with "My answer"). Act on my answers; do not repeat your reply.')
 ANSWER = 'My answer to "%s":'  # leads a block's own answer inside the quoted reply, naming the block's first line
 ANSWER_BARE = "My answer:"  # leads an answer whose passage has no text to name
 PLAIN = '%s, quoted with "> ":'  # leads a reply sent with no answer in it
