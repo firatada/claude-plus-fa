@@ -488,6 +488,8 @@ CACHE_LOOK = 2097152   # bytes from a transcript's end searched for its last rep
 KEEPALIVE_LEAD = 10 * 60  # seconds before an idle session's cache expires that a keep-alive is sent (50 min on 1 h)
 KEEPALIVE_MAX = 3      # keep-alives per idle stretch (a real prompt starts a new one): about 3 h of 1 h cache
 KEEPALIVE_MIN_TOKENS = 100000  # a session's context must be over this for a keep-alive to be worth sending
+KEEPALIVE_COMPACT_AT = 200000  # from this context on Claude Code compacts an idle session itself, 55 min after its
+                       # last request ("idleCompaction", on by default; the smallest seen: 200,694), so no keep-alive
 KEEPALIVE_WAIT = 180   # seconds a keep-alive may run before it is stopped and counted as failed
 KEEPALIVE_TEXT = ("Keep-alive from claude-plus. This is not a task: use no tool, do not continue or check any work. "
                   "Reply with the single word ok.")  # hooks know it by its first words, "Keep-alive from claude-plus"
@@ -616,6 +618,7 @@ def last_at(path, size, tail=None):
 
 
 USAGE_LINE = re.compile(rb'"type":"assistant"')
+COMPACT_LINE = re.compile(rb'"type":"system"[^\n]*"subtype":"compact_boundary"|"subtype":"compact_boundary"[^\n]*"type":"system"')
 
 
 def cache_of(path, size, tail=None):
@@ -624,7 +627,10 @@ def cache_of(path, size, tail=None):
     the cache expired pays to write again; "ttl" is the cache's lifetime, read from the newest Claude reply that
     wrote any (usage.cache_creation: ephemeral_1h_input_tokens 3600, ephemeral_5m_input_tokens 300); "model" is the
     newest Claude reply's model (a keep-alive must ask the same one, or it reads another cache). None when the
-    last CACHE_LOOK bytes hold no Claude reply (a GLM session, a new one), so its card never warns."""
+    last CACHE_LOOK bytes hold no Claude reply (a GLM session, a new one), so its card never warns. None too, with
+    "compacted" True, when a compaction came after the newest Claude reply (Claude Code's own idle compaction 55 min
+    into an idle stretch, or /compact): the conversation is now its summary, which no request has cached yet, so
+    there is no cache to warn about or keep alive, and the last reply's figures are the old conversation's."""
     out = {"ttl": None, "tokens": None, "model": None}
     end, carry = size, b""
     with open(path, "rb") as f:
@@ -638,6 +644,13 @@ def cache_of(path, size, tail=None):
             lines = (buf + carry).split(b"\n")
             carry = lines.pop(0) if start else b""
             for line in reversed(lines):
+                if out["tokens"] is None and b'"compact_boundary"' in line and COMPACT_LINE.search(line):
+                    try:
+                        o = json.loads(line)
+                        if o.get("type") == "system" and o.get("subtype") == "compact_boundary":
+                            return dict(out, compacted=True)
+                    except ValueError:
+                        pass
                 if not USAGE_LINE.search(line) or b'"usage"' not in line:
                     continue
                 try:
@@ -676,16 +689,45 @@ def cache_base(s, rec=None):
     return max(s["at"], r["refreshed"]) if r and r.get("refreshed") else s.get("at")
 
 
+def idle_compaction_on(cwd=None, _memo={}):
+    """Whether Claude Code compacts this folder's idle sessions itself: "idleCompaction" from the folder's
+    .claude/settings.local.json, then its .claude/settings.json, then ~/.claude/settings.json, the first that sets
+    it; on unless set to false (Claude Code's default). Each file is read again only when it changes."""
+    files = ([os.path.join(cwd, ".claude", n) for n in ("settings.local.json", "settings.json")] if cwd else []) + [
+        os.path.join(CLAUDE, "settings.json")]
+    for path in files:
+        try:
+            key = (path, os.path.getmtime(path))
+        except OSError:
+            continue
+        if key not in _memo:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    v = json.load(f)
+                _memo[key] = v.get("idleCompaction") if isinstance(v, dict) else None
+            except (OSError, ValueError):
+                _memo[key] = None
+        if _memo[key] is not None:
+            return _memo[key] is not False
+    return True
+
+
 def keepalive_fits(s, rec=None, away=False):
     """Whether the session may still get a keep-alive in this idle stretch, the clock aside: its terminal open and
     idle (not working, not waiting for an approval or a question), not on GLM or Codex (`away`), not inside WSL, not a
-    headless run, a known cache longer than CACHE_LEAD[0] (a 5-minute cache never), a context over
-    KEEPALIVE_MIN_TOKENS, fewer than KEEPALIVE_MAX sent and none failed."""
-    c, r = s.get("cache") or {}, stretch_rec(s, rec) or {}
+    headless run, a known cache longer than CACHE_LEAD[0] (a 5-minute cache never; none after a compaction, see
+    cache_of()), a context over KEEPALIVE_MIN_TOKENS and, while Claude Code's idle compaction is on, under
+    KEEPALIVE_COMPACT_AT (it compacts a larger one itself before the cache expires, so the keep-alive would be
+    wasted), fewer than KEEPALIVE_MAX sent and none failed, and no keep-alive that missed the cache in this same
+    Claude Code process (`missed_pid`: a session that missed once kept missing; a restart of it starts afresh)."""
+    c, raw = s.get("cache") or {}, rec or {}
+    r = stretch_rec(s, rec) or {}
+    tokens = c.get("tokens") or 0
     return (s.get("status") == "idle" and not s.get("waiting") and not away and not s.get("distro")
             and not s.get("headless") and (c.get("ttl") or 0) > CACHE_LEAD[0]
-            and (c.get("tokens") or 0) > KEEPALIVE_MIN_TOKENS and r.get("sent", 0) < KEEPALIVE_MAX
-            and not r.get("failed"))
+            and tokens > KEEPALIVE_MIN_TOKENS and r.get("sent", 0) < KEEPALIVE_MAX and not r.get("failed")
+            and not (raw.get("missed_pid") and raw.get("missed_pid") == s.get("pid"))
+            and not (tokens >= KEEPALIVE_COMPACT_AT and idle_compaction_on(s.get("cwd"))))
 
 
 def keepalive_due(s, rec, now, on, away=False):
@@ -726,7 +768,7 @@ def cache_view(s, now, rec=None, keep=False, warn=True, away=False):
     kept = None
     if r and r.get("sent") and s.get("status"):
         kept = {"n": r["sent"], "of": KEEPALIVE_MAX, "last": int(r["last"] * 1000), "ok": not r.get("failed"),
-                "left": 0 if r.get("failed") else max(0, KEEPALIVE_MAX - r["sent"])}
+                "left": 0 if r.get("failed") else max(0, KEEPALIVE_MAX - r["sent"]), "missed": bool(r.get("missed_pid"))}
     c = s.get("cache") or {}
     if (not stage and not (kept and kept["ok"])) or not c.get("ttl"):
         return None
@@ -767,9 +809,11 @@ def keepalive_argv(exe, sid, fork, model=None):
     interactive session's cache and so refreshes it (measured: trials.md, 2026-11-26).
     No tool can run, whatever the model replies: an ask rule on every tool ("*", which wins over the user's allow
     rules) in dontAsk mode refuses each call before it runs, and --max-turns 1 ends the run after one refused round.
-    The tool list stays as it is, so the prefix and the cache do too (measured: trials.md, 2026-11-27)."""
+    The tool list stays as it is, so the prefix and the cache do too (measured: trials.md, 2026-11-27).
+    stream-json (with --verbose, which it needs) carries each reply whole, with the API's own reason for a cache
+    miss (message.diagnostics.cache_miss_reason) that the plain json result leaves out (trials.md, 2026-11-29)."""
     return ([exe, "-p", "--resume", sid, "--fork-session", "--session-id", fork, "--no-session-persistence",
-             "--output-format", "json", "--permission-mode", "dontAsk", "--max-turns", "1",
+             "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--max-turns", "1",
              "--settings", json.dumps({"disableAllHooks": True, "permissions": {"ask": ["*"]}})]
             + (["--model", model] if model else []) + [KEEPALIVE_TEXT])
 
@@ -781,22 +825,41 @@ def k_tokens(n):
 def keepalive_outcome(code, out, err, tokens):
     """What a keep-alive's run did: (refreshed, why it failed or None, its figures). Refreshed only when it ended
     well, read at least half the context from the cache (otherwise it wrote a new cache, at the price of a miss)
-    and did nothing but reply."""
-    try:
-        res = json.loads(out or "")
-        if not isinstance(res, dict):
-            raise ValueError
-    except ValueError:
-        tail = " ".join((err or out or "").split())[-160:]
-        return False, "no answer (exit %s)%s" % (code, ": " + tail if tail else ""), {}
+    and did nothing but reply. `out` is stream-json (one object a line: the replies, then the "result" object) or a
+    single json result; a miss names the API's own reason when a reply carries one (diagnostics.cache_miss_reason:
+    its type, e.g. tools_changed or system_changed, and the tokens it could not read)."""
+    res, why_api = None, None
+    for line in (out or "").splitlines() or [""]:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(o, dict):
+            continue
+        if o.get("type") == "assistant":
+            d = ((o.get("message") or {}).get("diagnostics") or {}).get("cache_miss_reason") or {}
+            if d.get("type") and why_api is None:
+                why_api = d["type"] + (", %s not read" % k_tokens(d["cache_missed_input_tokens"])
+                                       if d.get("cache_missed_input_tokens") else "")
+        elif "usage" in o and o.get("type") in ("result", None):
+            res = o
+    if res is None:
+        try:
+            res = json.loads(out or "")
+            if not isinstance(res, dict):
+                raise ValueError
+        except ValueError:
+            tail = " ".join((err or out or "").split())[-160:]
+            return False, "no answer (exit %s)%s" % (code, ": " + tail if tail else ""), {}
     u = res.get("usage") or {}
     nums = {"read": int(u.get("cache_read_input_tokens") or 0), "wrote": int(u.get("cache_creation_input_tokens") or 0),
             "input": int(u.get("input_tokens") or 0), "reply": " ".join(str(res.get("result") or "").split())[:40],
-            "turns": res.get("num_turns")}
+            "turns": res.get("num_turns"), "api": why_api}
     if code != 0 or res.get("is_error"):
         return False, "failed (exit %s): %s" % (code, nums["reply"] or " ".join((err or "").split())[-160:]), nums
     if tokens and nums["read"] < tokens / 2:
-        return False, "missed the cache: read %s of %s" % (k_tokens(nums["read"]), k_tokens(tokens)), nums
+        return False, "missed the cache: read %s of %s%s" % (k_tokens(nums["read"]), k_tokens(tokens),
+                                                             " (API: %s)" % why_api if why_api else ""), nums
     if (res.get("num_turns") or 1) > 1:
         return False, "did more than reply (%s turns)" % res.get("num_turns"), nums
     return True, None, nums
@@ -4858,7 +4921,10 @@ class Panel:
         this idle stretch's keep-alives, so the card's warning comes back. The fork's id is in KEEPING and in the
         file's "forks" before it starts, so neither this panel nor the Google Drive pause takes it for a session."""
         sid, fork, t0 = s["id"], str(uuid.uuid4()), time.time()
-        rec = dict(stretch_rec(s, self.kept.get(sid)) or {"stretch": s["at"], "sent": 0})
+        old = self.kept.get(sid) or {}
+        rec = dict(stretch_rec(s, old) or {"stretch": s["at"], "sent": 0})
+        if old.get("missed_pid"):
+            rec["missed_pid"] = old["missed_pid"]  # a miss outlives its stretch: see keepalive_fits()
         tokens, code, out, errs = (s.get("cache") or {}).get("tokens"), None, b"", b""
         try:
             st = os.stat(s["path"])
@@ -4889,6 +4955,8 @@ class Panel:
             rec["refreshed"] = t0
         else:
             rec["failed"] = why
+            if why.startswith("missed the cache") and s.get("pid"):
+                rec["missed_pid"] = s["pid"]  # none again in this Claude Code process (keepalive_fits())
         self.kept[sid] = rec
         KEEPING.discard(fork)
         self.kept = keepalive_save(self.kept, {})
@@ -4896,7 +4964,9 @@ class Panel:
         keepalive_log(sid[:8], "keep-alive %d/%d, context %s:" % (rec["sent"], KEEPALIVE_MAX, k_tokens(tokens or 0)),
                       ("refreshed (read %s, wrote %s, reply %r, %.1f s)" % (
                           k_tokens(nums["read"]), k_tokens(nums["wrote"]), nums["reply"], secs)) if good else
-                      ("not refreshed, %s (%.1f s); no more in this idle stretch" % (why, secs)))
+                      ("not refreshed, %s (%.1f s); %s" % (why, secs, "no more for this session until it is restarted"
+                                                            if rec.get("missed_pid") == s.get("pid") and s.get("pid")
+                                                            else "no more in this idle stretch")))
         self.push()
 
     def in_front(self, s):

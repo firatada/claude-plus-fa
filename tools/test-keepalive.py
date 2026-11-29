@@ -2,7 +2,8 @@
 # headless forked resume 10 minutes before it expires, 3 times at most per idle stretch.
 #   - the conditions (keepalive_fits(), keepalive_due()) by fake clock: open, idle, not waiting, not on GLM or Codex,
 #     not in WSL, not headless, a 1 h cache, a context over 100k, the setting on; due at 50 min, not at 49 nor once
-#     the cache has expired;
+#     the cache has expired; none at 200k or more while Claude Code's idle compaction is on (it compacts those
+#     itself), none after a compaction no reply followed, none again in the process where one missed;
 #   - the count: 3 per stretch, each 50 min after the last one; a failed one ends the stretch;
 #   - the reset: a real prompt (a newer `at`) starts a new stretch with 3 again;
 #   - the cache warning (cache_stage(), cache_view(), cache_rings()): stage 1 neither shown nor sounded while a
@@ -23,7 +24,8 @@ ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "CACHE_LEAD", "CACHE_LOOK", "USAGE_LINE", "KEEPALIVE_LEAD", "KEEPALIVE_MAX", "KEEPALIVE_MIN_TOKENS",
          "KEEPALIVE_WAIT", "KEEPALIVE_TEXT", "stretch_rec", "cache_base", "keepalive_fits", "keepalive_due",
          "cache_stage", "cache_view", "cache_rings", "keepalive_on", "keepalive_argv", "k_tokens", "keepalive_outcome",
-         "keepalive_forks", "keepalive_load", "keepalive_save", "keepalive_log", "append_log", "cache_of", "running")
+         "keepalive_forks", "keepalive_load", "keepalive_save", "keepalive_log", "append_log", "cache_of", "running",
+         "KEEPALIVE_COMPACT_AT", "COMPACT_LINE", "idle_compaction_on")
 T0 = 1_800_000_000.0
 MIN = 60
 
@@ -71,7 +73,7 @@ def stamp(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def session(idle_min=0, status="idle", tokens=250000, ttl=3600, now=T0, **kw):
+def session(idle_min=0, status="idle", tokens=150000, ttl=3600, now=T0, **kw):
     s = {"id": "s1", "status": status, "waiting": None, "at": now - idle_min * MIN, "distro": None, "headless": False,
          "cache": {"ttl": ttl, "tokens": tokens}, "cwd": "C:\\work", "path": None}
     s.update(kw)
@@ -118,6 +120,55 @@ class Conditions(unittest.TestCase):
         self.assertFalse(self.due(session(tokens=None), at=later))
         self.assertFalse(self.due(session(ttl=300), at=T0 + 1 * MIN))  # a 5-minute cache: never
         self.assertFalse(self.due(session(ttl=None), at=later))
+
+    def test_none_where_claude_code_compacts_the_idle_session_itself(self):
+        # idleCompaction (on unless set to false) compacts an idle session from about 200k at 55 min, before its
+        # cache expires: a keep-alive at 50 min would be wasted (measured: trials.md, 2026-11-29)
+        later, work = T0 + 52 * MIN, os.path.join(self.tmp, "work")
+        big = session(tokens=200000, cwd=work)
+        self.assertTrue(self.due(session(tokens=199999, cwd=work), at=later))
+        self.assertFalse(self.due(big, at=later))  # no settings file: Claude Code's default, on
+        user = os.path.join(self.tmp, "settings.json")
+        with open(user, "w") as f:
+            json.dump({"idleCompaction": False}, f)
+        self.assertTrue(self.due(big, at=later))  # turned off for every folder
+        os.makedirs(os.path.join(work, ".claude"))
+        with open(os.path.join(work, ".claude", "settings.local.json"), "w") as f:
+            json.dump({"idleCompaction": True}, f)
+        self.assertFalse(self.due(big, at=later))  # the folder's own setting wins
+        os.remove(os.path.join(work, ".claude", "settings.local.json"))
+        self.assertTrue(self.due(big, at=later))
+
+    def test_none_after_a_compaction_that_no_reply_followed(self):
+        path = os.path.join(self.tmp, "c.jsonl")
+        reply = {"type": "assistant", "timestamp": stamp(T0), "message": {"model": "claude-opus-5-5", "usage": {
+            "input_tokens": 2, "cache_read_input_tokens": 340000, "cache_creation_input_tokens": 10000,
+            "cache_creation": {"ephemeral_1h_input_tokens": 10000}}}}
+        boundary = {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted",
+                    "timestamp": stamp(T0 + 55 * MIN), "compactMetadata": {"trigger": "auto", "preTokens": 350000}}
+        summary = {"type": "user", "isCompactSummary": True, "timestamp": stamp(T0 + 55 * MIN),
+                   "message": {"content": "This session is being continued ..."}}
+        quoted = {"type": "user", "timestamp": stamp(T0 + 1), "message": {"content": [{"type": "tool_result",
+                  "content": '{"type":"system","subtype":"compact_boundary"}'}]}}  # only text about one
+        lines = lambda *objs: "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in objs).encode()
+
+        def of(*objs):
+            with open(path, "wb") as f:
+                f.write(lines(*objs))
+            return self.p["cache_of"](path, os.path.getsize(path))
+        self.assertEqual(of(reply, quoted)["ttl"], 3600)
+        c = of(reply, boundary, summary)
+        self.assertEqual((c["ttl"], c["tokens"], c.get("compacted")), (None, None, True))  # nothing cached to keep
+        self.assertFalse(self.due(session(ttl=c["ttl"], tokens=c["tokens"]), at=T0 + 105 * MIN))
+        self.assertEqual(of(reply, boundary, summary, dict(reply, timestamp=stamp(T0 + 70 * MIN)))["ttl"], 3600)
+
+    def test_a_miss_stops_them_for_the_session_until_it_restarts(self):
+        later = T0 + 52 * MIN
+        s = session(pid=100)
+        missed = dict(sent(dict(s, at=T0 - 300 * MIN), 1, T0 - 250 * MIN, ok=False), missed_pid=100)
+        self.assertFalse(self.due(s, missed, at=later))  # a newer stretch, the same process
+        self.assertTrue(self.due(dict(s, pid=200), missed, at=later))  # restarted: a new process
+        self.assertTrue(self.due(s, dict(missed, missed_pid=None), at=later))
 
     def test_off_by_default_and_with_the_setting(self):
         self.assertFalse(self.p["keepalive_on"]())
@@ -187,8 +238,9 @@ class Warning(unittest.TestCase):
         s = session()
         rec = sent(s, 1, T0 + 50 * MIN)
         v = self.p["cache_view"](s, T0 + 60 * MIN, rec, True, True)
-        self.assertEqual(v, {"stage": 0, "ends": int((T0 + 110 * MIN) * 1000), "tokens": 250000,
-                             "kept": {"n": 1, "of": 3, "last": int((T0 + 50 * MIN) * 1000), "ok": True, "left": 2}})
+        self.assertEqual(v, {"stage": 0, "ends": int((T0 + 110 * MIN) * 1000), "tokens": 150000,
+                             "kept": {"n": 1, "of": 3, "last": int((T0 + 50 * MIN) * 1000), "ok": True, "left": 2,
+                                      "missed": False}})
         v = self.p["cache_view"](s, T0 + 106 * MIN, sent(s, 3, T0 + 50 * MIN), True, True)
         self.assertEqual((v["stage"], v["kept"]["left"]), (2, 0))
         # the warning's setting off: what keep-alives did still shows, no stage
@@ -248,6 +300,29 @@ class Outcome(unittest.TestCase):
         self.assertIn("failed (exit 1)", why)
         self.assertEqual(out(0, self.res(104516, 12814, result="ok"), "", 104518)[:2], (True, None))  # measured
 
+    def stream(self, read, wrote, diag=None):
+        """stream-json as the fork prints it: init, the reply (with the API's diagnostics), the result."""
+        usage = {"input_tokens": 2, "cache_read_input_tokens": read, "cache_creation_input_tokens": wrote}
+        return "\n".join(json.dumps(o) for o in (
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "message": {"diagnostics": diag, "input_transformations": [], "usage": usage}},
+            {"type": "rate_limit_event"},
+            {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "ok",
+             "usage": usage})) + "\n"
+
+    def test_outcomes_from_stream_json(self):
+        out = self.p["keepalive_outcome"]
+        self.assertEqual(out(0, self.stream(224611, 2695), "", 227306)[:2], (True, None))  # measured 2026-11-29
+        good, why, nums = out(0, self.stream(37132, 164407, {"cache_miss_reason": {
+            "type": "tools_changed", "cache_missed_input_tokens": 127413}}), "", 201539)
+        self.assertFalse(good)
+        self.assertEqual(why, "missed the cache: read 37k of 202k (API: tools_changed, 127k not read)")
+        self.assertEqual(nums["api"], "tools_changed, 127k not read")
+        why = out(0, self.stream(35017, 73174, {"cache_miss_reason": {"type": "system_changed"}}), "", 108191)[1]
+        self.assertTrue(why.endswith("(API: system_changed)"))
+        self.assertEqual(out(0, self.stream(17000, 90000), "", 108191)[1], "missed the cache: read 17k of 108k")
+        self.assertIn("no answer", out(1, "not json\n", "", 108191)[1])
+
     def test_text(self):
         text = self.p["KEEPALIVE_TEXT"]
         self.assertEqual(text, "Keep-alive from claude-plus. This is not a task: use no tool, do not continue or "
@@ -260,6 +335,8 @@ class Outcome(unittest.TestCase):
         for flag in ("--fork-session", "--no-session-persistence"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("--session-id") + 1], "FORK")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")  # the API's miss reason
+        self.assertIn("--verbose", argv)  # stream-json needs it with -p
         self.assertEqual(json.loads(argv[argv.index("--settings") + 1]),
                          {"disableAllHooks": True, "permissions": {"ask": ["*"]}})  # every tool would ask ...
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")  # ... and nobody may: refused
@@ -354,6 +431,22 @@ class Run(unittest.TestCase):
         self.assertNotIn("refreshed", rec)
         self.assertIn("no more in this idle stretch", text(self.p["KEEPALIVE_LOG"]))
         self.assertFalse(self.p["keepalive_due"](self.s, rec, T0 + 55 * MIN, True))
+
+    def test_a_miss_stops_them_for_the_session_until_it_restarts(self):
+        self.answer(31694)
+        self.panel.keep_alive(dict(self.s, pid=4242))
+        rec = self.p["keepalive_load"]()["s1"]
+        self.assertEqual(rec["missed_pid"], 4242)
+        self.assertIn("no more for this session until it is restarted", text(self.p["KEEPALIVE_LOG"]))
+        newer = dict(self.s, pid=4242, at=T0 + 70 * MIN)  # the user's next prompt: a new stretch
+        self.assertFalse(self.p["keepalive_due"](newer, rec, T0 + 122 * MIN, True))
+        self.assertTrue(self.p["keepalive_due"](dict(newer, pid=5151), rec, T0 + 122 * MIN, True))
+        self.answer(118630)  # in the restarted process: the mark is carried, the new outcome recorded
+        self.panel.keep_alive(dict(newer, pid=5151))
+        rec = self.p["keepalive_load"]()["s1"]
+        self.assertEqual((rec["stretch"], rec["sent"], rec["missed_pid"]), (T0 + 70 * MIN, 1, 4242))
+        self.assertIn("refreshed", rec)
+        self.assertTrue(self.p["cache_view"](dict(newer, pid=5151), T0 + 125 * MIN, rec, True, True)["kept"]["ok"])
 
     def test_a_run_that_cannot_start_still_counts(self):
         def boom(*a, **k):

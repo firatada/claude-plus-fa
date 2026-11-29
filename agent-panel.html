@@ -840,7 +840,8 @@ const hm = ms => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", min
 function keptSaid(k) {
   return k.ok ? "Kept alive at " + hm(k.last) + " (" + k.n + " of " + k.of + ", " +
                 (k.left ? k.left + " left" : "none left") + ")."
-              : "The keep-alive at " + hm(k.last) + " did not refresh it; no more until your next prompt.";
+              : "The keep-alive at " + hm(k.last) + " did not refresh it; no more " +
+                (k.missed ? "for this session until it is restarted." : "until your next prompt.");
 }
 function cacheSaid(c, short) {
   const ms = c.ends - Date.now(), gone = c.stage === 3 || ms <= 0, k = c.kept;
