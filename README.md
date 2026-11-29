@@ -9,7 +9,7 @@ Add-ons for [Claude Code](https://code.claude.com) on Windows, so a long session
 
 ## What you get
 
-### Status line
+### Status line in your terminal
 
 <img src="docs/img/status-line.png" alt="The status line under the prompt: model, context, 5-hour and weekly usage with reset times, and the last prompt" width="825">
 
