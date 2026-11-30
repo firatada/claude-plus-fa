@@ -2870,9 +2870,27 @@ def tray_font(px):
         return ImageFont.load_default(px)
 
 
-def usage_image(pct, n):
+TASKBAR = {False: (0x20, 0x20, 0x20), True: (0xee, 0xee, 0xee)}  # dark and light taskbar, for the hollow digits
+HALO_BELOW = 3.0  # a hollow figure's digits get a halo when their colour's contrast with the taskbar is under this
+
+
+def light_taskbar():
+    """Whether the taskbar is light: Windows' own mode (Settings, Colours, 'Choose your default Windows mode')."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return bool(winreg.QueryValueEx(k, "SystemUsesLightTheme")[0])
+    except (OSError, ImportError):
+        return False
+
+
+def usage_image(pct, n, hollow=False, light=False):
     """The 5h figure drawn at n px: a rounded tile in the level's colour (so it shows on light and dark taskbars),
-    the number on it, '!' once the limit is reached (three digits do not fit)."""
+    the number on it, '!' once the limit is reached (three digits do not fit). Hollow (no session working): the
+    same colour as a ring round a clear tile and as the digits; where that colour is faint on the taskbar (green
+    and gold on a light one) the digits carry a 1 px halo in the ink the filled tile would use. On a dark taskbar
+    every level colour reads, and a halo there only muddied the thin 16 px digits (rendered 2026-11-30)."""
     from PIL import Image, ImageDraw
     pct = int(round(max(0, min(100, pct))))
     bg = next(c for top, c in LEVELS if pct < top)
@@ -2880,14 +2898,33 @@ def usage_image(pct, n):
     text = "!" if pct >= 100 else str(pct)
     im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((0, 0, n - 1, n - 1), radius=max(2, n // 7), fill=bg)  # the whole slot, corners barely round
-    for px in range(n * 2, 4, -1):  # the largest size that leaves 1 px of tile round the text
+    box, halo = (0, 0, n - 1, n - 1), 0
+    if hollow:
+        ring = max(2, round(n / 8))  # 2 px at 16 and 20, 3 at 24
+        d.rounded_rectangle(box, radius=max(2, n // 7), outline=bg, width=ring)
+        halo = 1 if contrast(bg, TASKBAR[light]) < HALO_BELOW else 0
+        room = n - 2 * ring - 2 * (1 - halo)  # 1 px clear inside the ring, or the halo touching it: either parts them
+    else:
+        d.rounded_rectangle(box, radius=max(2, n // 7), fill=bg)  # the whole slot, corners barely round
+        room = n - 2  # 1 px of tile round the text
+    for px in range(n * 2, 4, -1):  # the largest size that fits the room
         f = tray_font(px)
-        l, t, r, b = d.textbbox((0, 0), text, font=f)
-        if r - l <= n - 2 and b - t <= n - 2:
+        l, t, r, b = d.textbbox((0, 0), text, font=f, stroke_width=halo)
+        if r - l <= room and b - t <= room:
             break
-    d.text(((n - (r - l)) / 2 - l, (n - (b - t)) / 2 - t), text, font=f, fill=ink)
+    at = ((n - (r - l)) / 2 - l, (n - (b - t)) / 2 - t)
+    if hollow:
+        d.text(at, text, font=f, fill=bg, stroke_width=halo, stroke_fill=ink)
+    else:
+        d.text(at, text, font=f, fill=ink)
     return im
+
+
+def resting(im):
+    """The hero's head while no session works: the same picture grey and faded."""
+    grey = im.convert("LA").convert("RGBA")
+    grey.putalpha(im.getchannel("A").point(lambda a: a * 55 // 100))
+    return grey
 
 
 def five_hour(lim, now):
@@ -2901,18 +2938,37 @@ def five_hour(lim, now):
     return None
 
 
-def tray_key():
-    """What the tray shows: (icon size, 5h percent or None while there is no current figure, reset time)."""
+def working(s):
+    """Whether a session counts as working, the card's own test (agent-panel.html groupOf() == "busy"): open, not
+    asking, and either Claude is mid-turn or background work (child runs, subagents) runs. Waiting for the user,
+    idle and closed do not count."""
+    return bool(s.get("status")) and not s.get("waiting") and (s["status"] == "busy" or bool(s.get("bg")))
+
+
+def tray_key(busy=None):
+    """What the tray's picture shows: (icon size, any session working: True, False, or None before the first
+    scan, drawn as working, light taskbar, 5h percent or None while there is no current figure, reset time)."""
     u = five_hour(read_limits(), time.time())
-    return (tray_size(),) + ((None, None) if u is None else (int(round(max(0, min(100, u[0])))), u[1]))
+    return (tray_size(), busy, light_taskbar()) + (
+        (None, None) if u is None else (int(round(max(0, min(100, u[0])))), u[1]))
 
 
-def tray_look(key):
-    """(image, tooltip) for a tray_key(): the 5h figure, or the hero's head while there is none."""
-    n, pct, reset = key
+def tray_image(key):
+    """The picture for a tray_key(): the 5h figure, or the hero's head while there is none; hollow, or the head
+    greyed, while no session works."""
+    n, busy, light, pct, _ = key
     if pct is None:
-        return logo_image(n), "Field Agents: 5h no figure yet"
-    return usage_image(pct, n), "Field Agents: 5h %d %%, resets %s" % (pct, reset)
+        return resting(logo_image(n)) if busy is False else logo_image(n)
+    return usage_image(pct, n, hollow=busy is False, light=light)
+
+
+def tray_tip(key, count=None):
+    """The tooltip: how many sessions work (count; None before the first scan says nothing), then the 5h figure."""
+    pct, reset = key[-2:]
+    five = "5h no figure yet" if pct is None else "5h %d %%, resets %s" % (pct, reset)
+    if count is None:
+        return "Field Agents: " + five
+    return "Field Agents: %s · %s" % ("%d working" % count if count else "all idle", five)
 
 
 def load_opts():
@@ -2967,7 +3023,7 @@ def tray(events, opts):
         pystray.MenuItem("Alert Sound", lambda: events.put("opt:sound"), checked=lambda _: opts["sound"]),
         pystray.MenuItem("Quit", lambda: events.put("quit")))
     key = tray_key()
-    icon = Icon("agent-panel", *tray_look(key), menu=menu)
+    icon = Icon("agent-panel", tray_image(key), tray_tip(key), menu=menu)
     icon.key = key
     icon.run_detached()
     return icon
@@ -6100,12 +6156,19 @@ class Panel:
             time.sleep(STATUS_EVERY)
 
     def tray_update(self):
-        """The tray follows the 5h figure: redrawn only when the number, its reset or the icon size changes,
-        and back to the hero's head once the figure is gone or past its reset."""
-        key = tray_key()
-        if self.icon and key != self.icon.key:
+        """The tray follows the 5h figure and whether any session works (working(), every live pass): the picture
+        is redrawn only when working or not, the number, its reset or the icon size changes, and goes back to the
+        hero's head once the figure is gone or past its reset; the tooltip changes alone when only the count does."""
+        if not self.icon:
+            return
+        count = sum(1 for s in self.sessions if working(s)) if self.scanned else None
+        key = tray_key(None if count is None else count > 0)
+        if key != self.icon.key:
             self.icon.key = key
-            self.icon.icon, self.icon.title = tray_look(key)
+            self.icon.icon = tray_image(key)
+        tip = tray_tip(key, count)
+        if tip != self.icon.title:
+            self.icon.title = tip
 
     def push(self, force=False):
         self.tray_update()

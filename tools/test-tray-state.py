@@ -1,0 +1,177 @@
+"""The tray icon tells at a glance whether any session works: which sessions count as working (working(), the
+card's own test), the filled tile against the hollow one, the hero's head greyed, the tooltip with the count, and
+tray_update() redrawing the picture only when what it shows changes. Run: python -I tools/test-tray-state.py"""
+import ast
+import os
+import time
+import types
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PANEL = os.path.join(os.path.dirname(HERE), "agent-panel.pyw")
+TREE = ast.parse(open(PANEL, encoding="utf-8").read())
+
+
+def take(names, ns, methods=()):
+    """The module-level assignments and functions named, and the Panel methods named, run into namespace ns."""
+    keep = [n for n in TREE.body if isinstance(n, ast.Assign) and any(getattr(t, "id", None) in names for t in n.targets)]
+    keep += [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    for c in [n for n in TREE.body if isinstance(n, ast.ClassDef)]:
+        keep += [n for n in c.body if isinstance(n, ast.FunctionDef) and n.name in methods]
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+    return ns
+
+
+NAMES = {"working", "tray_key", "tray_image", "tray_tip", "usage_image", "resting", "logo_image", "LEVELS", "INK",
+         "contrast", "tray_font", "TASKBAR", "HALO_BELOW", "five_hour"}
+GREEN, GOLD, RED = (0x16, 0xa3, 0x4a), (0xf5, 0xa6, 0x23), (0xe1, 0x1d, 0x48)
+NAVY = (0x0a, 0x1a, 0x40)
+
+
+def pixels(im):
+    return [im.getpixel((x, y)) for y in range(im.height) for x in range(im.width)]
+
+
+def panel_ns(limits=None, light=False, size=16):
+    ns = {"os": os, "time": time, "MASCOT": os.path.join(os.path.dirname(HERE), "mascot"),
+          "read_limits": lambda: limits or {}, "tray_size": lambda: size, "light_taskbar": lambda: light}
+    return take(NAMES, ns, methods={"tray_update"})
+
+
+def limits(pct, ahead=3600):
+    return {"five_hour": {"used_percentage": pct, "resets_at": time.time() + ahead}}
+
+
+class Working(unittest.TestCase):
+    """working() says what the card's group says (agent-panel.html groupOf() == "busy")."""
+
+    def setUp(self):
+        self.w = panel_ns()["working"]
+
+    def test_mid_turn(self):
+        self.assertTrue(self.w({"status": "busy", "waiting": None, "bg": []}))
+
+    def test_background_work_on_an_idle_session(self):
+        self.assertTrue(self.w({"status": "idle", "waiting": None, "bg": [{"kind": "run"}]}))
+
+    def test_idle_and_shell_do_not_count(self):
+        self.assertFalse(self.w({"status": "idle", "waiting": None, "bg": []}))
+        self.assertFalse(self.w({"status": "shell", "waiting": None}))
+
+    def test_asking_does_not_count_even_with_background_work(self):
+        self.assertFalse(self.w({"status": "busy", "waiting": "permission", "bg": []}))
+        self.assertFalse(self.w({"status": "waiting", "waiting": True, "bg": [{"kind": "run"}]}))
+
+    def test_closed_does_not_count(self):
+        self.assertFalse(self.w({"status": None, "waiting": None, "bg": [{"kind": "run"}]}))
+
+
+class Tooltip(unittest.TestCase):
+    def test_count_and_figure(self):
+        ns = panel_ns(limits(69.4))
+        key = ns["tray_key"](True)
+        reset = key[-1]
+        self.assertEqual(ns["tray_tip"](key, 2), "Field Agents: 2 working · 5h 69 %%, resets %s" % reset)
+        self.assertEqual(ns["tray_tip"](key, 1), "Field Agents: 1 working · 5h 69 %%, resets %s" % reset)
+        self.assertEqual(ns["tray_tip"](ns["tray_key"](False), 0), "Field Agents: all idle · 5h 69 %%, resets %s" % reset)
+
+    def test_no_figure(self):
+        ns = panel_ns(limits(40, ahead=-5))  # past its reset
+        self.assertEqual(ns["tray_tip"](ns["tray_key"](False), 0), "Field Agents: all idle · 5h no figure yet")
+
+    def test_before_the_first_scan(self):
+        ns = panel_ns(limits(12))
+        self.assertTrue(ns["tray_tip"](ns["tray_key"](), None).startswith("Field Agents: 5h 12 %, resets "))
+
+
+class Picture(unittest.TestCase):
+    def px(self, im, x, y):
+        return im.getpixel((x, y))
+
+    def test_working_is_the_filled_tile(self):
+        ns = panel_ns(limits(30))
+        for busy in (True, None):  # before the first scan it is drawn as today
+            im = ns["tray_image"](ns["tray_key"](busy))
+            self.assertEqual(self.px(im, 8, 1)[:3], GREEN)
+            self.assertEqual(self.px(im, 1, 8)[3], 255)
+
+    def test_none_working_is_hollow_ring_and_digits_in_the_level_colour(self):
+        for size in (16, 20, 24):
+            ns = panel_ns(limits(93), size=size)
+            im = ns["tray_image"](ns["tray_key"](False))
+            self.assertEqual(im.size, (size, size))
+            self.assertEqual(self.px(im, size // 2, 0)[:3], RED)  # the ring, top edge
+            self.assertEqual(self.px(im, size // 2, 1)[:3], RED)  # 2 px thick
+            inside = self.px(im, 2 if size < 24 else 3, size // 2)
+            self.assertEqual(inside[3], 0)  # clear inside the ring, left of the digits
+            opaque = {p[:3] for p in pixels(im) if p[3] == 255}
+            self.assertNotIn((255, 255, 255), opaque)  # the digits are red, no white ink and no halo on dark
+
+    def test_halo_only_where_the_colour_is_faint_on_the_taskbar(self):
+        def navy(im):
+            return sum(1 for p in pixels(im) if p[3] > 200 and p[:3] == NAVY)
+        for pct, colour in ((30, GREEN), (69, GOLD)):
+            light = panel_ns(limits(pct), light=True)
+            dark = panel_ns(limits(pct), light=False)
+            self.assertGreater(navy(light["tray_image"](light["tray_key"](False))), 0, colour)
+            self.assertEqual(navy(dark["tray_image"](dark["tray_key"](False))), 0, colour)
+        red = panel_ns(limits(93), light=True)  # red reads on a light taskbar: no halo
+        self.assertFalse({p[:3] for p in pixels(red["tray_image"](red["tray_key"](False))) if p[3] > 200} - {RED})
+
+    def test_head_greyed_and_faded_without_a_figure(self):
+        ns = panel_ns({})
+        awake = ns["tray_image"](ns["tray_key"](True))
+        rest = ns["tray_image"](ns["tray_key"](False))
+        self.assertTrue(any(p[3] and len(set(p[:3])) > 1 for p in pixels(awake)))  # in colour
+        self.assertTrue(all(len(set(p[:3])) == 1 for p in pixels(rest) if p[3]))  # grey
+        self.assertLess(max(p[3] for p in pixels(rest)), max(p[3] for p in pixels(awake)))  # faded
+
+
+class Update(unittest.TestCase):
+    """tray_update(): the picture is redrawn only when (size, working or not, theme, percent, reset) changes."""
+
+    def setUp(self):
+        self.ns = panel_ns(limits(50))
+        self.drawn = []
+        image = self.ns["tray_image"]
+        self.ns["tray_image"] = lambda k: self.drawn.append(k) or image(k)
+        self.icon = types.SimpleNamespace(key=None, icon=None, title=None)
+        self.panel = types.SimpleNamespace(icon=self.icon, scanned=True, sessions=[])
+
+    def update(self, *sessions, scanned=True):
+        self.panel.sessions, self.panel.scanned = list(sessions), scanned
+        self.ns["tray_update"](self.panel)
+
+    def test_follows_working_and_redraws_only_on_change(self):
+        busy = {"status": "busy", "waiting": None, "bg": []}
+        bg = {"status": "idle", "waiting": None, "bg": [{"kind": "agent"}]}
+        idle = {"status": "idle", "waiting": None, "bg": []}
+        self.update(busy, idle)
+        self.assertEqual(len(self.drawn), 1)
+        self.assertTrue(self.icon.key[1])
+        self.assertIn("1 working", self.icon.title)
+        self.update(busy, bg)  # two working now: the tooltip alone changes
+        self.assertEqual(len(self.drawn), 1)
+        self.assertIn("2 working", self.icon.title)
+        self.update(busy, bg)  # nothing changed
+        self.assertEqual(len(self.drawn), 1)
+        self.update(idle, {"status": None, "waiting": None, "bg": []})
+        self.assertEqual(len(self.drawn), 2)  # every session stopped: hollow
+        self.assertIs(self.icon.key[1], False)
+        self.assertIn("all idle", self.icon.title)
+        self.update(busy)
+        self.assertEqual(len(self.drawn), 3)
+        self.assertTrue(self.icon.key[1])
+
+    def test_unknown_before_the_first_scan(self):
+        self.update(scanned=False)
+        self.assertIsNone(self.icon.key[1])
+        self.assertNotIn("idle", self.icon.title)
+
+    def test_no_icon(self):
+        self.panel.icon = None
+        self.update()  # no tray (pystray missing): nothing to do, no error
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -399,7 +399,7 @@ class TrayIcon(unittest.TestCase):
         saved = {k: sys.modules.get(k) for k in ("pystray", "pystray._util")}
         sys.modules["pystray"], sys.modules["pystray._util"] = fake, util
         try:
-            t = take({"tray"}, {"tray_key": lambda: 1, "tray_look": lambda k: (None, "tip"),
+            t = take({"tray"}, {"tray_key": lambda: 1, "tray_image": lambda k: None, "tray_tip": lambda k: "tip",
                                 "user32": User32(fg=CHROME), "time": types.SimpleNamespace(time=lambda: 123.25)})
             events = queue.Queue()
             icon = t["tray"](events, {"dock": "right", "alerts": True, "sound": True})
