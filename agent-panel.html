@@ -1932,7 +1932,11 @@ function placeHide() {
   $("hide").before($("shots"));
 }
 
-window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); if (xp) peekAsk(); }, dock: setDock, col: colHover };
+// say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after
+// starting), under that session's card, else above the bottom link
+const sayLate = (r, sid) => r && say(sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null, r.t, r.err);
+window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
+  say: sayLate };
 document.body.classList.toggle("top", window.DOCK === "top");
 placeHide();
 render();

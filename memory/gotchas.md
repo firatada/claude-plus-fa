@@ -23,6 +23,7 @@ Owns: the platform and tool traps met while building claude-plus-fa, each with w
 - `WM_CLOSE` to a console window under Windows Terminal (the default terminal here, `HKCU\Console\%%Startup` DelegationTerminal) closes every tab; a process ending with exit code 0 makes it close only its tab.
 - `UnregisterHotKey` from another thread fails (error 1419); a dead process's hotkeys are freed.
 - WSLg's `msrdc.exe` reads every text clipboard at once, quiet formats or not.
+- `wsl.exe ... -- <cmd>` runs `<cmd>` through a shell of its own first, so `$?` and `$var` in it are expanded before the inner `bash -c` sees them (measured: `ec=` empty); `--exec` passes the arguments as they are.
 - A `WS_EX_NOACTIVATE` window with no taskbar button gets no `HSHELL_FLASH` (a test window needs `WS_EX_APPWINDOW`); a message-only window gets no shell hook.
 - pythonw started detached has an invalid stdin (OSError 9 from `subprocess`): pass `stdin=DEVNULL`.
 - pystray loads its ICO with `LR_DEFAULTSIZE` (32 px at 100 %) and the tray shrinks it.

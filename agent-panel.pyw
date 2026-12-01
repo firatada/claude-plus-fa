@@ -469,6 +469,11 @@ SESSION_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 RESUME = "claude --resume %s --dangerously-skip-permissions"
 NEW = "claude --dangerously-skip-permissions"  # a new session from the header's "+" (start_new())
 NEW_MAX = 10           # recent folders the "+" menu lists
+# run after claude inside a distro: a claude that fails (not installed there: 127) leaves its console open on the error
+# instead of closing it at once; a clean exit closes it as before
+KEEP_OPEN = 'ec=$?; [ $ec -ne 0 ] && { echo; echo "Claude Code exited ($ec). Press Enter to close."; read; }'
+PROBE_WAIT = 6         # seconds the hidden look for claude inside a distro may take (claude_in(); 0.3 s measured)
+QUICK_EXIT = 3         # seconds: a console started from the panel that ends this soon is said so (ended_quickly())
 WSL_UNC = re.compile(r"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$", re.I)  # a folder inside a WSL distro
 WIDTH = 280            # logical pixels
 STRIP = 46             # logical pixels: the top dock's strip, a 34 px tab centred in it (6 px above and below);
@@ -1298,9 +1303,10 @@ def open_session(s, cmd=None):
     """Resume a session in a new console in its folder; returns the console's process."""
     cmd = cmd or RESUME % s["id"]
     title = "claude: " + clean(s["title"])
-    if s["distro"]:  # a session started inside WSL: resume it there
-        return subprocess.Popen(["wsl.exe", "-d", s["distro"], "--cd", s["cwd"], "--", "bash", "-lic", cmd],
-                                creationflags=CREATE_NEW_CONSOLE, env=clean_env())
+    if s["distro"]:  # a session started inside WSL: resume it there. --exec, not --: wsl.exe hands what follows --
+        # to a shell of its own first, which expands KEEP_OPEN's $? and $ec before bash sees them
+        return subprocess.Popen(["wsl.exe", "-d", s["distro"], "--cd", s["cwd"], "--exec", "bash", "-lic",
+                                 "%s; %s" % (cmd, KEEP_OPEN)], creationflags=CREATE_NEW_CONSOLE, env=clean_env())
     # "//host/share/..." is a UNC folder too (a transcript may write it so); cmd started there stands in C:\Windows
     cwd = s["cwd"].replace("/", "\\") if s["cwd"].startswith("//") else s["cwd"]
     if cwd.startswith("\\\\"):  # cmd cannot stand in a UNC folder; PowerShell can
@@ -1319,9 +1325,53 @@ def folder_name(path):
 
 def wsl_folder(path):
     """(distro, Linux path) for a folder inside a WSL distro written the Windows way (\\\\wsl.localhost\\<distro>\\...
-    or \\\\wsl$\\<distro>\\...), else (None, path): a new session there starts inside the distro, as a resumed one."""
+    or \\\\wsl$\\<distro>\\...), else (None, path)."""
     m = WSL_UNC.match(path.replace("/", "\\"))
     return (m.group(1), (m.group(2) or "").replace("\\", "/") or "/") if m else (None, path)
+
+
+def claude_in(distro):
+    """Whether a login shell inside the distro finds claude: hidden, at most PROBE_WAIT s; anything else is no."""
+    try:
+        r = subprocess.run(["wsl.exe", "-d", distro, "--exec", "bash", "-lic", "command -v claude"],
+                           capture_output=True, stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                           timeout=PROBE_WAIT, env=clean_env())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
+def new_way(path, sessions, probe=claude_in):
+    """(distro, cwd) a new session in `path` starts with; a folder outside WSL as it is. A folder inside a distro
+    starts the way that folder's latest session ran: inside the distro when it was started there (its "distro"),
+    else by Windows' Claude Code in the \\\\wsl.localhost folder (PowerShell, as open_session() resumes it). A distro
+    folder with no session yet starts inside the distro only when claude is found there (probe), else the Windows way."""
+    distro, linux = wsl_folder(path)
+    if not distro:
+        return None, path
+    unc = path.replace("/", "\\")
+    want = (distro.lower(), linux.rstrip("/") or "/")
+    for s in sorted(sessions, key=lambda s: s.get("at") or 0, reverse=True):
+        if not s.get("cwd"):
+            continue
+        d, l = wsl_folder(where_of(s))
+        if d and (d.lower(), l.rstrip("/") or "/") == want:
+            return (s["distro"], s["cwd"]) if s.get("distro") else (None, unc)
+    return (distro, linux) if probe(distro) else (None, unc)
+
+
+def ended_quickly(proc, wait=QUICK_EXIT):
+    """The exit code when a console just started ends within `wait` s (Claude Code did not get going), else None."""
+    try:
+        return proc.wait(timeout=wait)
+    except Exception:  # subprocess.TimeoutExpired: still running, as it should
+        return None
+
+
+def quick_exit_note(name, code):
+    if isinstance(code, int) and code > 0x7FFFFFFF:
+        code -= 1 << 32  # Windows' exit codes are signed: wsl.exe's 4294967295 is -1
+    return err("Claude Code closed right after starting in %s (exit code %s)." % (name, code))
 
 
 def recent_folders(sessions, exists=folder_exists, n=NEW_MAX):
@@ -1342,21 +1392,24 @@ def recent_folders(sessions, exists=folder_exists, n=NEW_MAX):
     return out
 
 
-def start_new(path, launch=open_session):
+def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=None):
     """A new Claude Code session (NEW) in a new console in `path`, started as a closed session is resumed
-    (open_session(): cmd, PowerShell for a UNC folder, wsl.exe --cd inside a distro). A folder gone since the menu
-    listed it, or the picker showed it, is said so and nothing starts."""
+    (open_session(): cmd, PowerShell for a UNC folder, wsl.exe --cd inside a distro); a folder inside a WSL distro
+    the way its own sessions run (new_way()). A folder gone since the menu listed it, or the picker showed it, is said
+    so and nothing starts. watch(process, name): told of every console started, to say so when it ends at once."""
     path = (path or "").strip()
     if not path:
         return None
     name = folder_name(path)
     if not os.path.isdir(path):
         return err("%s is not there any more. Pick another folder." % path)
-    distro, cwd = wsl_folder(path)
+    distro, cwd = new_way(path, sessions, probe)
     try:
-        launch({"id": None, "cwd": cwd, "distro": distro, "title": name}, NEW)
+        proc = launch({"id": None, "cwd": cwd, "distro": distro, "title": name}, NEW)
     except OSError as e:
         return err("Claude Code could not start in %s: %s" % (name, e.strerror or e))
+    if watch and proc is not None:
+        watch(proc, name)
     return ok("Starting a new session in %s…" % name)
 
 
@@ -3234,7 +3287,7 @@ class Api:
 
     def new_session(self, path):
         self._p.used = time.time()
-        return start_new(str(path))
+        return start_new(str(path), sessions=list(self._p.sessions), watch=self._p.watch_launch)
 
     def pick_folder(self):
         self._p.used = time.time()
@@ -6222,7 +6275,8 @@ class Panel:
             return err("The folder picker could not open.")
         if not got:
             return None
-        return start_new(got[0] if isinstance(got, (list, tuple)) else got)
+        return start_new(got[0] if isinstance(got, (list, tuple)) else got, sessions=list(self.sessions),
+                         watch=getattr(self, "watch_launch", None))
 
     def open(self, sid):
         """Start a closed session, once. Each call runs on its own thread, and a held Enter or Space on a card sends
@@ -6250,8 +6304,24 @@ class Panel:
             if sid in running() or time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT:
                 return None
             self.launched[sid] = time.time()
-            open_session(s, resume_cmd(s) if not s["distro"] else None)
+            self.watch_launch(open_session(s, resume_cmd(s) if not s["distro"] else None), s["folder"], sid)
         return opening("Opening " + short(s["title"], end="…"), "Opening…")
+
+    def watch_launch(self, proc, name, sid=None):
+        """A console the panel started (a resume, sid; a new session, None) that ends within QUICK_EXIT s is said so
+        where the panel says errors: under the card, else above the bottom link; a resume may then be tried again
+        at once (LAUNCH_WAIT no longer holds it)."""
+        def run():
+            code = ended_quickly(proc)
+            if code is None:
+                return
+            if sid:
+                self.launched.pop(sid, None)
+            try:
+                self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(quick_exit_note(name, code)), json.dumps(sid)))
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
 
     def raise_return(self, sid):
         """A click on the card of a session still running on GLM or Codex: that window comes up (a second click
