@@ -16,7 +16,7 @@ We show the model, how full the context is, and your 5-hour and weekly usage wit
 
 ### Auto compact and auto memory
 
-At 90 % context we have Claude commit your finished work, update `memory.md` and write `handoff.md`. After Claude Code compacts, and when you start a session in a project with a `handoff.md`, we have Claude read both first.
+At 90 % context we have Claude commit your finished work, bring `memory.md` up to date, log what was tried in `trials.md` and write `handoff.md`. After Claude Code compacts, and when you start a session in a project with a `handoff.md`, we have Claude read both first.
 
 ### Usage limit: carry on with GLM or Codex
 

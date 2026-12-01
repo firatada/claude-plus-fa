@@ -30,14 +30,18 @@ CONFIG = os.path.join(os.path.expanduser("~"), ".claude", "claude-plus.local.jso
 WARN_STEPS = (
     "write everything down, because auto-compaction is close and only a summary survives it: "
     "commit the work that is verified, never half-done work; update the project's memory.md "
-    "(current state, new files, commands, open questions, and each decision with its reason); "
-    "write handoff.md in the project root (goal, current focus, decision timeline, abandoned "
-    "approaches, work in flight, the exact next step; link memory.md, do not copy it); commit "
-    "those documents; tell the user a new session can start from handoff.md")
+    "with the current state only (current state, new files, commands, open questions), each fact "
+    "on one line rewritten in place, never decisions or history; write each attempt not yet "
+    "written down, with its result, to trials.md in that attempt's folder (or the project root); "
+    "write the decisions taken and their reasons to the project's own decisions doc if it has "
+    "one, else to the decision timeline in handoff.md; write handoff.md in the project root "
+    "(goal, current focus, decision timeline, abandoned approaches, work in flight, the exact "
+    "next step; link memory.md, never copy it); commit those documents; tell the user a new "
+    "session can start from handoff.md")
 RESUME_STEPS = (
     "check git log for commits made after memory.md was last updated and write down what they "
     "left out, then write down every decision, dead end and trap the summary holds that no "
-    "document does")
+    "document does, the attempts it holds with their results in trials.md")
 
 
 def own_rule():
