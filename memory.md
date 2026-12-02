@@ -214,3 +214,4 @@ What is true now, nothing else. How it got here (test runs, measurements, fixes,
 ## Open questions
 - The busy card's last action ("Edit memory.md", "Bash: npm test") from the transcript tail: feasible within the 2 s pass (measured, see `trials.md`), not built; the maintainer has not decided whether to show it.
 - An option, not done: the `--carry` SessionStart hook could print a hint when a resumed session's last turn was not `claude-*`.
+- Reply window, a drag in a code block: `clickAction()` opens no box, but the text is not selected in the real window: pywebview's `create_window` default `text_select=False` puts `user-select: none` on `body`, which `#replies .code pre` inherits (so a double or triple click selects nothing there either). `#replies .code pre { user-select: text; }` made the drag select in the hidden test instance (2026-12-02); not built, the maintainer has not decided.

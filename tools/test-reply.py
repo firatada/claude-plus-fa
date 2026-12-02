@@ -684,8 +684,10 @@ out.codes = blocks("```js\nconst a = 1;\n```\n\n~~~\n" + Array.from({length: 60}
 const C = (o) => clickAction(Object.assign({own: false, moved: false, detail: 1, box: false, text: false}, o));
 out.click = {open: C({}), close: C({box: true}), keep: C({box: true, text: true}), drag: C({moved: true}),
   dragShut: C({moved: true, box: true}), dbl: C({detail: 2}), triple: C({detail: 3, box: true}), own: C({own: true}),
-  ownOpen: C({own: true, box: true})};
-out.tips = [paraTip("p"), paraTip("li"), paraTip("table")];
+  ownOpen: C({own: true, box: true}), selected: C({selected: true}), selectedShut: C({selected: true, box: true})};
+out.tips = [paraTip("p"), paraTip("li"), paraTip("table"), paraTip("code")];
+// a code block is a block with its own source (the fence and every line) and last line, closed or not
+out.codeSrc = [blocks("Intro.\n\n```py\nx = 1\n```\n\nAfter."), blocks("Run:\n```\na\nb")].map(bs => bs.map(b => [b.kind, b.src, b.last]));
 out.tab = [tabTarget(5, 0, false), tabTarget(5, 3, false), tabTarget(5, 4, false), tabTarget(5, 4, true), tabTarget(5, 0, true),
   tabTarget(1, 0, false), tabTarget(5, -1, false)];
 // what the panel sends is held only while a box has the keyboard of the window in front, or words are being dictated
@@ -843,8 +845,9 @@ class Markdown(unittest.TestCase):
 
     def test_a_code_block_is_drawn_open_short_or_long(self):
         short, long = self.md["codes"]
-        for h in (short, long):
-            self.assertTrue(h.startswith('<div class="code open"><button type="button" data-tip="Hides the code">'), h[:80])
+        for h in (short, long):  # a block like any other: its key and its hint; the head keeps its own tooltip
+            self.assertTrue(h.startswith('<div class="para code open" data-key="k" data-tip="Click to answer this code block">'
+                                         '<button type="button" data-tip="Hides the code">'), h[:140])
         self.assertIn("<span>1 line</span>", short)
         self.assertIn("<span>60 lines</span>", long)
         self.assertIn("line 59</pre>", long)
@@ -894,12 +897,16 @@ class Markdown(unittest.TestCase):
 
     def test_drag_double_click_and_own_targets_never_toggle(self):
         c = self.md["click"]
-        for k in ("drag", "dragShut", "dbl", "triple", "own", "ownOpen"):
-            self.assertEqual(c[k], "", k)
+        for k in ("drag", "dragShut", "dbl", "triple", "own", "ownOpen", "selected", "selectedShut"):
+            self.assertEqual(c[k], "", k)  # selected: text selected in a code block opens and closes nothing
 
     def test_the_hint_says_what_a_click_does(self):
         self.assertEqual(self.md["tips"], ["Click to answer this paragraph", "Click to answer this item",
-                                           "Click to answer this table"])
+                                           "Click to answer this table", "Click to answer this code block"])
+
+    def test_a_code_blocks_source_is_its_fence_and_lines(self):
+        self.assertEqual(self.md["codeSrc"], [[["p", "Intro.", 0], ["code", "```py\nx = 1\n```", 4], ["p", "After.", 6]],
+                                              [["p", "Run:", 0], ["code", "```\na\nb", 3]]])  # unclosed: to the end
 
     def test_send_takes_every_answer_shown_in_block_order(self):
         self.assertEqual([(a["key"], a["text"], a["passage"]) for a in self.md["send"]],
@@ -2151,7 +2158,7 @@ addEventListener("error", e => errs.push(e.message));
   ev(pre, "pointerdown", pq.left + 40, pq.top + 8); ev(pre, "mousedown", pq.left + 40, pq.top + 8);
   ev(pre, "pointerup", pq.left + 40, pq.top + 8); ev(pre, "mouseup", pq.left + 40, pq.top + 8); ev(pre, "click", pq.left + 40, pq.top + 8);
   await later(20);
-  o.codeClick = [rows().length - rows0, area.hidden];
+  o.codeClick = [rows().slice(rows0), area.hidden];
   o.codeCursor = getComputedStyle(pre).cursor;
   // part of the code selected, scrolled sideways: Ctrl+C's copy is that text alone, as plain text
   pre.scrollLeft = 200;
@@ -2209,7 +2216,7 @@ class AreaAnywherePage(unittest.TestCase):
     def test_a_code_blocks_scroll_bar_scrolls_and_its_code_selects_natively(self):
         self.assertGreater(self.o["bar"], 0)  # the long line gives it a scroll bar
         self.assertEqual((self.o["barDraws"], self.o["codeNative"], self.o["codeDraws"]), (False, True, False))
-        self.assertEqual(self.o["codeClick"], [0, True])  # a drag or a click on code opens no box, draws no area
+        self.assertEqual(self.o["codeClick"], [["m1#4"], True])  # a drag opens no box; a click in place opens its own
         self.assertEqual(self.o["codeCursor"], "text")
 
     def test_ctrl_c_copies_the_selected_code_as_plain_text_in_a_scrolled_line(self):
@@ -2221,6 +2228,170 @@ class AreaAnywherePage(unittest.TestCase):
         self.assertTrue(self.o["outsideTakesCode"])
 
 
+# A code block answered (asked 2026-12-02), in the real page (headless Edge, events dispatched to the page): its hint
+# says a click answers it; a press released in place on its code opens its box under it, caret in it, a second closes
+# it while empty; a drag on its code, or a click while part of it is selected, opens nothing; its head folds it and
+# opens no box; Tab and Shift+Tab reach it; its answer is a draft, comes back after a redraw, and Send to Session takes
+# it between the blocks around it, with the fenced source as its passage and the closing fence as its line.
+CODE_ANSWER_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+const errs = [];
+addEventListener("error", e => errs.push(e.message));
+(async () => {
+  const R = "Run this first.\n\n```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```\n\nThen tell me.";
+  const st = answers => ({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers, selections: [], note: "", pins: []});
+  reply.show(st({}));
+  await later(50);
+  const ev = (el, type, x, y, o) => { const e = new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, Object.assign({bubbles: true,
+    cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse",
+    isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}, o)); el.dispatchEvent(e); return e; };
+  const click = (el, x, y, x1 = x, y1 = y) => {
+    ev(el, "pointerdown", x, y); ev(el, "mousedown", x, y);
+    if (x1 !== x || y1 !== y) for (let k = 1; k <= 5; k++) ev(el, "pointermove", x + (x1 - x) * k / 5, y + (y1 - y) * k / 5);
+    ev(el, "pointerup", x1, y1); ev(el, "mouseup", x1, y1); ev(el, "click", x1, y1);
+  };
+  const rows = () => [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
+  const typeIn = (t, v) => { t.value = v; t.dispatchEvent(new Event("input", {bubbles: true})); };
+  const key = (t, k, shift) => t.dispatchEvent(new KeyboardEvent("keydown", {key: k, shiftKey: !!shift, bubbles: true, cancelable: true}));
+  const code = document.querySelector("#replies .para.code"), pre = code.querySelector("pre");
+  const o = {tip: code.dataset.tip, key: code.dataset.key};
+  let q = pre.getBoundingClientRect();
+  // a click in place on its code: its box under it, caret in it; a second click closes it while empty
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  const ae = document.activeElement;
+  o.opened = [rows(), ae.closest(".ansrow") && ae.closest(".ansrow").previousElementSibling === code, code.dataset.tip === undefined];
+  ae.blur();
+  await later(20);
+  o.leftEmpty = rows();
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  o.secondCloses = rows();
+  document.activeElement.blur();
+  // a drag on its code: nothing opens, no area
+  click(pre, q.left + 30, q.top + 8, q.left + 160, q.top + 26);
+  await later(20);
+  o.drag = [rows(), document.getElementById("area").hidden];
+  // part of its code selected (as a native drag leaves it), then the click that ends it: nothing opens
+  const rg = document.createRange(); rg.setStart(pre.firstChild, 4); rg.setEnd(pre.firstChild, 12);
+  getSelection().removeAllRanges(); getSelection().addRange(rg);
+  ev(pre, "click", q.left + 30, q.top + 8);
+  await later(20);
+  o.selected = rows();
+  getSelection().removeAllRanges();
+  // its head folds it and opens no box; a second press opens it again
+  const head = code.querySelector("button"), hq = head.getBoundingClientRect();
+  click(head, hq.left + 40, hq.top + 10);
+  await later(20);
+  o.fold = [code.classList.contains("open"), rows()];
+  click(head, hq.left + 40, hq.top + 10);
+  await later(20);
+  o.unfold = [code.classList.contains("open"), rows()];
+  // Tab from the first paragraph's box reaches the code block's, Tab again the next paragraph's, Shift+Tab back
+  const p0 = document.querySelector('#replies .para[data-key="m1#0"]'), p0q = p0.getBoundingClientRect();
+  click(p0, p0q.left + 30, p0q.top + p0q.height / 2);
+  await later(20);
+  typeIn(document.activeElement, "first");
+  key(document.activeElement, "Tab");
+  await later(20);
+  o.tab1 = document.activeElement.closest(".ansrow").dataset.for;
+  typeIn(document.activeElement, "Use -File too.");
+  key(document.activeElement, "Tab");
+  await later(20);
+  o.tab2 = document.activeElement.closest(".ansrow").dataset.for;
+  typeIn(document.activeElement, "last");
+  key(document.activeElement, "Tab", true);
+  await later(20);
+  o.back = document.activeElement.closest(".ansrow").dataset.for;
+  document.activeElement.blur();
+  await later(400);
+  o.draft = T.drafts.filter(d => d[1] === "m1#1").slice(-1)[0];
+  o.count = document.getElementById("count").textContent;
+  // a redraw brings its answer back in its box
+  const kept = {};
+  for (const [, k, passage, text] of T.drafts) { if (text) kept[k] = {text, passage}; else delete kept[k]; }
+  reply.show(st(kept));
+  await later(50);
+  const cb = document.querySelector('.ansrow[data-for="m1#1"] .ans');
+  o.redrawn = [rows(), cb && cb.value];
+  document.getElementById("send").click();
+  await later(30);
+  o.sent = T.sends[0][1];
+  o.errs = errs;
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class CodeAnswerPage(unittest.TestCase):
+    o = None
+    R = "Run this first.\n\n```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```\n\nThen tell me."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(CODE_ANSWER_TEST, budget=6000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["errs"], [])
+
+    def test_its_hint_says_a_click_answers_it(self):
+        self.assertEqual((self.o["tip"], self.o["key"]), ("Click to answer this code block", "m1#1"))
+
+    def test_a_click_on_its_code_opens_its_box_under_it_and_a_second_closes_it_empty(self):
+        self.assertEqual(self.o["opened"], [["m1#1"], True, True])  # under it, caret in it; no hint while open
+        self.assertEqual(self.o["leftEmpty"], ["m1#1"])  # left by blur alone it stays, as any block's
+        self.assertEqual(self.o["secondCloses"], [])
+
+    def test_a_drag_or_a_selection_on_its_code_opens_nothing(self):
+        self.assertEqual(self.o["drag"], [[], True])
+        self.assertEqual(self.o["selected"], [])
+
+    def test_its_head_folds_it_and_opens_no_box(self):
+        self.assertEqual(self.o["fold"], [False, []])
+        self.assertEqual(self.o["unfold"], [True, []])
+
+    def test_tab_and_shift_tab_reach_it(self):
+        self.assertEqual((self.o["tab1"], self.o["tab2"], self.o["back"]), ("m1#1", "m1#2", "m1#1"))
+
+    def test_its_answer_is_a_draft_counted_and_back_after_a_redraw(self):
+        sid, key, passage, text = self.o["draft"]
+        self.assertEqual((sid, key, passage, text), ("s1", "m1#1", "```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```", "Use -File too."))
+        self.assertEqual(self.o["count"], "3 answers")
+        self.assertEqual(self.o["redrawn"], [["m1#0", "m1#1", "m1#2"], "Use -File too."])
+
+    def test_send_takes_it_between_its_neighbours(self):
+        self.assertEqual([(a["key"], a["text"], a["line"]) for a in self.o["sent"]],
+                         [("m1#0", "first", 0), ("m1#1", "Use -File too.", 5), ("m1#2", "last", 7)])
+
+    def test_its_answer_goes_after_the_whole_quoted_code_block_named_by_its_first_line(self):
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        p.seen("s1", "m1", self.R, None)
+        self.assertEqual(p.reply_text("s1", self.o["sent"]).split("\n")[2:],
+                         ["> Run this first.", "", 'My answer to "Run this first.": first', "",
+                          "> ```powershell", "> Get-ChildItem -Recurse", "> Sort-Object Length", "> ```", "",
+                          'My answer to "Get-ChildItem -Recurse": Use -File too.', "",
+                          "> Then tell me.", "", 'My answer to "Then tell me.": last'])
+
+    def test_its_pictures_are_numbered_in_reading_order(self):
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        p.seen("s1", "m1", self.R, None)
+        src = "```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```"
+        answers = [{"key": "m1#0", "passage": "Run this first.", "text": "\ue000C:\\s\\a.png\ue001", "files": [r"C:\s\a.png"], "line": 0},
+                   {"key": "m1#1", "passage": src, "text": "see \ue000C:\\s\\b.png\ue001", "files": [r"C:\s\b.png"], "line": 5},
+                   {"key": "m1#2", "passage": "Then tell me.", "text": "\ue000C:\\s\\c.png\ue001", "files": [r"C:\s\c.png"], "line": 7}]
+        lines = p.reply_text("s1", answers).split("\n")
+        self.assertIn('My answer to "Get-ChildItem -Recurse": see [Image 2]', lines)
+        self.assertEqual(lines.index("> ```") + 2, lines.index('My answer to "Get-ChildItem -Recurse": see [Image 2]'))
+        self.assertIn('My answer to "Then tell me.": [Image 3]', lines)
+
+
 class AreaAnswerText(unittest.TestCase):
     """How an area's answer reads inside the quoted reply (agent-reply.py lead(), answer_block())."""
 
@@ -2230,7 +2401,10 @@ class AreaAnswerText(unittest.TestCase):
     def test_the_lead_names_the_blocks_and_the_first_line(self):
         self.assertEqual(ar.lead("x", 0), 'My answer to "x":')
         self.assertEqual(ar.lead("\n  \n", 0), "My answer:")  # nothing to name
-        self.assertEqual(ar.lead("```js\nx\n```", 1), 'My answer to "```js":')  # one block: as a block's own answer
+        self.assertEqual(ar.lead("```js\nx\n```", 1), 'My answer to "x":')  # one block: as a block's own answer
+        self.assertEqual(ar.lead("```js\n```", 0), 'My answer to "```js":')  # no code: the fence names it
+        self.assertEqual(ar.lead("~~~\n\n  Get-Item x\n~~~", 0), 'My answer to "Get-Item x":')
+        self.assertEqual(ar.lead("```\nx\n```\n\nAfter.", 2), 'My answer to all 2 blocks from "x" down to here, as a whole:')
         self.assertEqual(ar.lead("\n## Plan\n\n- a", 2), 'My answer to all 2 blocks from "## Plan" down to here, as a whole:')
 
     def test_a_blocks_own_lead_names_its_first_line(self):

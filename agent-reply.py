@@ -44,6 +44,7 @@ AREA = 'My answer to all %d blocks from "%s" down to here, as a whole:'  # leads
 WHOLE = "whole"
 WHOLE_LEAD = "My answer to %s, as a whole:"
 NAME_CUT = 60          # characters of the first line named in ANSWER and AREA
+FENCE = re.compile(r"(`{3,}|~{3,})")  # a code fence (a stripped line), as the page's blocks() opens a code block
 
 
 def stamp(ts):
@@ -570,8 +571,13 @@ def lead(passage, n):
     """What leads an answer, naming the first non-blank line of what it answers, so Claude reads which block it
     belongs to: ANSWER for a block's own answer (and a one-block area), AREA with their number for an area of several
     blocks; ANSWER_BARE when the passage has no text. The line is cut at NAME_CUT with "…", its double quotes become
-    single ones, and a ":N" in it goes in backticks, so quote-reply.py never takes it for a marker."""
-    first = next((l.strip() for l in (passage or "").split("\n") if l.strip()), "")
+    single ones, and a ":N" in it goes in backticks, so quote-reply.py never takes it for a marker. A passage that
+    starts with a code fence is named by its first line of code (the fence itself when the code is empty)."""
+    lines = [l.strip() for l in (passage or "").split("\n") if l.strip()]
+    first = lines[0] if lines else ""
+    fence = FENCE.match(first)
+    if fence and len(lines) > 1 and not lines[1].startswith(fence.group(1)):
+        first = lines[1]
     if not first:
         return ANSWER_BARE
     if len(first) > NAME_CUT:

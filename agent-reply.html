@@ -15,10 +15,10 @@
      reply.show()), its markdown drawn as Claude Code draws it: headings, bold, italics, strikethrough, inline code,
      links (web addresses in the browser; file:/// links and Windows paths found on disk with Windows' own handler,
      since Ctrl+click in the terminal opens only half of a wrapped file link), lists, quotes, tables (a table is one paragraph) and rules. Claude's text is
-     never changed. A click on a paragraph (a list item and a table count as one) opens a box under it,
+     never changed. A click on a paragraph (a list item, a table and a code block count as one) opens a box under it,
      "Type your answer…", with the caret in it; another click on that paragraph closes it while it is empty, and a
      box holding text stays open (2026-11-23: resting the pointer only tints the paragraph and, after a moment, says
-     it can be answered). A drag that selects text, a double click, and clicks on a link, a code block, Pin or a
+     it can be answered). A drag that selects text, a double click, and clicks on a link, a code block's head, Pin or a
      ":N" badge never open or close a box. Several boxes can be open. What the user types there is theirs, in blue on
      a light blue ground with a blue rule on the left, kept per session (agent-panel.pyw stores it through api.draft)
      until a newer prompt is typed (sending it keeps it); a box with a kept answer is open when the reply is shown.
@@ -195,6 +195,10 @@ code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--
 .code > button { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0;
   background: none; color: var(--muted); font: 400 12px "Segoe UI", system-ui, sans-serif; text-align: left; }
 .code > button:hover { color: var(--blue); }
+.para.code { padding: 0; }
+/* hover tints a code block as a paragraph, over its own grey (the area's tint below stays its own) */
+#replies .para.code:not(.inarea):not(.copied):hover { background-color: var(--surface2);
+  background-image: linear-gradient(rgba(27, 77, 245, .04), rgba(27, 77, 245, .04)); }
 .code svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; flex: none; transition: transform .16s var(--snap); }
 .code.open svg { transform: rotate(90deg); }
@@ -376,7 +380,8 @@ function blocks(text) {
       while (i < lines.length && !(lines[i].trim().startsWith(fence[1]) && !lines[i].trim().slice(fence[1].length).trim())) body.push(lines[i++]);
       const to = Math.min(i, lines.length - 1);
       i++;
-      out.push({kind: "code", lang: fence[2] || "", lines: body, from, to});
+      // a code block is answered whole (2026-12-02): its source is the fence and every line, as Claude wrote them
+      out.push({kind: "code", lang: fence[2] || "", lines: body, src: lines.slice(from, to + 1).join("\n"), last: to, from, to});
       continue;
     }
     if (!line.trim()) { flush(); i++; continue; }
@@ -473,7 +478,7 @@ function blockHtml(b, key) {
   if (b.kind === "code") {
     const first = b.lines.find(l => l.trim()) || "";
     const n = b.lines.length;
-    return `<div class="code open"><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><pre>${esc(b.lines.join("\n"))}</pre></div>`;
+    return `<div class="para code open" ${k}><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><pre>${esc(b.lines.join("\n"))}</pre></div>`;
   }
   if (b.kind === "hr") return '<div class="hr"></div>';
   if (b.kind === "h") return `<div class="para h${b.level <= 2 ? " h" + b.level : ""}" ${k}>${inline(b.text)}</div>`;
@@ -489,13 +494,14 @@ function blockHtml(b, key) {
 }
 
 // ---------- a click on a paragraph and its answer box (pure, so tools/test-reply.py runs it in node) ----------
-// c: own (the click's own target acts: a link, a code block, Pin, a ":N" badge, the box itself, or no paragraph),
-// moved (the pointer went 4 px or more between press and release: a drag, which draws the area), detail (2 and more:
-// part of a double or triple click, which selects a word or a paragraph), box (the paragraph's box is open), text
-// (the box holds text).
+// c: own (the click's own target acts: a link, a code block's head, Pin, a ":N" badge, the box itself, or no
+// paragraph), moved (the pointer went 4 px or more between press and release: a drag, which draws the area, or on a
+// code block's text selects it), detail (2 and more: part of a double or triple click, which selects a word or a
+// paragraph), selected (text in the block is selected: a code block's, selected natively), box (the paragraph's box
+// is open), text (the box holds text).
 // Answers "open" (and focus it), "close", "focus" (a box holding text never closes on a click) or "" (nothing).
 function clickAction(c) {
-  if (c.own || c.moved || c.detail > 1) return "";
+  if (c.own || c.moved || c.detail > 1 || c.selected) return "";
   if (!c.box) return "open";
   return c.text ? "focus" : "close";
 }
@@ -506,7 +512,7 @@ function quickInsert(v, s, e, q) {
   return {value: v.slice(0, a) + q + v.slice(b), caret: a + q.length};
 }
 function paraTip(kind) {  // the hint of a block whose box is shut (an open box's block has none)
-  return `Click to answer this ${kind === "table" ? "table" : kind === "li" ? "item" : "paragraph"}`;
+  return `Click to answer this ${kind === "table" ? "table" : kind === "li" ? "item" : kind === "code" ? "code block" : "paragraph"}`;
 }
 // Tab and Shift+Tab in an answer box: the block whose box opens next, in reading order across the replies shown.
 // n blocks, i the box's own block; answers the index to go to, or -1 at either end (the box is then only left).
@@ -527,7 +533,8 @@ function holdsUpdates(o) { return !!(o.box && o.focused) || !!o.dictating; }
 //     bar (#body's, or a code block's or pre line's own sideways bar): the control's own
 //   the second or third press of a double or triple click (detail 2+): the browser's word or paragraph selection
 //   a code block's text (asked 2026-12-02): selected natively as in any editor, Ctrl+C copies it as plain text; a
-//     press released in place stays a click; an area that takes in a code block is drawn from outside it
+//     press released in place with nothing selected opens its box, as a paragraph's; an area that takes in a code
+//     block is drawn from outside it
 //   anything else (text, links, blank space): a drag from it draws the rectangle once the pointer has gone 4 px; a
 //     press released in place stays a click (a paragraph's box opens, a link opens)
 // c: {button, ctl, scrollbar, code, detail}. Answers "area" or "".
@@ -947,7 +954,7 @@ function grow(t) {  // the box grows with its text by itself; while dictated wor
   t.style.minHeight = g ? g.offsetHeight + "px" : "";
   size();
 }
-function kindOf(p) { return p.classList.contains("table") ? "table" : p.classList.contains("li") ? "li" : "para"; }
+function kindOf(p) { return ["table", "li", "code"].find(k => p.classList.contains(k)) || "para"; }
 // a block's own box, right after it (an area's box after the area's last block is not that block's)
 function ownRow(p) { const r = p && p.nextElementSibling; return r && r.classList.contains("ansrow") && !r.classList.contains("area") ? r : null; }
 // The box: its editable line first (row.firstChild), then the quick answers (QUICK, from the panel's "quick"), each a chip
@@ -2044,26 +2051,28 @@ document.addEventListener("click", e => {
   }
   const row = tg.closest(".ansrow");
   if (row) { row.firstChild.focus(); return; }
-  const hit = tg.closest("#replies .para");
-  if (hit && !tg.closest(".qb, a.lnk")) {
-    // the paragraph as drawn now: an update held while a box had the keyboard is drawn when the press leaves it
-    const p = $("replies").querySelector(`.para[data-key="${CSS.escape(hit.dataset.key)}"]`);
-    const box = ownRow(p);
-    const act = !p ? "" : clickAction({own: false, detail: e.detail, box: !!box, text: !!(box && boxFilled(box)),
-      moved: dragged(e)});
-    tipHide();
-    if (act === "open") openBox(p, undefined, true).focus();
-    else if (act === "close") closeBox(box);
-    else if (act === "focus") box.firstChild.focus();
-    return;
-  }
-  const code = tg.closest(".code > button");
+  const code = tg.closest(".code > button");  // a code block's head folds it, never opens its box
   if (code) {
     const c = code.parentElement, open = c.classList.toggle("open");
     const n = c.querySelector("pre").textContent.split("\n").length;
     code.dataset.tip = open ? "Hides the code" : (n === 1 ? "Shows the line" : "Shows the " + n + " lines");
     tipHide();
     size();
+    return;
+  }
+  const hit = tg.closest("#replies .para");
+  if (hit && !tg.closest(".qb, a.lnk")) {
+    // the paragraph as drawn now: an update held while a box had the keyboard is drawn when the press leaves it
+    const p = $("replies").querySelector(`.para[data-key="${CSS.escape(hit.dataset.key)}"]`);
+    const box = ownRow(p);
+    const s = getSelection(), selected = !s.isCollapsed && !!p && p.contains(s.anchorNode);  // a code block's text selected
+    const act = !p ? "" : clickAction({own: false, detail: e.detail, box: !!box, text: !!(box && boxFilled(box)),
+      moved: dragged(e), selected});
+    tipHide();
+    if (act === "open") openBox(p, undefined, true).focus();
+    else if (act === "close") closeBox(box);
+    else if (act === "focus") box.firstChild.focus();
+    return;
   }
 });
 
