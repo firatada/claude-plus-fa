@@ -138,7 +138,7 @@ class Scale(unittest.TestCase):
         fake = types.SimpleNamespace(GetDpiForWindow=lambda h: 120)
         ns = take((), (), ("scale",), user32=fake,
                   MonitorFromRect=lambda ref, flag: 2 if ref._obj.left >= 1920 else 1,
-                  monitor_scale=lambda m: {1: 1.0, 2: 1.5}[m])
+                  monitor_scale=lambda m: {1: 1.0, 2: 1.5}[m], text_scale=lambda: 1.0)
         p = ns["P"]()
         p.hwnd = 9
         self.assertEqual(p.scale((10, 10, 1, 1)), 1.0)
@@ -253,7 +253,7 @@ class Windows(unittest.TestCase):
                      "REPLY_BELOW", "ALERT_W", "ALERT_ROWS", "STRIP"),
                     ("strip_rect", "card_h", "scale", "reply_place") + tuple(extra),
                     MonitorFromRect=lambda ref, flag: 2 if ref._obj.left >= 1920 else 1,
-                    monitor_scale=lambda m: {1: 1.0, 2: 1.5}.get(m, 1.0),
+                    monitor_scale=lambda m: {1: 1.0, 2: 1.5}.get(m, 1.0), text_scale=lambda: 1.0,
                     user32=types.SimpleNamespace(GetDpiForWindow=lambda h: 96))
 
     def panel(self, ns):
@@ -337,7 +337,7 @@ class RealPC(unittest.TestCase):
         protos = [n for n in TREE.body if isinstance(n, ast.Assign) and any(
             getattr(t, "id", "") in ("MonitorFromRect", "MonitorFromWindow", "GetMonitorInfo", "MONITORENUMPROC",
                                      "EnumDisplayMonitors", "GetMonitorInfoEx", "MonitorFromPoint") for t in n.targets)]
-        ns = take(("monitor_info", "monitors", "pick_monitor", "monitor_scale"), ("WIDTH", "STRIP", "DROP_ROOM"),
+        ns = take(("monitor_info", "monitors", "pick_monitor", "text_scale", "monitor_scale"), ("WIDTH", "STRIP", "DROP_ROOM"),
                   classes=("MONITORINFO", "MONITORINFOEX", "APPBARDATA", "Edge"), user32=ctypes.windll.user32,
                   shell32=Shell())
         exec(compile(ast.fix_missing_locations(ast.Module(body=protos, type_ignores=[])), "agent-panel.pyw", "exec"), ns)
@@ -354,7 +354,7 @@ class RealPC(unittest.TestCase):
                 name, "primary" if primary else "", mon.right - mon.left, mon.bottom - mon.top, mon.left, mon.top,
                 work.left, work.top, work.right, work.bottom, s), end="")
             self.assertTrue(mon.left <= work.left < work.right <= mon.right and mon.top <= work.top < work.bottom <= mon.bottom)
-            self.assertIn(s, (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0))
+            self.assertIn(round(s / ns["text_scale"](), 4), (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0))  # Text size apart
             e = ns["Edge"](0, name)
             x, y, w, hh = e.place("right")
             self.assertEqual((x + w, y, hh, w), (work.right, work.top, work.bottom - work.top, round(280 * s)))

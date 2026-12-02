@@ -64,6 +64,11 @@ def clean_env():
     keep = registry_env_names()
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("CLAUDE", "ANTHROPIC")) or k.upper() in keep}
+    # a panel started from Git Bash passes on MSYSTEM (UCRT64, MINGW64): Claude Code then takes its console for
+    # mintty and its Space hold never records (seen on 2.1.334: "keep holding…", then nothing)
+    for k in [k for k in env if k.upper() == "MSYSTEM" or k.upper().startswith(("MSYSTEM_", "MINGW_"))]:
+        if k.upper() not in keep:
+            env.pop(k)
     env["TERM"] = "xterm-256color"
     env.pop("NO_COLOR", None)
     return env
@@ -274,6 +279,18 @@ class VoiceHost:
                 return m.group(1).strip()
         return None
 
+    def metering(self):
+        """True while Claude Code draws its level meter (METER) on the prompt line: it is recording. From 2.1.334
+        on a hold shows 'keep holding…', then only the meter in the prompt, no 'listening…' under it."""
+        pc = self.prompt_cells()
+        if not pc:
+            return False
+        y0, _ = pc
+        with self.lock:
+            row = self.screen.buffer[y0]
+            line = "".join(row[x].data for x in range(self.cols))
+        return any(ch in METER for ch in line)
+
     def status(self):
         """Claude Code's voice line under the prompt: 'keep holding…', 'listening…', 'Transcribing…',
         'No speech detected.' and its other notes, as drawn; '' when none."""
@@ -298,15 +315,31 @@ class VoiceHost:
         return pred()
 
     def answer_trust(self):
-        """The folder-trust question ('Do you trust the files in this folder?' / 'Yes, proceed')
-        is answered with its own number key, only while it is on screen."""
+        """The folder-trust question, answered Yes only while it is on screen. Older Claude Code numbers its options
+        ('1. Yes, proceed'): the Yes option's own number key. Newer (2.1.3xx) lists 'No, exit' first, unnumbered,
+        with the cursor (U+276F) on it, so a '1' or a bare Enter would answer No and end it: the arrow keys move the
+        cursor to the Yes line, then Enter."""
         t = self.text()
-        if re.search(r"trust the files|Yes, proceed|Yes, I trust", t, re.I):
-            self.log("trust question on screen; answering 1")
-            self.proc.write("1")
+        if not re.search(r"trust the files|trust this folder|Yes, proceed|Yes, I trust", t, re.I):
+            return False
+        m = re.search(r"(\d)\.\s*Yes\b", t)
+        if m:
+            self.log("trust question on screen; answering %s" % m.group(1))
+            self.proc.write(m.group(1))
             self.trusted = True
             return True
-        return False
+        lines = t.splitlines()
+        yes = next((i for i, l in enumerate(lines) if re.search(r"\bYes, (I trust|proceed)", l, re.I)), None)
+        cur = next((i for i, l in enumerate(lines) if l.lstrip().startswith("❯")), None)
+        if yes is None or cur is None:
+            return False  # not fully drawn yet: looked at again on the next change
+        moves = "\x1b[B" * (yes - cur) if yes >= cur else "\x1b[A" * (cur - yes)
+        self.log("trust question on screen; moving %+d to Yes and confirming" % (yes - cur))
+        self.proc.write(moves)
+        time.sleep(0.2)
+        self.proc.write("\r")
+        self.trusted = True
+        return True
 
 
 # ---------- the panel's takes ----------
@@ -319,7 +352,7 @@ GUARD_S = 0.6          # no Space this long after a release: Claude Code's doubl
 SETTLE_S = 0.35        # after the release, the text must stay the same this long, with no voice word shown, to be final
 RELEASE_MIN_S = 0.3    # ... and at least this long after the release (Claude Code waits 200 ms for repeats to stop)
 FINAL_WAIT_S = 15      # no final text this long after the release: an error, the take goes to Voice to Text
-LISTEN_WAIT_S = 2.5    # no "listening…" this long after the first Space: an error (measured 0.2 to 0.3 s)
+LISTEN_WAIT_S = 4.0    # no "listening…" or level meter this long after the first Space: an error (0.2 to 0.3 s on 2.1.330, 1.6 s on 2.1.334)
 BEAT_S = 1.5           # the page reads at least this often while Space is held; past it the hold is let go
 MAX_HOLD_S = 300       # a hold is let go after this long whatever the page says
 SLOT_WAIT_S = 2.0      # a new hold waits this long for the last take's prompt to be emptied
@@ -658,7 +691,7 @@ class Dictation:
                 bad = [s for s in new if any(e in s.lower() for e in ERROR_WORDS)]
                 if bad:
                     err = "Claude Code says: " + " | ".join(bad)
-            if "listening" in low and t["listened"] is None:
+            if t["listened"] is None and ("listening" in low or (not err and h.metering())):
                 t["listened"] = now
             if text != t["text"]:
                 t["text"], t["changed"] = text, now

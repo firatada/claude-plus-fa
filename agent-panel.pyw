@@ -4147,16 +4147,29 @@ def pick_monitor(mons, screen):
             or (mons[0] if mons else None))
 
 
+def text_scale():
+    """Windows' Text size (Settings > Accessibility > Text size, TextScaleFactor 100-225 %). WebView2 zooms every page
+    by it on top of the display scale, so a window sized in CSS pixels at the display scale alone cuts its page off at
+    any text size over 100 %. Read each time, so a change in Settings takes effect at the next placement."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as k:
+            return min(max(int(winreg.QueryValueEx(k, "TextScaleFactor")[0]), 100), 225) / 100.0
+    except (OSError, ValueError, TypeError):
+        return 1.0
+
+
 def monitor_scale(mon):
-    """A display's scale as Windows' Settings name it, 1.0 at 100 %, 1.25, 1.5, 1.75: its effective DPI over 96;
-    1.0 when it cannot be read."""
+    """A display's scale for the panel's pages: its effective DPI over 96 (Windows' Settings: 1.0 at 100 %, 1.25,
+    1.5, 1.75) times Windows' Text size (text_scale()), since WebView2 zooms every page by both; the display's
+    alone (1.0) when it cannot be read."""
     x, y = ctypes.c_uint(), ctypes.c_uint()
     try:
         if mon and ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(mon), 0, ctypes.byref(x), ctypes.byref(y)) == 0:
-            return x.value / 96.0 or 1.0  # MDT_EFFECTIVE_DPI
+            return (x.value / 96.0 or 1.0) * text_scale()  # MDT_EFFECTIVE_DPI
     except Exception:
         pass
-    return 1.0
+    return text_scale()
 
 
 def put(hwnd, after, x, y, w, h, flags):
@@ -4541,7 +4554,7 @@ class Panel:
         if at:
             x, y, w, h = at
             return monitor_scale(MonitorFromRect(ctypes.byref(wt.RECT(x, y, x + max(w, 1), y + max(h, 1))), 2))
-        return user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0
+        return (user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0) * text_scale()
 
     def place(self, dock=None):
         dock = dock or self.opts["dock"]

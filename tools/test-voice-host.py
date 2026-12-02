@@ -41,8 +41,9 @@ class Fake:
     Spaces keep coming; 200 ms without one ends the hold, "Transcribing…" for a moment, then the final text."""
 
     def __init__(self, words="merhaba dünya nasılsın", listen=True, note="", error="", unreadable=False,
-                 start_fails=False):
+                 start_fails=False, meter_only=False):
         self.words, self.listen, self.note, self.error = words.split() if words else [], listen, note, error
+        self.meter_only, self.meter = meter_only, False  # 2.1.334: no "listening…", only the level meter
         self.unreadable, self.start_fails = unreadable, start_fails
         self.keys, self.spaces, self.cleared, self.dead = [], [], 0, False
         self.text, self.st, self.trusted = "", "", True
@@ -92,8 +93,9 @@ class Fake:
                 self.st = "keep holding…"
                 return
             held = sp[-1] - sp[4]
+            self.meter = False
             if now - sp[-1] < 0.06:  # still held
-                self.st = "listening…"
+                self.st, self.meter = ("", True) if self.meter_only else ("listening…", False)
                 n = min(len(self.words), int(held / 0.05))
                 self.text = " ".join(self.words[:n])
             elif now - sp[-1] < 0.2:
@@ -105,6 +107,10 @@ class Fake:
     def typed(self):
         self.sim()
         return None if self.unreadable else self.text
+
+    def metering(self):
+        self.sim()
+        return self.meter
 
     def status(self):
         self.sim()
@@ -227,6 +233,14 @@ t0 = time.monotonic()
 phases, r = take(d, 2.0)
 check("never listening: error while held", r and r["phase"] == "error" and "listening" in r["why"]
       and time.monotonic() - t0 < 1.2, (r, time.monotonic() - t0))
+
+# 5b. Claude Code 2.1.334: no "listening…", only the level meter on the prompt line: it counts as listening
+f = Fake(meter_only=True)
+d, _ = make_dictation(f)
+ready(d)
+phases, r = take(d, 0.8)
+check("meter alone: listening, then done with the words", "listening" in phases and r and r["phase"] == "done"
+      and r["text"] == "merhaba dünya nasılsın", (phases, r))
 
 # 6. a screen that cannot be read: the take goes to Voice to Text
 f = Fake()
