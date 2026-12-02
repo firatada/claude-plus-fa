@@ -1,14 +1,15 @@
-# Trial: the covered panel coming up under a resting pointer, on real windows. The repo's agent-panel.pyw runs as a
-# hidden test instance (instance-shots-trial.py: its own mutex and events, a made-up profile in %TEMP%, every window
-# cloaked by DWM, so never seen and never in front), with a throwaway window in a process of its own, cloaked too,
-# over the panel's left part. The real z-order, SetWindowPos and foreground are used; only the pointer is scripted
-# (cursor_at), and the window under it is worked out from the real z-order and rectangles of these windows alone
-# (window_at), since cloaked windows are not hit by WindowFromPoint and the real mouse is never moved. No key is sent,
-# no window of anyone else's is raised, focused or minimised.
+# Trial: a covered panel, screenshot strip or Reply window coming up under a resting pointer, on real windows. The
+# repo's agent-panel.pyw runs as a hidden test instance (instance-shots-trial.py: its own mutex and events, a made-up
+# profile in %TEMP%, every window cloaked by DWM, so never seen and never in front), with a throwaway window in a
+# process of its own, cloaked too, over part of one of them at a time. The real z-order, SetWindowPos and foreground
+# are used; only the pointer is scripted (cursor_at), and the window under it is worked out from the real z-order and
+# rectangles of these windows alone (window_at), since cloaked windows are not hit by WindowFromPoint and the real
+# mouse is never moved. No key is sent, no window of anyone else's is raised, focused or minimised.
 #   python tools/hover-raise-trial.py OUT
-# OUT gets result.json (each step: the z-order of panel and cover, the foreground before and after, the time it took)
-# and raised.png / back.png (the panel and the cover drawn in the order measured). Run without -I: pywebview is a
-# user-site package. The profile is deleted at the end.
+# OUT gets result.json (first what Windows does with the panel's owned windows when one of them alone is raised or
+# put back; then for each target, each step: the z-order of the band and the cover, the foreground before and after,
+# the time it took) and <target>-raised.png / <target>-back.png (the band's windows and the cover drawn in the order
+# measured). Run without -I: pywebview is a user-site package. The profile is deleted at the end.
 import argparse, ctypes, ctypes.wintypes as wt, importlib.util, json, os, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +48,7 @@ m = wt.MSG()
 while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
     u.TranslateMessage(ctypes.byref(m)); u.DispatchMessageW(ctypes.byref(m))
 '''
+FLAGS = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 
 
 def rect(h):
@@ -65,6 +67,17 @@ def order(*hs):
     return out
 
 
+def between(a, b):
+    """How many shown windows stand between a (above) and b (below) in the real z-order; None when a is not above b."""
+    n, h = 0, user32.GetWindow(a, 2)
+    while h:
+        if h == b:
+            return n
+        n += bool(user32.IsWindowVisible(h))
+        h = user32.GetWindow(h, 2)
+    return None
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("out")
@@ -73,7 +86,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     base = tempfile.mkdtemp(prefix="claude-plus-test-hover-")
     ns_args = argparse.Namespace(dsf=None, dock="right", pyw=os.path.join(HERE, "..", "agent-panel.pyw"), wait=0)
-    result = {"steps": []}
+    result = {"owned": {}, "targets": {}}
     try:
         inst.run(ns_args, out, base, act=lambda panel, ns: act(panel, ns, out, result))
     finally:
@@ -83,108 +96,177 @@ def main():
     print(json.dumps(result, indent=1))
 
 
+def cover(x, y, w, h):
+    p = subprocess.Popen([sys.executable, "-I", "-c", COVER, str(x), str(y), str(w), str(h)],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    return p, int(p.stdout.readline())
+
+
 def act(panel, ns, out, result):
-    for _ in range(150):  # the page up and placed
-        if panel.hwnd and panel.page_ready:
+    for _ in range(200):  # the pages up, the strip and the Reply window shown
+        if (panel.hwnd and panel.page_ready and panel.strip_hwnd and panel.reply_hwnd
+                and user32.IsWindowVisible(panel.strip_hwnd) and user32.IsWindowVisible(panel.reply_hwnd)):
             break
         time.sleep(0.1)
     time.sleep(1.5)
-    P = panel.hwnd
-    pr = rect(P)
-    cov = subprocess.Popen([sys.executable, "-I", "-c", COVER, str(pr[0] - 300), str(pr[1] + 150), "440", "400"],
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    P, S, R = panel.hwnd, panel.strip_hwnd, panel.reply_hwnd
+    band = (P, S, R)
+    names = {P: "panel", S: "strip", R: "reply"}
+    result.update(panel=P, strip=S, reply=R, rects={names[h]: rect(h) for h in band},
+                  shown={names[h]: bool(user32.IsWindowVisible(h)) for h in band},
+                  owner={names[h]: user32.GetWindow(h, 4) for h in (S, R)})  # GW_OWNER
+    real_cloaked = ns["cloaked"]
+    mine = set()
+    ns["cloaked"] = lambda h: real_cloaked(h) and h not in mine
+    ptr = [None]
+    ns["cursor_at"] = lambda: ptr[0]
+    shown = lambda h: user32.IsWindowVisible(h) and not user32.IsIconic(h)
+
+    def window_at(pt):
+        for h in order(*[h for h in tuple(mine) + band if h and shown(h)]):
+            r = rect(h)
+            if r[0] <= pt[0] < r[2] and r[1] <= pt[1] < r[3]:
+                return h
+        return None
+    ns["window_at"] = window_at
+
+    def surface(h):
+        user32.SetWindowPos(h, -1, 0, 0, 0, 0, FLAGS)
+        user32.SetWindowPos(h, -2, 0, 0, 0, 0, FLAGS)
+
+    def named(hs, C):
+        return [names.get(h, "cover") for h in hs]
+
+    # --- what Windows does with the owned windows (measured before deciding what comes along with what) ---
+    c_proc, C = cover(0, 0, 100, 100)
+    mine.add(C)
     try:
-        C = int(cov.stdout.readline())
-        mine = {C}
-        real_cloaked = ns["cloaked"]
-        ns["cloaked"] = lambda h: real_cloaked(h) and h not in mine
-        ptr = [None]
-        ns["cursor_at"] = lambda: ptr[0]
-        shown = lambda h: user32.IsWindowVisible(h) and not user32.IsIconic(h)
-
-        def window_at(pt):
-            cand = [h for h in (C, P, panel.strip_hwnd, panel.reply_hwnd) if h and shown(h)]
-            for h in order(*cand):
-                r = rect(h)
-                if r[0] <= pt[0] < r[2] and r[1] <= pt[1] < r[3]:
-                    return h
-            return None
-        ns["window_at"] = window_at
-        panel.surface()  # the test panel over everything ordinary, then the cover over it: the cover is right above
-        user32.SetWindowPos(C, -1, 0, 0, 0, 0, 0x13)
-        user32.SetWindowPos(C, -2, 0, 0, 0, 0, 0x13)
-        on_panel, on_cover, off = (pr[2] - 40, pr[1] + 60), (pr[0] + 40, pr[1] + 300), (pr[0] - 600, pr[1] + 300)
-        up = lambda: order(C, P)[0] == P
-
-        def step(name, moves, want_up, wait):
-            fg0 = user32.GetForegroundWindow()
-            t0, flip = time.time(), None
-            for pt, secs in moves:
-                end = time.time() + secs
-                while time.time() < end:
-                    ptr[0] = pt
-                    if flip is None and up() == want_up and want_up != before:
-                        flip = time.time() - t0
-                    time.sleep(0.01)
-            end = time.time() + wait
-            while time.time() < end:
-                if flip is None and up() == want_up and want_up != before:
-                    flip = time.time() - t0
-                time.sleep(0.01)
-            fg1 = user32.GetForegroundWindow()
-            r = {"step": name, "panel_up": up(), "want_up": want_up, "ok": up() == want_up and fg0 == fg1,
-                 "foreground_same": fg0 == fg1, "fg_before": fg0, "fg_after": fg1,
-                 "seconds_to_change": None if flip is None else round(flip, 3),
-                 "cover_right_above_panel": panel.above_panel() == C, "hover_state": bool(panel.hover)}
-            result["steps"].append(r)
-            return r
-
-        def jiggle(pt, secs):
-            return [((pt[0] + i % 2, pt[1]), 0.05) for i in range(int(secs / 0.05))]
-
-        result.update(panel=P, cover=C, panel_rect=pr, cover_rect=rect(C), order_at_start=order(C, P))
-        ptr[0] = off
-        time.sleep(0.3)
-        before = up()
-        step("rest on the panel's visible part 0.8 s: comes up", jiggle(on_panel, 0.8), True, 0)
-        shot(out, "raised.png", P, C, panel)
-        before = up()
-        step("pointer onto the panel's covered part (the panel is up there), then away: back under the cover", [(on_cover, 0.2), (off, 0.6)], False, 0)
-        shot(out, "back.png", P, C, panel)
-        before = up()
-        step("a pass across (0.15 s): nothing", [(on_panel, 0.05), ((on_panel[0] + 1, on_panel[1]), 0.1), (off, 0.6)],
-             False, 0)
-        step("rest again: comes up", jiggle(on_panel, 0.8), True, 0)
-        panel.used = time.time()  # a click on the panel: on_front() marks it used (follow_front is off here)
-        before = up()
-        step("clicked, then the pointer leaves: stays up", [(off, 1.0)], True, 0)
-        result["all_ok"] = all(s["ok"] for s in result["steps"])
+        def under_cover():
+            surface(P)
+            surface(C)
+            return named(order(C, *band), C)
+        o = result["owned"]
+        o["start: the band, then the cover over it"] = under_cover()
+        for h in (R, S):
+            n = names[h]
+            under_cover()
+            surface(h)
+            o["%s alone topmost then not topmost" % n] = named(order(C, *band), C)
+            o["%s alone: shown windows between it and the panel" % n] = between(h, P)
+            user32.SetWindowPos(h, C, 0, 0, 0, 0, FLAGS)
+            o["then %s alone put right under the cover" % n] = named(order(C, *band), C)
+        under_cover()
+        surface(P)
+        o["panel topmost then not topmost"] = named(order(C, *band), C)
+        user32.SetWindowPos(P, C, 0, 0, 0, 0, FLAGS)
+        o["then the panel put right under the cover"] = named(order(C, *band), C)
+        o["then shown windows between the reply window and the panel"] = between(R, P)
     finally:
-        cov.stdin.close()
-        cov.wait(5)
+        c_proc.stdin.close()
+        c_proc.wait(5)
+        mine.discard(C)
+
+    # --- each window covered in turn: rest comes up, leave goes back, a pass, a click keeps it ---
+    rects = {h: rect(h) for h in band}
+
+    def off_point():
+        for x in range(0, 4000, 40):
+            for y in range(0, 2000, 40):
+                if not any(r[0] - 20 <= x < r[2] + 20 and r[1] - 20 <= y < r[3] + 20 for r in rects.values()):
+                    return (x, y)
+
+    off = off_point()
+    for target in (R, S, P):
+        tr = rects[target]
+        w, h = tr[2] - tr[0], tr[3] - tr[1]
+        # the cover over the target's left 60 %, a little taller than it; its right part stays visible
+        c_proc, C = cover(tr[0] - 20, tr[1] - 20, int(w * 0.6) + 20, h + 40)
+        mine.add(C)
+        steps = result["targets"][names[target]] = {"cover": rect(C), "steps": []}
+        try:
+            on_target = (tr[2] - max(6, int(w * 0.15)), (tr[1] + tr[3]) // 2)
+            if window_at(on_target) != target:  # the visible part is under another band window: a free point
+                on_target = next(((x, y) for x in range(tr[2] - 3, tr[0], -7) for y in range(tr[1] + 3, tr[3], 7)
+                                  if window_at((x, y)) == target), on_target)
+            on_cover = (tr[0] + 10, (tr[1] + tr[3]) // 2)
+            others = [hh for hh in band if hh != target]
+            on_other = next(((rects[o][0] + rects[o][2]) // 2, (rects[o][1] + rects[o][3]) // 2) for o in others)
+            panel.hover = panel.hover_from = None
+            surface(P)
+            surface(C)
+            ptr[0] = off
+            time.sleep(0.3)
+            up = lambda: order(C, target)[0] == target
+            state = {"before": up()}
+
+            def step(name, moves, want_up):
+                fg0 = user32.GetForegroundWindow()
+                t0, flip = time.time(), None
+                for pt, secs in moves:
+                    end = time.time() + secs
+                    while time.time() < end:
+                        ptr[0] = pt
+                        if flip is None and up() == want_up and want_up != state["before"]:
+                            flip = time.time() - t0
+                        time.sleep(0.01)
+                fg1 = user32.GetForegroundWindow()
+                z = named(order(C, *band), C)
+                r = {"step": name, "up": up(), "want_up": want_up, "ok": up() == want_up and fg0 == fg1,
+                     "foreground_same": fg0 == fg1, "seconds_to_change": None if flip is None else round(flip, 3),
+                     "order": z, "cover_right_above": user32.GetWindow(C, 2) in band and up() is False}
+                steps["steps"].append(r)
+                state["before"] = up()
+                return r
+
+            def jiggle(pt, secs):
+                return [((pt[0] + i % 2, pt[1]), 0.05) for i in range(int(secs / 0.05))]
+
+            steps["start"] = named(order(C, *band), C)
+            step("rest on its visible part 0.8 s: comes up", jiggle(on_target, 0.8), True)
+            shot(out, names[target] + "-raised.png", band, C, names)
+            step("onto the cover's place (it is up there), then away: back under the cover",
+                 [(on_cover, 0.2), (off, 0.6)], False)
+            shot(out, names[target] + "-back.png", band, C, names)
+            step("a pass across (0.15 s): nothing", [(on_target, 0.05), ((on_target[0] + 1, on_target[1]), 0.1),
+                                                     (off, 0.6)], False)
+            step("rest again: comes up", jiggle(on_target, 0.8), True)
+            step("on to another of the panel's windows and back: stays up", [(on_other, 0.6), (on_target, 0.3)], True)
+            step("away: back under the cover", [(off, 0.6)], False)
+            step("rest again: comes up", jiggle(on_target, 0.8), True)
+            panel.used = time.time()  # a click on it: on_front() marks it used (follow_front is off here)
+            step("clicked, then the pointer leaves: stays up", [(off, 1.0)], True)
+            steps["all_ok"] = all(s["ok"] for s in steps["steps"])
+        finally:
+            c_proc.stdin.close()
+            c_proc.wait(5)
+            mine.discard(C)
+            panel.hover = None
+    result["all_ok"] = all(t["all_ok"] for t in result["targets"].values())
 
 
-def shot(out, name, P, C, panel):
-    """The panel's own picture (PrintWindow) and the cover (a plain dark window) drawn in the measured order."""
+def shot(out, name, band, C, names):
+    """The band's windows' own pictures (PrintWindow) and the cover (a plain dark window) drawn in the measured
+    order, over the box that holds them all."""
     from PIL import Image, ImageDraw
-    pr, cr = rect(P), rect(C)
-    tmp = os.path.join(out, "_panel.png")
-    inst.capture(P, tmp)
-    pim = Image.open(tmp).convert("RGB")
-    os.remove(tmp)
-    x0, y0 = min(pr[0], cr[0]), min(pr[1], cr[1])
-    x1, y1 = max(pr[2], cr[2]), max(pr[3], cr[3])
+    rs = {h: rect(h) for h in band + (C,) if user32.IsWindowVisible(h)}
+    pics = {}
+    for h in band:
+        if h in rs:
+            tmp = os.path.join(out, "_w.png")
+            inst.capture(h, tmp)
+            pics[h] = Image.open(tmp).convert("RGB")
+            os.remove(tmp)
+    x0, y0 = min(r[0] for r in rs.values()), min(r[1] for r in rs.values())
+    x1, y1 = max(r[2] for r in rs.values()), max(r[3] for r in rs.values())
     canvas = Image.new("RGB", (x1 - x0, y1 - y0), (235, 235, 235))
     d = ImageDraw.Draw(canvas)
-
-    def draw(h):
-        if h == P:
-            canvas.paste(pim, (pr[0] - x0, pr[1] - y0))
+    for h in reversed(order(*rs)):
+        r = rs[h]
+        if h in pics:
+            canvas.paste(pics[h], (r[0] - x0, r[1] - y0))
         else:
-            d.rectangle([cr[0] - x0, cr[1] - y0, cr[2] - x0 - 1, cr[3] - y0 - 1], fill=(48, 53, 64))
-            d.text((cr[0] - x0 + 12, cr[1] - y0 + 12), "covering window", fill=(255, 255, 255))
-    for h in reversed(order(C, P)):
-        draw(h)
+            d.rectangle([r[0] - x0, r[1] - y0, r[2] - x0 - 1, r[3] - y0 - 1], fill=(48, 53, 64))
+            d.text((r[0] - x0 + 12, r[1] - y0 + 12), "covering window", fill=(255, 255, 255))
     canvas.save(os.path.join(out, name))
 
 

@@ -1,6 +1,7 @@
-# Tests for the covered panel coming up while the pointer rests on it (Panel.hover_turn() and its parts): a window
-# (a terminal, a browser) over part of the panel; the pointer moving onto the panel's visible part and resting there
-# HOVER_WAIT brings the panel up over it without activating it (the foreground never changes), and leaving it for
+# Tests for a covered panel, screenshot strip or Reply window coming up while the pointer rests on it
+# (Panel.hover_turn() and its parts): a window (a terminal, a browser) over part of one of them; the pointer moving
+# onto that window's visible part and resting there HOVER_WAIT brings the band (the panel with the strip and the Reply
+# window it owns) up over it without activating it (the foreground never changes), and leaving the band for
 # HOVER_WAIT puts it back right under that window, unless it was clicked (kept up) or the user went on elsewhere.
 # Run: python -I tools/test-hover-raise.py   (fake user32, fake windows and a scripted pointer: no window is touched)
 # The .pyw is never imported (that would trip its one-instance mutex and raise the running panel): the functions are
@@ -24,21 +25,26 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("hover_turn", "hover_holds", "hover_raise", "hover_back", "above_panel", "covered", "surface",
+METHODS = ("hover_turn", "band", "hover_holds", "hover_raise", "hover_back", "above_panel", "covered", "surface",
            "keep_under", "covers", "lift", "beneath", "stay_over")
 ns = take({"HOVER_WAIT", "HOVER_EVERY", "LIFT_AGAIN"}, {"ctypes": ctypes}, METHODS)
 WAIT = ns["HOVER_WAIT"]
 
-TERM, BROWSER, BACK, TOPAPP, PANEL, STRIP, REPLY, COL = 10, 11, 12, 13, 40, 41, 42, 43
+TERM, BROWSER, BACK, TOPAPP, RCOVER, SCOVER, PANEL, STRIP, REPLY, COL = 10, 11, 12, 13, 14, 15, 40, 41, 42, 43
 OWN = {PANEL, STRIP, REPLY, COL}
 PANEL_RECT = (1640, 0, 1920, 1040)
 RECTS = {PANEL: PANEL_RECT, STRIP: (1100, 0, 1640, 120), REPLY: (1100, 120, 1640, 1000), COL: (1360, 300, 1640, 700),
          TERM: (900, 100, 1700, 700),     # over the panel's left 60 px, rows 100 to 700
          BROWSER: (0, 0, 1200, 1040),     # beside it, overlapping nothing of the panel
-         BACK: (0, 0, 1920, 1040), TOPAPP: (1600, 900, 1920, 1040)}
+         BACK: (0, 0, 1920, 1040), TOPAPP: (1600, 900, 1920, 1040),
+         RCOVER: (1000, 300, 1400, 1040),  # over the Reply window's left part only
+         SCOVER: (1000, 0, 1300, 60)}      # over the strip's left part only
 ON_PANEL = (1800, 50)     # the panel's own visible part
 ON_COVER = (1660, 400)    # inside the panel's rectangle but on the terminal over it
 OFF = (500, 500)          # elsewhere
+ON_REPLY = (1500, 800)    # the Reply window's visible part, beside RCOVER
+ON_RCOVER = (1200, 800)   # inside the Reply window's rectangle but on RCOVER
+ON_STRIP = (1500, 30)     # the strip's visible part, beside SCOVER
 
 
 class User32:
@@ -89,8 +95,8 @@ class User32:
 
 
 def panel(u, regions=None, **kw):
-    p = types.SimpleNamespace(hwnd=PANEL, visible=True, dragging=False, wins={1: TERM}, used=0.0, hover=None,
-                              hover_from=None, hover_pt=None)
+    p = types.SimpleNamespace(hwnd=PANEL, strip_hwnd=STRIP, reply_hwnd=REPLY, visible=True, dragging=False,
+                              wins={1: TERM}, used=0.0, hover=None, hover_from=None, hover_pt=None, hover_on=None)
     p.__dict__.update(kw)
     for m in METHODS:
         setattr(p, m, types.MethodType(ns[m], p))
@@ -318,6 +324,136 @@ class OtherRulesWait(unittest.TestCase):
         walk(self.p, [(OFF, 1.0)], self.t)
         self.assertFalse(self.p.keep_under(TERM))  # already right under it
         self.assertEqual(self.u.z[0], TERM)
+
+
+class ReplyAndStrip(unittest.TestCase):
+    """The same rules for the screenshot strip and the Reply window, each on its own: resting on its visible part
+    while a window covers it brings the band up (the panel with both: Windows moves an owner and its owned windows as
+    one group), leaving the band puts it back exactly, moving between the three keeps it up."""
+
+    def setUp(self):
+        self.u = User32([RCOVER, SCOVER, REPLY, STRIP, PANEL, BROWSER, BACK], fg=BROWSER)
+        self.p = panel(self.u)
+        self.before = list(self.u.z)
+
+    def above(self, a, b):
+        return self.u.z.index(a) < self.u.z.index(b)
+
+    def test_resting_on_a_covered_reply_window_brings_the_band_up(self):
+        walk(self.p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        for w in (REPLY, STRIP, PANEL):
+            self.assertTrue(self.above(w, RCOVER) and self.above(w, SCOVER), w)
+        self.assertEqual(self.p.hover["above"], SCOVER)  # the nearest window over it
+        self.assertEqual(self.u.fg, BROWSER)
+        self.assertFalse([c for c in self.u.calls if c[0] == "SetForegroundWindow"])
+        self.assertTrue(all(c[3] & 0x0010 for c in self.u.calls if c[0] == "SetWindowPos"))  # SWP_NOACTIVATE
+
+    def test_resting_on_a_covered_strip_brings_the_band_up(self):
+        walk(self.p, [(OFF, 0.1)] + jiggle(ON_STRIP))
+        for w in (REPLY, STRIP, PANEL):
+            self.assertTrue(self.above(w, SCOVER), w)
+
+    def test_leaving_puts_it_back_exactly(self):
+        for on in (ON_REPLY, ON_STRIP):
+            u = User32(self.before, fg=BROWSER)
+            p = panel(u)
+            t = walk(p, [(OFF, 0.1)] + jiggle(on))
+            self.assertIsNotNone(p.hover, on)
+            walk(p, [(OFF, WAIT + 0.05)], t)
+            self.assertEqual(u.z, self.before, on)
+            self.assertIsNone(p.hover)
+
+    def test_the_cover_right_above_goes_back_over_it(self):
+        u = User32([RCOVER, REPLY, STRIP, PANEL, BROWSER, BACK], fg=BROWSER)
+        p = panel(u)
+        t = walk(p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        self.assertEqual(p.hover["above"], RCOVER)
+        walk(p, [(ON_RCOVER, 0.05), (OFF, WAIT + 0.05)], t)  # over the cover's place (the band is up there), then away
+        self.assertEqual(u.z, [RCOVER, REPLY, STRIP, PANEL, BROWSER, BACK])
+
+    def test_not_before_the_wait(self):
+        t = walk(self.p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        walk(self.p, [(OFF, WAIT - 0.1)], t)
+        self.assertEqual(self.u.z[0], REPLY)
+
+    def test_a_pass_across_does_nothing(self):
+        walk(self.p, [(OFF, 0.1), (ON_REPLY, 0.05), ((1501, 800), WAIT - 0.15), (OFF, 0.5)])
+        self.assertEqual(self.u.z, self.before)
+
+    def test_moving_between_the_three_keeps_it_up(self):
+        t = walk(self.p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        t = walk(self.p, [(ON_STRIP, 0.6), (ON_PANEL, 0.6), (ON_REPLY, 0.6)], t)
+        self.assertTrue(self.above(REPLY, RCOVER) and self.above(STRIP, SCOVER))
+        walk(self.p, [(OFF, WAIT + 0.05)], t)
+        self.assertEqual(self.u.z, self.before)
+
+    def test_a_click_keeps_it_up(self):
+        t = walk(self.p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        self.p.used = t + 0.01  # a click, a drag or typing in the Reply window: on_front() marks the panel used
+        walk(self.p, [(OFF, 1.0)], t)
+        self.assertTrue(self.above(REPLY, RCOVER))
+        self.assertIsNone(self.p.hover)
+
+    def test_another_window_in_front_meanwhile_is_left_alone(self):
+        t = walk(self.p, [(OFF, 0.1)] + jiggle(ON_STRIP))
+        self.u.fg = BACK  # the user clicked another window: Windows put it over everything
+        self.u.z.remove(BACK)
+        self.u.z.insert(0, BACK)
+        z = list(self.u.z)
+        walk(self.p, [(OFF, 1.0)], t)
+        self.assertEqual(self.u.z, z)
+
+    def test_only_the_window_rested_on_counts(self):
+        # the terminal covers the panel only; resting on the Reply window, which nothing covers, does nothing
+        u = User32([TERM, REPLY, STRIP, PANEL, BROWSER, BACK], fg=TERM, hidden={STRIP})
+        p = panel(u)
+        old = RECTS[REPLY]
+        try:
+            RECTS[REPLY] = (1100, 720, 1640, 1000)  # below the terminal
+            walk(p, [(OFF, 0.1)] + jiggle((1500, 900)))
+            self.assertIsNone(p.hover)
+            self.assertFalse(p.covered(REPLY))
+            self.assertTrue(p.covered())
+        finally:
+            RECTS[REPLY] = old
+
+    def test_from_an_uncovered_panel_onto_a_covered_reply_window(self):
+        # a new stay on each window: the panel decided (nothing covers it), then the Reply window, covered, decides
+        u = User32([RCOVER, REPLY, STRIP, PANEL, BROWSER, BACK], fg=BROWSER)
+        p = panel(u)
+        t = walk(p, [(OFF, 0.1)] + jiggle(ON_PANEL))
+        self.assertIsNone(p.hover)
+        walk(p, jiggle(ON_REPLY), t)
+        self.assertIsNotNone(p.hover)
+
+    def test_still_pointer_with_a_window_sliding_off_does_not_count(self):
+        still = (1200, 800)
+        u = User32([RCOVER, REPLY, STRIP, PANEL, BROWSER, BACK], fg=BROWSER)
+        p = panel(u)
+        t = walk(p, [(still, 0.5)])  # on RCOVER
+        old = RECTS[RCOVER]
+        try:
+            RECTS[RCOVER] = (1000, 300, 1150, 1040)  # it shrinks: the Reply window under the still pointer
+            t = walk(p, [(still, 1.0)], t)
+            self.assertIsNone(p.hover)
+            walk(p, jiggle(still), t)
+            self.assertIsNotNone(p.hover)
+        finally:
+            RECTS[RCOVER] = old
+
+    def test_the_band_is_the_windows_there(self):
+        self.assertEqual(self.p.band(), {PANEL, STRIP, REPLY})
+        self.assertEqual(panel(self.u, strip_hwnd=None, reply_hwnd=None).band(), {PANEL})
+
+    def test_keep_under_waits_while_the_reply_window_holds_it(self):
+        u = User32([TERM, REPLY, STRIP, PANEL, BROWSER, BACK], fg=TERM)
+        p = panel(u)
+        t = walk(p, [(OFF, 0.1)] + jiggle((1500, 300)))  # TERM (900..1700 x 100..700) over the Reply window; on TERM
+        self.assertIsNone(p.hover)  # the pointer on the terminal: the Reply window is not under it
+        walk(p, [((1500, 800), 0.05)] + jiggle((1500, 800)), t)  # below the terminal: the Reply window's visible part
+        self.assertIsNotNone(p.hover)
+        self.assertFalse(p.keep_under(TERM))
+        self.assertEqual(u.z[0], REPLY)
 
 
 class Wiring(unittest.TestCase):

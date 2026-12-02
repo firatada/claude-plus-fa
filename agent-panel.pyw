@@ -4494,10 +4494,11 @@ class Panel:
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
         self.raised = None  # (session id, window) the last card click raised, while nothing else came forward (put_away)
-        # a covered panel brought up by the pointer resting on it (hover_turn): {"above": the window that covered it,
-        # "fg": the foreground then, "at": when, "left": when the pointer left it}, None otherwise; hover_from: when the
-        # pointer moved onto the panel (False once that stay is decided); hover_pt: the pointer at the last look
-        self.hover, self.hover_from, self.hover_pt = None, None, None
+        # a covered panel, strip or Reply window brought up (with the rest of the band) by the pointer resting on it
+        # (hover_turn): {"above": the window that covered it, "fg": the foreground then, "at": when, "left": when the
+        # pointer left them}, None otherwise; hover_on: the band window the pointer is on; hover_from: when it moved
+        # onto it (False once that stay is decided); hover_pt: the pointer at the last look
+        self.hover, self.hover_from, self.hover_pt, self.hover_on = None, None, None, None
         # every reply the page was handed, {(session id, message id): (text, at)}, newest last, SEEN_MAX at most: Send
         # to Session and Copy put in exactly the text the window showed, even one held while an answer box was typed in
         self.reply_seen = {}
@@ -5344,14 +5345,17 @@ class Panel:
 
     def hover_turn(self, now, pt):
         """One look at the pointer (pt, None when unreadable). A window (a terminal, a browser) covering part of the
-        panel: the pointer moving onto the panel's visible part and resting there HOVER_WAIT brings the panel up over
-        it, not activated, so the window the user types in keeps the keyboard (hover_raise()). Only a pointer that
-        moved onto the panel counts, not a window sliding off from under one standing still, and a pass across it
-        does nothing. Away from the panel and its own windows (the strip, the reply window, the column, the alert)
-        for HOVER_WAIT, the panel goes back right under the window that covered it (hover_back()). A click on the
-        panel or any of its windows (self.used: a card clicked, one of its windows in front, which a right-click, a
-        drag or typing in it also makes it) keeps it up, as today; the foreground moving to another window meanwhile
-        leaves the order to Windows. Nothing while the panel is hidden or dragged, nor when nothing covers it."""
+        panel, the screenshot strip or the Reply window: the pointer moving onto that window's visible part and
+        resting there HOVER_WAIT brings the band up over it, not activated, so the window the user types in keeps the
+        keyboard (hover_raise()). The band comes up whole (the panel with the strip and the Reply window it owns):
+        Windows moves an owner and its owned windows as one group, whichever of them is raised. Only a pointer that
+        moved onto that window counts, not a window sliding off from under one standing still, and a pass across it
+        does nothing; each of the three is decided once per stay on it. Away from the panel and its own windows
+        (the strip, the Reply window, the column, the alert) for HOVER_WAIT, the band goes back right under the window
+        that covered it (hover_back()); moving between them keeps it up. A click on the panel or any of its windows
+        (self.used: a card clicked, one of its windows in front, which a right-click, a drag or typing in it also
+        makes it) keeps it up, as today; the foreground moving to another window meanwhile leaves the order to
+        Windows. Nothing while the panel is hidden or dragged, nor when nothing covers the window rested on."""
         h = self.hover
         if not self.visible or self.dragging:
             self.hover = self.hover_from = None
@@ -5368,14 +5372,21 @@ class Panel:
             elif now - h["left"] >= HOVER_WAIT:
                 self.hover_back()
             return
-        if where != self.hwnd:
+        on = where if where and where in self.band() else None
+        if on != getattr(self, "hover_on", None):
+            self.hover_on, self.hover_from = on, (now if on and moved else None)  # a new stay, on another window
+        elif on is None:
             self.hover_from = None
         elif self.hover_from is None:
             self.hover_from = now if moved else None
         elif self.hover_from is not False and now - self.hover_from >= HOVER_WAIT:
-            self.hover_from = False  # decided once for this stay on the panel
-            if self.covered():
-                self.hover_raise(now)
+            self.hover_from = False  # decided once for this stay on this window
+            if self.covered(on):
+                self.hover_raise(now, on)
+
+    def band(self):
+        """The windows a resting pointer can bring up: the panel, the screenshot strip and the Reply window."""
+        return {w for w in (self.hwnd, getattr(self, "strip_hwnd", None), getattr(self, "reply_hwnd", None)) if w}
 
     def hover_holds(self):
         """The pointer brought the panel up over a window and nothing has ended that yet: keep_under(), stay_over()
@@ -5383,10 +5394,13 @@ class Panel:
         h = self.hover
         return bool(h) and self.used <= h["at"] and user32.GetForegroundWindow() == h["fg"]
 
-    def hover_raise(self, now):
-        """The panel (with the strip, the reply window and the shadow it owns) over every ordinary window, not
-        activated: the foreground window stays the foreground. The window right above it is kept to go back under."""
-        above = self.above_panel()
+    def hover_raise(self, now, on=None):
+        """The band (the panel with the strip, the Reply window and the shadow it owns) over every ordinary window,
+        not activated: the foreground window stays the foreground. Raised through the panel even when the pointer
+        rests on the strip or the Reply window: Windows brings the whole group either way (measured), and through the
+        panel the owned windows keep their order among themselves. The window right above the one rested on (on, the
+        panel by default) is kept to go back under."""
+        above = self.above_panel(on)
         if not above:
             return False
         self.surface()
@@ -5394,8 +5408,9 @@ class Panel:
         return True
 
     def hover_back(self):
-        """The panel goes back right under the window that was above it before it came up (as lift() does), not
-        activated; left where it is when that window is gone, hidden, minimised or topmost now."""
+        """The band goes back right under the window that was above it before it came up (as lift() does): the panel
+        is put there and the windows it owns go with it, not activated; left where it is when that window is gone,
+        hidden, minimised or topmost now."""
         h, self.hover = self.hover, None
         a = h and h["above"]
         if (not a or not user32.IsWindow(a) or not user32.IsWindowVisible(a) or user32.IsIconic(a) or cloaked(a)
@@ -5404,11 +5419,11 @@ class Panel:
         user32.SetWindowPos(self.hwnd, a, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
         return True
 
-    def above_panel(self):
-        """The window right above the panel in z-order that the user can see: the nearest one over it that is not the
-        panel's own (the strip, the reply window, the shadow), shown, not minimised, cloaked or topmost (raising
-        never goes over a topmost window); None when there is none."""
-        h = user32.GetWindow(self.hwnd, 3)  # GW_HWNDPREV
+    def above_panel(self, hwnd=None):
+        """The window right above the panel (or hwnd: the strip, the Reply window) in z-order that the user can see:
+        the nearest one over it that is not the panel's own (the strip, the Reply window, the shadow), shown, not
+        minimised, cloaked or topmost (raising never goes over a topmost window); None when there is none."""
+        h = user32.GetWindow(hwnd or self.hwnd, 3)  # GW_HWNDPREV
         while h:
             if (not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
                     and not user32.GetWindowLongW(h, -20) & 0x8):
@@ -5416,17 +5431,18 @@ class Panel:
             h = user32.GetWindow(h, 3)
         return None
 
-    def covered(self):
-        """A window above the panel hides part of what the panel shows: an ordinary window (not topmost, not the
-        panel's own, shown, not minimised or cloaked) whose visible frame overlaps the panel's visible part (on top,
-        the strip and what is open under it: its region's box)."""
-        r = window_rect(self.hwnd)
+    def covered(self, hwnd=None):
+        """A window above the panel (or hwnd: the strip, the Reply window) hides part of what it shows: an ordinary
+        window (not topmost, not the panel's own, shown, not minimised or cloaked) whose visible frame overlaps that
+        window's visible part (on top, the panel's strip and what is open under it: its region's box)."""
+        hwnd = hwnd or self.hwnd
+        r = window_rect(hwnd)
         if not r:
             return False
-        g = region_box(self.hwnd)
+        g = region_box(hwnd)
         if g:
             r = (r[0] + g[0], r[1] + g[1], r[0] + g[2], r[1] + g[3])
-        h = user32.GetWindow(self.hwnd, 3)  # GW_HWNDPREV
+        h = user32.GetWindow(hwnd, 3)  # GW_HWNDPREV
         while h:
             if (not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
                     and not user32.GetWindowLongW(h, -20) & 0x8):
