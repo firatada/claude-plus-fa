@@ -575,7 +575,7 @@ class Layout(unittest.TestCase):
     def test_the_reply_window_stands_flush_with_the_left_edge(self):
         wa = type("R", (), {"left": -1920, "top": 0, "right": 0, "bottom": 1040})()  # a screen left of the main one
         for scale, n, want in ((1.0, 6, None), (1.25, 2, 700), (1.5, 0, None)):
-            P = type("P", (), {"scale": lambda self: scale, "head_h": 85, "reply_want": [want, None],
+            P = type("P", (), {"scale": lambda self, at=None: scale, "head_h": 85, "reply_want": [want, None],
                                "strip_anchor": lambda self: (-288, 0, wa), "work_area": lambda self, r=None: wa,
                                "card_h": self.ns["card_h"], "strip_rect": self.ns["strip_rect"]})()
             rect, cols = P.strip_rect(n, True)
@@ -614,7 +614,7 @@ class Layout(unittest.TestCase):
         cls = ast.ClassDef(name="P", bases=[], keywords=[], body=meths, decorator_list=[], type_params=[])
         exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), "agent-panel.pyw", "exec"), ns)
         p = ns["P"]()
-        p.scale, p.events, p.size_queued, p.reply_want = (lambda: 1.25), queue.Queue(), False, [None, None]
+        p.scale, p.events, p.size_queued, p.reply_want = (lambda at=None: 1.25), queue.Queue(), False, [None, None]
         p.update_strip = lambda: None
         seen = []
         p.events.put = lambda e, q=p.events: (seen.append((e, list(p.reply_want))), queue.Queue.put(q, e))

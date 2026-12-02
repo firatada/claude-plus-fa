@@ -31,7 +31,8 @@ def take(names, ns, methods=()):
 
 
 METHODS = ("keep_under", "covers", "lift", "beneath", "surface", "place_reply")
-ns = take({"REPLY_BELOW", "bring_front"}, {"math": __import__("math")}, METHODS)
+ns = take({"REPLY_BELOW", "bring_front", "put"}, {"math": __import__("math"), "ctypes": ctypes,
+                                                 "wt": __import__("ctypes.wintypes").wintypes}, METHODS)
 
 TERM, TERM2, BACK, PANEL, STRIP, REPLY, ALERT = 10, 11, 20, 40, 41, 42, 43
 OWN = {PANEL, STRIP, REPLY, ALERT}
@@ -255,8 +256,9 @@ class RealWindows(unittest.TestCase):
         r = self.p
         r.reply_ready, r.reply_shown, r.reply_hwnd, r.reply_now = True, True, self.reply, None
         r.head_key, r.reply_sid, r.reply_box = {"tabs": []}, "s", (300, 100, 380)
-        r.scale = lambda: 1.0
+        r.scale = lambda at=None: 1.0
         r.work_area = lambda rect: types.SimpleNamespace(bottom=1000)
+        r.reply_place = lambda box: (*box, r.reply_h)  # its height rules: test-reply.py
         for h in (300, 640, 120):
             r.reply_h = h
             r.place_reply()

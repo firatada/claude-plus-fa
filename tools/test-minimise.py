@@ -71,8 +71,9 @@ class User32:
 
 
 def panel(u, **kw):
-    p = types.SimpleNamespace(hwnd=PANEL, visible=True, dragging=False, wins={1: TERM, 2: TERM2})
+    p = types.SimpleNamespace(hwnd=PANEL, visible=True, dragging=False, wins={1: TERM, 2: TERM2}, to_hide={})
     p.__dict__.update(kw)
+    p.minimised = lambda h: p.to_hide.__setitem__(h, 0)  # Panel.minimised(): hide_off_taskbar() watches it
     for m in METHODS:
         setattr(p, m, types.MethodType(ns[m], p))
     return p
@@ -187,9 +188,18 @@ class Hook(unittest.TestCase):
 
     def test_window_not_a_session_ignored(self):
         self.u.z = [BACK, OTHER, PANEL]
-        self.run_hook()
+        p = self.run_hook()
         self.hooks[0x16](None, 0x16, OTHER, 0, 0, 0, 0)
         self.assertEqual(self.started, [])
+        self.assertEqual(p.to_hide, {})  # never taken off the taskbar: no card brings it back
+
+    def test_every_session_window_minimised_is_watched(self):
+        # however it is minimised, panel under it or not, shown or hidden: hide_off_taskbar() looks at it
+        for kw, z in (({}, [BACK, TERM, PANEL, OTHER]), ({"visible": False}, [TERM, BACK, PANEL, OTHER])):
+            self.u.z = z
+            p = self.run_hook(**kw)
+            self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
+            self.assertEqual(list(p.to_hide), [TERM])
 
     def test_session_window_the_panel_was_not_under_ignored(self):
         self.u.z = [TERM, BACK, PANEL]  # the panel was covered already: nothing to keep

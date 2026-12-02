@@ -3,6 +3,7 @@
 #                       (backed up first as settings.json.before-claude-plus-uninstall)
 #   ~/.claude        -> statusline.py, the five hook scripts, the state folders
 #   Task Scheduler   -> the Google Drive pause's watcher task (a Drive it started is left running)
+#   terminals        -> every session terminal Field Agents took off the taskbar is shown on it again
 #   ~/.local/bin     -> glm.cmd
 #   Windows Terminal -> copyOnSelect as it was before the install, where the install changed it and it is still
 #                       on (copy_on_select.py); where you changed it since, it stays as you set it
@@ -27,6 +28,7 @@ FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(CLAUDE_DIR, "agent-reply.html"),
     os.path.join(CLAUDE_DIR, "agent-reply.py"),
     os.path.join(CLAUDE_DIR, "agent-panel-paste.py"),
+    os.path.join(CLAUDE_DIR, "agent-panel-terminals.py"),
     os.path.join(CLAUDE_DIR, "agent-voice-host.py"),
     os.path.join(CLAUDE_DIR, "session-panel.pyw"),
     os.path.join(HOME, ".local", "bin", "glm.cmd"),
@@ -162,9 +164,26 @@ def remove_shortcut():
         print("deleted %s" % link)
 
 
+def show_terminals():
+    """Every session terminal Field Agents took off the taskbar comes back to it (its quit and its watchdog do this
+    already; this covers a record either left behind), before its state folder is deleted."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_terminals", os.path.join(HERE, "agent-panel-terminals.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        n = mod.restore()
+    except Exception as e:
+        print("could not show the terminals Field Agents took off the taskbar: %s" % e)
+        return
+    if n:
+        print("showed %d terminal%s Field Agents had taken off the taskbar" % (n, "" if n == 1 else "s"))
+
+
 def remove_panel():
     """Stop Field Agents, remove its sign-in entry and desktop icon; remove_files() deletes the script."""
     stop_panel()
+    show_terminals()
     remove_old_name()
     remove_shortcut()
     try:

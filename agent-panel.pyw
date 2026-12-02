@@ -387,6 +387,34 @@ def load_reply():
         return None
 
 
+TERMS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-terminals.py")
+
+
+def load_terms():
+    """agent-panel-terminals.py (the record of the session terminals taken off the taskbar, its restore() and the
+    watchdog) as a module; None when it is missing or fails to load, and then no terminal is ever hidden."""
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_terminals", TERMS_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def start_watchdog():
+    """The watchdog (agent-panel-terminals.py run with this process's id): once this process ends, however it ends, it
+    shows every terminal the panel took off the taskbar again. Hidden, under pythonw; a process of its own, so a
+    crash of the panel does not take it along. None when it could not start."""
+    exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    try:
+        return subprocess.Popen([exe if os.path.exists(exe) else sys.executable, TERMS_PY, str(os.getpid())],
+                                creationflags=CREATE_NO_WINDOW, env=clean_env(), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    except OSError:
+        return None
+
+
 HEROES = ("hero-run", "hero-conduct", "hero-ask", "hero-idle", "hero-sleep")  # the panel's strips, one per state
 
 
@@ -530,7 +558,11 @@ STATUS_EVERY = 180     # seconds between reads of STATUS_API
 LAUNCH_WAIT = 8        # seconds a session opened from the panel is not opened again while Claude Code starts
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
-TIDY_WAIT = 0.3       # seconds a Windows Terminal window stays in front before the others are minimised (tidy)
+TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
+HIDE_WAIT = 3          # seconds a session window being minimised is watched for, to take it off the taskbar once it
+                       # is minimised (hide_off_taskbar)
+SHOWN_AGAIN = 2        # seconds after "Show All Terminals" in which no terminal is taken off the taskbar again
+HIDE_SETTLE = 2        # seconds a terminal just hidden (asynchronously) stays in the record even while still visible
 LINK_WAIT = 3          # seconds from a Ctrl+click in a session's terminal to the flash of the window Windows refused
                        # the foreground to; a later flash is left alone (link_raise)
 CLICK_EVERY = 0.02     # seconds between looks at Ctrl and the primary mouse button while a session window is in front
@@ -572,10 +604,26 @@ SHOW_EVENT = kernel32.CreateEventW(None, False, False, "Local\\claude-plus-fa-ag
 # the installer sets this event to ask a running panel to quit and give its screen space back
 QUIT_EVENT = kernel32.CreateEventW(None, True, False, "Local\\claude-plus-fa-agent-panel-quit")
 kernel32.ResetEvent(QUIT_EVENT)
-try:
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
-except Exception:
-    pass
+
+
+def dpi_aware():
+    """Every window of the panel is sized and placed in physical pixels, for the scale of the monitor it is on: the
+    process is per-monitor DPI aware, v2 where Windows has it (10, 1703 on), so Windows scales none of its windows
+    and tells each one when its monitor or that monitor's scale changes; v1 before that. Set before any window is
+    made (pywebview's own SetProcessDPIAware() later is then refused, as awareness is set once a process). Returns
+    2, 1, or 0 when neither could be set."""
+    try:
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_ssize_t(-4)):  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            return 2
+    except AttributeError:
+        pass
+    try:
+        return 1 if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0 else 0  # PROCESS_PER_MONITOR_DPI_AWARE
+    except Exception:
+        return 0
+
+
+DPI_MODE = dpi_aware()
 
 
 # ---------- reading sessions ----------
@@ -1449,18 +1497,64 @@ def window_title(hwnd):
 console_lock = threading.Lock()  # a process has one console: attaching to two at once from two threads mixes them
 
 
-def window_of(pid):
-    """The top window showing a console process: the console itself, or the terminal
-    (Windows Terminal) that owns its pseudo console."""
+def class_of(hwnd):
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(hwnd, buf, 64)
+    return buf.value
+
+
+def find_window(pid):
+    """(window, why): the top window showing a console process, the console itself (the classic console, conhost) or
+    the terminal (Windows Terminal) that owns its pseudo console; else (None, why), why a key of WHY_NOT (or None when
+    the cause is unknown), with the terminal's program name for "host"."""
     with console_lock:
         kernel32.FreeConsole()
         if not kernel32.AttachConsole(int(pid)):
-            return None
+            e = kernel32.GetLastError()
+            if not alive(pid):
+                return None, ("gone", "")
+            return None, ("admin", "") if e == 5 else ("noconsole", "")  # ERROR_ACCESS_DENIED: a higher integrity
         hwnd = kernel32.GetConsoleWindow()
         kernel32.FreeConsole()
     if not hwnd:
-        return None
-    return user32.GetAncestor(hwnd, 3) or hwnd  # GA_ROOTOWNER
+        return None, ("noconsole", "")
+    root = user32.GetAncestor(hwnd, 3) or hwnd  # GA_ROOTOWNER
+    if class_of(root) == "PseudoConsoleWindow":
+        # a pseudo console no window owns: its terminal (VS Code's, an old Windows Terminal) never said which window
+        # it shows it in. Its host process (conhost or OpenConsole) was started by that terminal: named after it
+        host = wt.DWORD()
+        user32.GetWindowThreadProcessId(root, ctypes.byref(host))
+        table = procs()
+        parent = table.get(host.value, (0, ""))[0]
+        return None, ("host", table.get(parent, (0, ""))[1])
+    if not user32.IsWindowVisible(root) and not user32.IsIconic(root):  # minimised and hidden (the tray) still counts
+        return None, ("hidden", "")
+    return root, None
+
+
+# why a session's window was not found, in the line under its card ("Its window was not found: ...")
+WHY_NOT = {"gone": "Claude Code there has ended",
+           "admin": "its terminal runs as administrator and Field Agents does not",
+           "noconsole": "it runs without a console window (an editor or a background run)",
+           "host": "its terminal%s does not say which window it is in",
+           "hidden": "its console window is hidden"}
+
+
+def not_found(why):
+    """The line a card shows when its open session's window cannot be found, with the reason when one is known."""
+    if not why:
+        return "Already open, but its window was not found. Look for it on the taskbar."
+    key, name = why
+    text = WHY_NOT.get(key, "")
+    if "%s" in text:
+        text %= " (%s)" % name if name else ""
+    return "Its window was not found: %s." % text if text else \
+        "Already open, but its window was not found. Look for it on the taskbar."
+
+
+def window_of(pid):
+    """The top window showing a console process (find_window()), else None."""
+    return find_window(pid)[0]
 
 
 def press(*keys):
@@ -1697,10 +1791,18 @@ def wt_window(hwnd):
     return buf.value == WT_CLASS
 
 
+def tidy_window(hwnd, wins):
+    """A terminal tidy() takes part in: every Windows Terminal window (a session's or not), and a classic console
+    window (conhost) only when it shows a session (wins: the session windows), so a console the user keeps for
+    anything else (a server, a build) is never minimised by the panel."""
+    return wt_window(hwnd) or (hwnd in wins and class_of(hwnd) == TERMINAL_CLASSES[1])
+
+
 def wt_tray_on():
     """Windows Terminal hides a minimised window in the notification area: "minimizeToNotificationArea": true, not
-    commented out, in one of its settings files (the Store builds, the unpackaged one, Scoop's). Without it a
-    minimised terminal keeps its taskbar button, so minimising the others would hide nothing (tidy())."""
+    commented out, in one of its settings files (the Store builds, the unpackaged one, Scoop's). Read each time it is
+    asked, never cached and never a setting of ours: on, Windows Terminal takes its own minimised windows off the
+    taskbar; off, they keep a taskbar button and the panel may take a session's off itself (hide_off_taskbar())."""
     la = os.environ.get("LOCALAPPDATA") or os.path.join(HOME, "AppData", "Local")
     scoop = os.environ.get("SCOOP") or os.path.join(HOME, "scoop")
     files = glob.glob(os.path.join(la, "Packages", "Microsoft.WindowsTerminal*_8wekyb3d8bbwe", "LocalState",
@@ -1717,13 +1819,14 @@ def wt_tray_on():
     return False
 
 
-def wt_states():
-    """Every Windows Terminal top-level window: [(window, visible, minimised, cloaked)]."""
+def terminal_states(wins=()):
+    """Every top-level terminal window tidy() takes part in (tidy_window()): [(window, visible, minimised, cloaked)]."""
     out = []
+    wins = set(wins)
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def each(h, _):
-        if wt_window(h):
+        if tidy_window(h, wins):
             cloaked = ctypes.c_int(0)
             dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), 4)  # DWMWA_CLOAKED: another virtual desktop
             out.append((h, bool(user32.IsWindowVisible(h)), bool(user32.IsIconic(h)), bool(cloaked.value)))
@@ -1733,10 +1836,17 @@ def wt_states():
 
 
 def to_tidy(front, states):
-    """The Windows Terminal windows to minimise now that front is in front: every other one showing on this desktop
+    """The terminal windows to minimise now that front is in front: every other one showing on this desktop
     (visible, not minimised, not cloaked). front itself never; one already minimised never (SW_MINIMIZE to a window
     hidden in the notification area puts it on the taskbar)."""
     return [h for h, shown, iconic, cloaked in states if h != front and shown and not iconic and not cloaked]
+
+
+def off_taskbar(iconic, visible, is_wt, tray_on):
+    """A session window being minimised is taken off the taskbar once it is minimised and still has its button
+    (visible), unless it is a Windows Terminal window while Windows Terminal takes its own minimised windows off
+    (tray_on: "minimizeToNotificationArea"), which is then its own doing."""
+    return bool(iconic and visible and not (is_wt and tray_on))
 
 
 def top_window():
@@ -2854,21 +2964,35 @@ class Edge:
     It used to reserve the edge as an AppBar; registering and removing one once at start
     makes Windows drop any edge an older, killed copy of the panel left reserved."""
 
-    def __init__(self, hwnd):
+    def __init__(self, hwnd, screen=None):
         abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=hwnd, uEdge=2)
         shell32.SHAppBarMessage(0, ctypes.byref(abd))  # ABM_NEW
         shell32.SHAppBarMessage(1, ctypes.byref(abd))  # ABM_REMOVE
+        self.screen = screen  # the device name of the display it was last dropped on ("screen" in options.json)
 
-    @staticmethod
-    def work():
+    def monitor(self):
+        """The display it docks on (pick_monitor(): the one it was dropped on while attached, else the primary), as
+        monitor_info() gives it; read afresh each time, so a display unplugged, a resolution, a scale or a taskbar
+        changed is followed. Without any display read: the primary work area at 100 %."""
+        m = pick_monitor(monitors(), self.screen)
+        if m:
+            return m
         work = wt.RECT()
         user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
-        return work
+        return None, work, work, "", True
 
-    def place(self, dock, scale):
-        """The window's rectangle for a dock: a column down the right edge, or the full width of the top
-        edge, as tall as the strip plus the room its menus open in (the window region hides that room)."""
-        work = self.work()
+    def work(self):
+        return self.monitor()[2]
+
+    def scale(self):
+        return monitor_scale(self.monitor()[0])
+
+    def place(self, dock):
+        """The window's rectangle for a dock, in physical pixels on its display: a column down the right edge of the
+        work area (the taskbar on any edge left out), or the work area's full width at its top edge, as tall as the
+        strip plus the room its menus open in (the window region hides that room); sized for that display's scale."""
+        mon, _, work, _, _ = self.monitor()
+        scale = monitor_scale(mon)
         if dock == "top":
             return work.left, work.top, work.right - work.left, int(round((STRIP + DROP_ROOM) * scale))
         width = int(round(WIDTH * scale))
@@ -3148,10 +3272,23 @@ LEVELS = ((50, (0x16, 0xa3, 0x4a)), (80, (0xf5, 0xa6, 0x23)), (101, (0xe1, 0x1d,
 INK = ((0x0a, 0x1a, 0x40), (0xff, 0xff, 0xff))  # Spark --text and white: each tile takes the one of higher contrast
 
 
-def tray_size():
-    """The small icon size Windows draws tray icons at (16 px at 100 %), at the system DPI the taskbar uses."""
+def taskbar_dpi():
+    """The DPI of the display the taskbar's notification area is on (the primary's taskbar, "Shell_TrayWnd"), read
+    afresh: the scale changed in Settings applies to the taskbar at once, while the system DPI (GetDpiForSystem())
+    keeps the one the user signed in with until they sign out. The system DPI when the taskbar is not found."""
     try:
-        return user32.GetSystemMetricsForDpi(49, user32.GetDpiForSystem()) or 16  # SM_CXSMICON
+        bar = user32.FindWindowW("Shell_TrayWnd", None)
+        return (bar and user32.GetDpiForWindow(bar)) or user32.GetDpiForSystem() or 96
+    except AttributeError:
+        return 96
+
+
+def tray_size():
+    """The small icon size Windows draws tray icons at (16 px at 100 %, 20 at 125 %, 24 at 150 %, 28 at 175 %), at the
+    DPI the taskbar uses now (taskbar_dpi()); tray_key() holds it, so a changed scale redraws the icon at the next
+    push."""
+    try:
+        return user32.GetSystemMetricsForDpi(49, taskbar_dpi()) or 16  # SM_CXSMICON
     except AttributeError:
         return user32.GetSystemMetrics(49) or 16
 
@@ -3295,7 +3432,7 @@ def save_opts(opts):
     json.dump(opts, open(OPTS_FILE, "w", encoding="utf-8"))
 
 
-def tray(events, opts):
+def tray(events, opts, hidden=lambda: False):
     try:
         import pystray
         from pystray._util import win32
@@ -3325,6 +3462,8 @@ def tray(events, opts):
     menu = pystray.Menu(
         pystray.MenuItem("Show or Hide  (Ctrl+Alt+C)", lambda: events.put("toggle"), default=True),
         pystray.MenuItem("Refresh", lambda: events.put("refresh")),
+        # only while the panel has taken any session terminal off the taskbar (hide_off_taskbar())
+        pystray.MenuItem("Show All Terminals", lambda: events.put("show-terminals"), visible=lambda _: hidden()),
         pystray.MenuItem("Dock on the Right", lambda: events.put("dock:right"),
                          checked=lambda _: opts["dock"] != "top", radio=True),
         pystray.MenuItem("Dock at the Top", lambda: events.put("dock:top"),
@@ -3965,6 +4104,71 @@ class MONITORINFO(ctypes.Structure):
 MonitorFromRect = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.POINTER(wt.RECT), wt.DWORD)(("MonitorFromRect", user32))
 MonitorFromWindow = ctypes.WINFUNCTYPE(ctypes.c_void_p, wt.HWND, wt.DWORD)(("MonitorFromWindow", user32))
 GetMonitorInfo = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.POINTER(MONITORINFO))(("GetMonitorInfoW", user32))
+
+
+class MONITORINFOEX(ctypes.Structure):
+    _fields_ = MONITORINFO._fields_ + [("szDevice", wt.WCHAR * 32)]
+
+
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wt.RECT), wt.LPARAM)
+EnumDisplayMonitors = ctypes.WINFUNCTYPE(wt.BOOL, wt.HDC, ctypes.POINTER(wt.RECT), MONITORENUMPROC, wt.LPARAM)(
+    ("EnumDisplayMonitors", user32))
+GetMonitorInfoEx = ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.POINTER(MONITORINFOEX))(("GetMonitorInfoW", user32))
+MonitorFromPoint = ctypes.WINFUNCTYPE(ctypes.c_void_p, wt.POINT, wt.DWORD)(("MonitorFromPoint", user32))
+
+
+def monitor_info(mon):
+    """(handle, monitor rect, work rect, device name, primary) of one display, rects in physical pixels. The work
+    rect leaves out the taskbar on whichever edge it sits (and other docked bars); an auto-hidden taskbar reserves
+    nothing, so then it is the whole monitor. None when Windows does not know the handle."""
+    mi = MONITORINFOEX(cbSize=ctypes.sizeof(MONITORINFOEX))
+    if not mon or not GetMonitorInfoEx(mon, ctypes.byref(mi)):
+        return None
+    return mon, mi.rcMonitor, mi.rcWork, mi.szDevice, bool(mi.dwFlags & 1)  # MONITORINFOF_PRIMARY
+
+
+def monitors():
+    """Every display, as monitor_info() gives it, in Windows' order."""
+    out = []
+
+    def each(h, dc, r, l):
+        m = monitor_info(h)
+        if m:
+            out.append(m)
+        return True
+    EnumDisplayMonitors(None, None, MONITORENUMPROC(each), 0)
+    return out
+
+
+def pick_monitor(mons, screen):
+    """The display the panel docks on: the one named screen (its device name, as Windows gives it) while it is attached,
+    else the primary, else the first; None with no display."""
+    return (next((m for m in mons if screen and m[3] == screen), None) or next((m for m in mons if m[4]), None)
+            or (mons[0] if mons else None))
+
+
+def monitor_scale(mon):
+    """A display's scale as Windows' Settings name it, 1.0 at 100 %, 1.25, 1.5, 1.75: its effective DPI over 96;
+    1.0 when it cannot be read."""
+    x, y = ctypes.c_uint(), ctypes.c_uint()
+    try:
+        if mon and ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(mon), 0, ctypes.byref(x), ctypes.byref(y)) == 0:
+            return x.value / 96.0 or 1.0  # MDT_EFFECTIVE_DPI
+    except Exception:
+        pass
+    return 1.0
+
+
+def put(hwnd, after, x, y, w, h, flags):
+    """SetWindowPos, then once more when the window did not end up at x, y, w, h: moved onto a monitor of another
+    scale, Windows tells the window (WM_DPICHANGED) with a rectangle of its own, which a handler may apply on top
+    of ours. The second call lands on the same monitor, so no second change follows."""
+    user32.SetWindowPos(hwnd, after, x, y, w, h, flags)
+    if flags & 0x0003:  # SWP_NOSIZE or SWP_NOMOVE: nothing to compare
+        return
+    r = wt.RECT()
+    if user32.GetWindowRect(hwnd, ctypes.byref(r)) and (r.left, r.top, r.right - r.left, r.bottom - r.top) != (x, y, w, h):
+        user32.SetWindowPos(hwnd, after, x, y, w, h, flags & ~0x0040)  # SWP_SHOWWINDOW done already
 HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
 SetWindowsHookEx = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_int, HOOKPROC, ctypes.c_void_p, wt.DWORD)(
     ("SetWindowsHookExW", user32))
@@ -4040,6 +4244,7 @@ class Panel:
         self.cache = load_cache()
         self.sessions, self.hidden = [], load_hidden()
         self.hwnd, self.icon, self.visible, self.page_ready, self.dragging = None, None, True, False, False
+        self.place_miss = None  # a dock rectangle Windows would not give the panel (keep_placed())
         self.pushed, self.lock = None, threading.Lock()
         self.scanned, self.error = False, None  # the first scan has finished; the last scan's failure
         self.opts = load_opts()
@@ -4050,7 +4255,10 @@ class Panel:
         self.claims_swept = 0
         self.nc = None  # the DWM frame policy last set (see frame())
         self.front = None  # the last window that came to the front, not counting the panel's own (follow_front())
-        self.tidy_gen = 0  # foreground changes to a Windows Terminal window so far; only the newest one tidies (tidy())
+        self.tidy_gen = 0  # foreground changes to a terminal so far; only the newest one tidies (tidy())
+        # session terminals off the taskbar (hide_off_taskbar()): being minimised {window: since}, hidden [(window, pid)]
+        self.to_hide, self.hidden_terms, self.shown_again, self.watchdog, self.hid_at = {}, [], 0.0, None, {}
+        self.terms = load_terms()
         self.link_click = None  # (session window, time) of the last Ctrl+click on one (watch_clicks())
         self.links_used = set()  # the clicks a window was already brought forward for (on_flash())
         self.links_told = {}  # flashing window -> when links.log last said it was left flashing
@@ -4198,7 +4406,7 @@ class Panel:
         user32.ShowWindow(self.hwnd, 0)
         ex = user32.GetWindowLongW(self.hwnd, -20)  # GWL_EXSTYLE
         user32.SetWindowLongW(self.hwnd, -20, (ex | 0x80) & ~0x40000)  # WS_EX_TOOLWINDOW, not WS_EX_APPWINDOW
-        self.dock = Edge(self.hwnd)
+        self.dock = Edge(self.hwnd, self.opts.get("screen"))
         self.shadow = Shade(self.hwnd)
         self.homemark = HomeMark(self.hwnd)
         self.place()
@@ -4209,7 +4417,9 @@ class Panel:
         threading.Thread(target=hotkey_loop, args=(self.events,), daemon=True).start()
         threading.Thread(target=self.watch_status, daemon=True).start()
         threading.Thread(target=self.watch_paste, daemon=True).start()
-        self.icon = tray(self.events, self.opts)
+        self.show_terminals()  # any a crashed panel left hidden (its watchdog normally has shown them already)
+        self.shown_again = 0.0
+        self.icon = tray(self.events, self.opts, lambda: bool(self.hidden_terms))
         self.shots = load_shots()
         self.last_scan = self.last_live = 0
         woke = []  # the event that woke the loop from its wait, handled first
@@ -4224,6 +4434,8 @@ class Panel:
                         self.tray_click(float(at), int(before))
                     elif ev == "refresh":
                         self.last_scan = 0
+                    elif ev == "show-terminals":
+                        self.show_terminals()
                     elif ev == "quit":
                         return self.quit()
                     elif ev == "strip":
@@ -4310,6 +4522,8 @@ class Panel:
             # front, and a copy is tied to the tab it was made in
             fg = user32.GetForegroundWindow()
             self.keep_under(fg)  # a session's terminal in front stays over the band, whatever raised the band
+            self.hide_off_taskbar()  # a session terminal just minimised leaves the taskbar
+            self.keep_placed()  # a changed scale, resolution, display or taskbar: placed again
             title = window_title(fg) if fg else ""
             front = (fg, shown_name(title)) if fg else None
             if self.follow_terminal((fg, title), front) | self.quote_poll(front):
@@ -4320,17 +4534,47 @@ class Panel:
                 pass
 
     # ----- placement -----
-    def scale(self):
+    def scale(self, at=None):
+        """The scale of the display a rectangle (x, y, w, h, physical pixels) is on, else of the panel's window: a
+        window sized for a display other than the panel's (the strip dragged there, the alert over another window)
+        takes that display's scale."""
+        if at:
+            x, y, w, h = at
+            return monitor_scale(MonitorFromRect(ctypes.byref(wt.RECT(x, y, x + max(w, 1), y + max(h, 1))), 2))
         return user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0
 
     def place(self, dock=None):
         dock = dock or self.opts["dock"]
-        x, y, w, h = self.dock.place(dock, self.scale())
+        x, y, w, h = self.dock.place(dock)
         if dock == "top":
             self.clip(dock, w)  # shaped before it grows, so the tall window is never seen whole
-        user32.SetWindowPos(self.hwnd, 0, x, y, w, h, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
+        put(self.hwnd, 0, x, y, w, h, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
         if dock != "top":
             self.clip(dock)
+
+    def keep_placed(self):
+        """Each poll turn: the panel stays where its dock puts it whatever changes under it, the scale of its display
+        (Settings, Display, Scale), the resolution, a display added or removed, the taskbar moved, resized or set to
+        hide. Its rectangle is compared with the one place() gives now; on a difference it is placed again (sized for
+        its display's scale), and the strip, the reply window, the column, the preview and the alert follow. A
+        rectangle Windows would not give it is not asked for again (no loop)."""
+        if not self.visible or self.dragging or not self.hwnd:
+            return False
+        want = self.dock.place(self.opts["dock"])
+        r = wt.RECT()
+        user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+        if (r.left, r.top, r.right - r.left, r.bottom - r.top) == tuple(want) or want == self.place_miss:
+            return False
+        self.place()
+        user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+        self.place_miss = None if (r.left, r.top, r.right - r.left, r.bottom - r.top) == tuple(want) else want
+        self.column_off()
+        self.view_close()
+        self.strip_key = None
+        self.update_strip()
+        if self.alert_ids:
+            self.show_alert()
+        return True
 
     def frame(self, dock):
         """pywebview's shadow=True forces DWM's frame on (DWMWA_NCRENDERING_POLICY = enabled): its shadow and
@@ -4350,7 +4594,7 @@ class Panel:
             user32.SetWindowRgn(self.hwnd, None, True)
             self.shade(None)
             return
-        s = self.scale()
+        s = self.dock.scale()
         if width is None:
             r = wt.RECT()
             user32.GetWindowRect(self.hwnd, ctypes.byref(r))
@@ -4371,7 +4615,8 @@ class Panel:
             return
         if dock != "top" or not self.visible:
             return self.shadow.set(None)
-        s, work = self.scale(), self.dock.work()
+        _, _, work, _, _ = m = self.dock.monitor()
+        s = monitor_scale(m[0])
         self.shadow.set((work.left, work.top + int(round(STRIP * s)), work.right - work.left), self.rects, s)
 
     def region(self, rects):
@@ -4399,14 +4644,14 @@ class Panel:
     def drag(self, ox, oy):
         """The header was dragged (ox, oy: where it was grabbed, in css px). Until the button is released the
         panel takes the shape it will have when dropped: near the top edge (outside the right column) the strip
-        at the top, anywhere else the column, hanging from the pointer. Released, it docks in that shape."""
+        at the top, anywhere else the column, hanging from the pointer. Released, it docks in that shape on the
+        display the pointer is on (kept as "screen" in options.json), sized for that display's scale."""
         if self.dragging:
             return
         self.dragging = True
         try:
             button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-            s, work = self.scale(), self.dock.work()
-            side_w = int(round(WIDTH * s))
+            s = self.scale()
             ox, oy = int(ox * s), int(oy * s)
             shape = self.opts["dock"]
             pt = wt.POINT()
@@ -4416,6 +4661,13 @@ class Panel:
                 # already released, still lands where the pointer was let go
                 held = bool(user32.GetAsyncKeyState(button) & 0x8000)
                 user32.GetCursorPos(ctypes.byref(pt))
+                m = monitor_info(MonitorFromPoint(pt, 2))  # MONITOR_DEFAULTTONEAREST: the display under the pointer
+                if m and m[3] != self.dock.screen:
+                    self.dock.screen = m[3]  # the dock follows the pointer's display while dragged
+                    if shape == "top":
+                        self.place("top")
+                work, s = self.dock.work(), self.dock.scale()
+                side_w = int(round(WIDTH * s))
                 want = "top" if pt.y < work.top + TOP_ZONE * s and pt.x < work.right - side_w else "right"
                 if want != shape:
                     shape = want
@@ -4433,9 +4685,10 @@ class Panel:
                 if held:
                     time.sleep(0.01)
             if shape == "right":
-                self.glide_to(self.dock.place("right", s))
+                self.glide_to(self.dock.place("right"))
         finally:
             self.dragging = False
+        self.opts["screen"] = self.dock.screen
         self.set_dock(shape, page=False)
 
     def glide_to(self, rect):
@@ -4603,9 +4856,9 @@ class Panel:
             self.front = hwnd
             if self.raised and self.raised[1] != hwnd:
                 self.raised = None  # another window came forward: a click on the card is a first click again
-            if wt_window(hwnd):
-                self.tidy_soon(hwnd)
             wins = set(self.wins.values())
+            if tidy_window(hwnd, wins):
+                self.tidy_soon(hwnd)
             self.terminals = note_terminal(self.terminals, hwnd, wins)  # at once, not at the next poll turn
             if getattr(self, "shots", None):
                 self.shots.front(hwnd)  # a Desktop screenshot is named after the window in front
@@ -4628,8 +4881,10 @@ class Panel:
 
         def on_min(hook, event, hwnd, obj, child, thread, ms):
             # a session window the panel rides under is being minimised: the panel stays on screen
-            if obj == 0 and self.visible and hwnd in set(self.wins.values()) and self.beneath(hwnd):
-                threading.Thread(target=self.stay_on_screen, args=(hwnd,), daemon=True).start()
+            if obj == 0 and hwnd in set(self.wins.values()):
+                self.minimised(hwnd)  # however it was minimised: hide_off_taskbar() may take it off the taskbar
+                if self.visible and self.beneath(hwnd):
+                    threading.Thread(target=self.stay_on_screen, args=(hwnd,), daemon=True).start()
 
         def on_gone(hook, event, hwnd, obj, child, thread, ms):
             # the session window in front is closed (its X, the last tab, exit): as for a minimise, the panel stays
@@ -4661,23 +4916,93 @@ class Panel:
         threading.Thread(target=self.tidy, args=(hwnd, self.tidy_gen), daemon=True).start()
 
     def tidy(self, hwnd, gen):
-        """Only the terminal in front keeps a taskbar button: every other Windows Terminal window showing goes to the
-        notification area, still running, and comes back from its card. Done once the window has stayed in front for
-        TIDY_WAIT (Alt+Tab walking past terminals minimises nothing), only while Windows Terminal hides minimised
-        windows there (wt_tray_on()) and "minimize_other_terminals" in claude-plus.local.json is not false (read each
-        time). SW_SHOWMINNOACTIVE leaves the foreground where it is, so no foreground event follows and nothing loops;
-        ShowWindowAsync, so a hung terminal never holds this thread. True when it minimised any."""
+        """Only the terminal in front stays showing: every other terminal showing (tidy_window(): any Windows
+        Terminal window, a classic console only when it shows a session) is minimised, still running, and comes back
+        from its card. Where it goes is Windows Terminal's own choice (its "minimizeToNotificationArea"): the
+        notification area when on, the taskbar when off, where hide_off_taskbar() then takes a session's off. Done
+        once the window has stayed in front for TIDY_WAIT (Alt+Tab walking past terminals minimises nothing), while
+        "minimize_other_terminals" in claude-plus.local.json is not false (read each time). SW_SHOWMINNOACTIVE leaves
+        the foreground where it is, so no foreground event follows and nothing loops; ShowWindowAsync, so a hung
+        terminal never holds this thread. True when it minimised any."""
         time.sleep(TIDY_WAIT)
         if gen != self.tidy_gen or user32.GetForegroundWindow() != hwnd:
             return False
         if user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
             return False
-        if local("minimize_other_terminals") is False or not wt_tray_on():
+        if local("minimize_other_terminals") is False:
             return False
-        away = to_tidy(hwnd, wt_states())
+        wins = set(self.wins.values())
+        away = to_tidy(hwnd, terminal_states(wins))
         for h in away:
             user32.ShowWindowAsync(h, 7)  # SW_SHOWMINNOACTIVE
+            if h in wins:
+                self.minimised(h)
         return bool(away)
+
+    # ----- session terminals off the taskbar -----
+    def minimised(self, hwnd):
+        """A session window is being minimised (on_min(), tidy()): hide_off_taskbar() watches it for HIDE_WAIT."""
+        self.to_hide[hwnd] = time.time()
+
+    def hide_off_taskbar(self):
+        """Each poll turn. A session window minimised in the last HIDE_WAIT s that still has a taskbar button
+        (off_taskbar(): Windows Terminal's "minimizeToNotificationArea" off, read each time, or a classic console) is
+        hidden, as Windows Terminal does with that setting on: no button, still running, back from its card
+        (bring_front() restores a hidden minimised window). Written to the record first (agent-panel-terminals.py),
+        and a watchdog started, so a quit, a crash or an uninstall shows each one again; the tray's Show All
+        Terminals does too. Not while "terminals_off_taskbar" is false, nor for SHOWN_AGAIN s after Show All
+        Terminals. Also drops from the record the windows shown again (their card) or gone."""
+        now = time.time()
+        if self.to_hide:
+            for h, at in list(self.to_hide.items()):
+                if now - at > HIDE_WAIT:
+                    self.to_hide.pop(h, None)
+                elif user32.IsIconic(h):
+                    self.to_hide.pop(h, None)
+                    if (self.terms and now >= self.shown_again and local("terminals_off_taskbar") is not False
+                            and off_taskbar(True, user32.IsWindowVisible(h), wt_window(h), wt_window(h) and wt_tray_on())):
+                        self.hide_terminal(h)
+        if self.hidden_terms:
+            # ShowWindowAsync hides it a moment later: one hidden in the last HIDE_SETTLE s still counts as hidden
+            left = [(h, p) for h, p in self.hidden_terms
+                    if user32.IsWindow(h) and self.terms.owner(h) == p
+                    and (not user32.IsWindowVisible(h) or now - self.hid_at.get(h, 0) < HIDE_SETTLE)]
+            if left != self.hidden_terms:
+                self.set_hidden_terms(left)
+
+    def hide_terminal(self, hwnd):
+        pid = self.terms.owner(hwnd)
+        if not pid or any(h == hwnd for h, _ in self.hidden_terms):
+            return
+        try:
+            self.set_hidden_terms(self.hidden_terms + [(hwnd, pid)])  # recorded before it is hidden, never after
+        except OSError:
+            return  # no record, no hiding: nothing could bring it back after a crash
+        if not (self.watchdog and self.watchdog.poll() is None):
+            self.watchdog = start_watchdog()
+        self.hid_at[hwnd] = time.time()
+        user32.ShowWindowAsync(hwnd, 0)  # SW_HIDE
+
+    def set_hidden_terms(self, entries):
+        was = bool(self.hidden_terms)
+        self.terms.save(entries)
+        self.hidden_terms = entries
+        if was != bool(entries) and self.icon:
+            self.icon.update_menu()  # Show All Terminals is in the tray menu only while any is hidden
+
+    def show_terminals(self):
+        """Every terminal the panel took off the taskbar comes back to it, minimised (the tray's Show All Terminals,
+        a quit, a start after a crash)."""
+        self.to_hide.clear()
+        self.shown_again = time.time() + SHOWN_AGAIN
+        if self.terms:
+            try:
+                self.terms.restore()
+            except OSError:
+                pass
+        was, self.hidden_terms = bool(self.hidden_terms), []
+        if was and self.icon:
+            self.icon.update_menu()
 
     def lift(self, hwnd):
         """A session's own window has come to the front: the panel, and with it the shadow it owns, go directly under
@@ -5466,12 +5791,12 @@ class Panel:
         # the card's height, as agent-alert.html lays it out: frame and top 93, 36 a row, 28 for "and n more"
         n = min(len(rows), ALERT_ROWS)
         h_css = 93 + 36 * n - 4 + (28 if len(rows) > ALERT_ROWS else 0)
-        scale = user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0
-        w, h = int(round(ALERT_W * scale)), int(round(h_css * scale))
-        # top centre of the screen the user is working on (the one holding the window in front)
+        # top centre of the screen the user is working on (the one holding the window in front), sized for its scale
+        mon = MonitorFromWindow(user32.GetForegroundWindow(), 2)  # MONITOR_DEFAULTTONEAREST
         mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-        user32.GetMonitorInfoW(user32.MonitorFromWindow(user32.GetForegroundWindow(), 2), ctypes.byref(mi))
-        wa = mi.rcWork
+        GetMonitorInfo(mon, ctypes.byref(mi))
+        wa, scale = mi.rcWork, monitor_scale(mon)
+        w, h = int(round(ALERT_W * scale)), int(round(h_css * scale))
         # below the top strip when the panel is docked there, so it covers none of its tabs
         gap = 24 + (STRIP if self.opts["dock"] == "top" and self.visible else 0)
         x, y = wa.left + (wa.right - wa.left - w) // 2, wa.top + int(gap * scale)
@@ -5480,7 +5805,7 @@ class Panel:
         # HWND_TOPMOST, SWP_NOACTIVATE: over everything, the keyboard stays where it was. Shown by ShowWindow,
         # whose WM_SHOWWINDOW tells WinForms and so WebView2 (which draws nothing in a window shown by SetWindowPos
         # alone); not pywebview's show(), which activates it (Form.Activate) and so takes the keyboard
-        user32.SetWindowPos(self.alert_hwnd, -1, x, y, w, h, 0x0010)
+        put(self.alert_hwnd, -1, x, y, w, h, 0x0010)
         if not user32.IsWindowVisible(self.alert_hwnd):
             user32.ShowWindow(self.alert_hwnd, 4)  # SW_SHOWNOACTIVATE
             user32.SetWindowPos(self.alert_hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
@@ -5623,9 +5948,9 @@ class Panel:
         It grows left from its top-right corner (anchor, else strip_anchor()) and wraps into rows below. With head (a
         session is open) the reply window stands flush with the screen's left edge, its top on the strip's:
         self.reply_box = (x, y, w) in screen pixels (None without a head or room), laid out by band_layout(). Only
-        asked while the panel shows: the strip is hidden with it."""
-        s = self.scale()
+        asked while the panel shows: the strip is hidden with it. Sized for the scale of the display its corner is on."""
         right, top, wa = anchor or self.strip_anchor()
+        s = self.scale((right - 1, top, 1, 1))
         room = (right - wa.left) / s  # logical pixels from its right end to the left edge
         cols, rows, sw, rw = band_layout(room, n, head, self.reply_want[0])
         rect = None
@@ -5693,7 +6018,7 @@ class Panel:
         x, y, w, h = rect
         # no window region: DWM draws its frame round the whole rectangle and ignores a region (see frame())
         # SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW: the owner keeps it above the panel; the keyboard stays put
-        user32.SetWindowPos(self.strip_hwnd, 0, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
+        put(self.strip_hwnd, 0, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
         self.place_reply()
         if fresh:
             self.feed_view(items)  # after the strip shows: a large new picture takes a moment to hand over
@@ -5932,12 +6257,13 @@ class Panel:
         place = self.reply_place(box)
         if place != self.reply_now or not user32.IsWindowVisible(self.reply_hwnd):
             self.reply_now = place
-            user32.SetWindowPos(self.reply_hwnd, 0, *place, 0x0004 | 0x0010 | 0x0040)
+            put(self.reply_hwnd, 0, *place, 0x0004 | 0x0010 | 0x0040)
 
     def reply_place(self, box):
-        """(x, y, w, h) in screen pixels of the reply window at box (x, y, w): as tall as reply_height() says there."""
-        s = self.scale()
+        """(x, y, w, h) in screen pixels of the reply window at box (x, y, w): as tall as reply_height() says there, for
+        the scale of the display it stands on."""
         x, y, w = box
+        s = self.scale((x, y, w, 1))
         wa = self.work_area((x, y, w, 1))
         room = (wa.bottom - int(REPLY_BELOW * s) - y) / s
         return x, y, w, int(math.ceil(reply_height(self.reply_h, self.reply_want[1], room, not self.reply_open) * s))
@@ -5957,7 +6283,7 @@ class Panel:
         row of the strip stays as wide. The left edge and the top stay where they are: the window stands flush with
         the screen's left edge, and moves with the strip by its head. Let go, the size it shows is kept."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-        s = self.scale()
+        s = self.scale(start)
         w0, h0 = start[2] / s, start[3] / s
         p0, pt = wt.POINT(), wt.POINT()
         user32.GetCursorPos(ctypes.byref(p0))
@@ -5981,7 +6307,7 @@ class Panel:
         kept in claude-plus.local.json, for the sides dragged, and used from then on."""
         if not self.reply_now:
             return
-        s = self.scale()
+        s = self.scale(self.reply_now)
         for side, key, i in (("r", "reply_width", 0), ("b", "reply_height", 1)):
             if side in edge:
                 self.reply_want[i] = max((REPLY_MIN_W, REPLY_MIN_H)[i], int(round(self.reply_now[2 + i] / s)))
@@ -6221,9 +6547,9 @@ class Panel:
         cleared ("shot_strip_at": null), so they stay there as if never dragged; while the drag is that near, that
         place is outlined (home_mark())."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-        s = self.scale()
-        far = (SHOT_MOVE * s) ** 2
         home = self.strip_anchor(home=True)[:2]
+        s = self.scale((home[0] - 1, home[1], 1, 1))  # the snap distance, on the first place's display
+        far = (SHOT_MOVE * s) ** 2
         homes, near = None, False  # the first places, measured the first time the drag comes near
         p0, pt, r, rr = wt.POINT(), wt.POINT(), wt.RECT(), wt.RECT()
         user32.GetCursorPos(ctypes.byref(p0))
@@ -6359,7 +6685,7 @@ class Panel:
         iw, ih = pic_size(item["path"])
         if not iw or not ih:
             return
-        s = self.scale()
+        s = self.scale(self.strip_now)
         sx, sy, sw, sh = self.strip_now
         wa = self.work_area(self.strip_now)
         m, head, pad = int(round(VIEW_MARGIN * s)), VIEW_HEAD * s, VIEW_PAD * s
@@ -6384,7 +6710,7 @@ class Panel:
             self.view.evaluate_js("shotView.show(%s)" % json.dumps(at))
             rr = int(round(24 * s))
             user32.SetWindowRgn(self.view_hwnd, gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, rr, rr), True)
-            user32.SetWindowPos(self.view_hwnd, -1, x, y, w, h, 0x0010 | 0x0040)  # topmost, shown, not activated
+            put(self.view_hwnd, -1, x, y, w, h, 0x0010 | 0x0040)  # topmost, shown, not activated
         self.strip.evaluate_js("shotStrip.open(%s)" % json.dumps(at))
 
     def view_delete(self, at):
@@ -6633,7 +6959,7 @@ class Panel:
                 user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
                 return None
             if not focus_session(s, self.other_names(s)):
-                return err("Already open, but its window was not found. Look for it on the taskbar.")
+                return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))
             hwnd = hwnd or self.window_for(s)
             self.raised = (sid, hwnd) if hwnd else None
             self.lift(hwnd)  # the window was just put on top: the panel goes right under it
@@ -6809,6 +7135,7 @@ class Panel:
         return err("It did not close in time, so it was not deleted. Try again once its window is gone.")
 
     def quit(self):
+        self.show_terminals()  # every terminal taken off the taskbar is back on it before the panel goes
         if getattr(self, "voice", None):
             try:
                 self.voice.stop()  # Ctrl+C twice ends it and its session file; then a forced end of its tree

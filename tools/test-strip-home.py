@@ -105,7 +105,7 @@ class Drag(unittest.TestCase):
                   time=type("T", (), {"sleep": staticmethod(lambda t: None)}),
                   save_local=lambda k, v: saved.__setitem__(k, v))
         P = ns["P"]
-        P.scale = lambda self: scale
+        P.scale = lambda self, at=None: scale
         P.strip_anchor = anchor
         P.view_close = lambda self: None
         P.home_rects = lambda self, s, r: {k: v for k, v in homes.items() if (s if k == "strip" else r)}
@@ -166,7 +166,7 @@ class Drag(unittest.TestCase):
         ns = take(("near_home",), ("SNAP_HOME", "SHOT_MOVE"), ("strip_follow",), user32=u, wt=wt, ctypes=ctypes,
                   time=type("T", (), {"sleep": staticmethod(lambda t: None)}), save_local=lambda k, v: saved.clear())
         P = ns["P"]
-        P.scale, P.strip_anchor = (lambda self: 1.0), (lambda self, home=False: (1632, 0, None))
+        P.scale, P.strip_anchor = (lambda self, at=None: 1.0), (lambda self, home=False: (1632, 0, None))
         q = P()
         q.strip_hwnd, q.reply_hwnd, q.reply_now, q.strip_at = 1, 2, None, (900, 9)
         d = {"n": 1, "moved": False}
@@ -183,7 +183,12 @@ class Place(unittest.TestCase):
         moves = []
         u = type("U", (), {"IsWindowVisible": lambda self, h: False,
                            "SetWindowPos": lambda self, *a: moves.append(a), "ShowWindow": lambda self, *a: None})()
-        ns = take((), (), ("place_reply",), user32=u)
+        ns = take(("put",), (), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
+        def rect(h, ref):  # put() reads it back: where the last SetWindowPos put it (no monitor of another scale)
+            x, y, w, hh = moves[-1][2:6]
+            ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = x, y, x + w, y + hh
+            return True
+        u.GetWindowRect = rect
         p = ns["P"]()
         p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now = True, 1, 2, True, None
         p.reply_box, p.head_key, p.reply_sid = (0, 0, 812), {"tabs": []}, "s"

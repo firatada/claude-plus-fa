@@ -8,7 +8,7 @@
 #      Windows Terminal window's state is compared before and after. Skipped without --windows or without the setting.
 # The .pyw is never imported (that would trip its one-instance mutex and raise the running panel): the functions are
 # taken from it by ast.
-import ast, ctypes, ctypes.wintypes as wt, json, os, re, subprocess, sys, tempfile, threading, time, types, unittest
+import ast, ctypes, ctypes.wintypes as wt, json, os, re, shutil, subprocess, sys, tempfile, threading, time, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOWS = "--windows" in sys.argv
@@ -19,7 +19,7 @@ with open(os.path.join(HERE, "..", "agent-panel.pyw"), encoding="utf-8") as f:
     TREE = ast.parse(f.read())
 
 FUNCS = {"LIFT_AGAIN", "MIN_FRONT_WAIT", "TERMINAL_CLASSES", "terminal_window", "CLAUDE_TITLE", "window_of", "bring_front", "top_window", "focus_session", "put_away", "last_terminal",
-         "shown_name", "window_title"}
+         "shown_name", "window_title", "find_window", "class_of", "alive"}
 METHODS = ("shown_in_front", "shared", "stay_on_screen", "over", "surface", "beneath")
 keep = [n for n in TREE.body if isinstance(n, ast.Assign) and any(getattr(t, "id", None) in FUNCS for t in n.targets)]
 keep += [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in FUNCS]
@@ -103,6 +103,8 @@ class TrayTerminal(unittest.TestCase):
         u.PostMessageW(cls.hwnd, 0x0010, 0, 0)  # WM_CLOSE: its only tab, the sleeping Python
         subprocess.run(["taskkill", "/F", "/PID", str(cls.pid)], capture_output=True)
         cls.wt.wait(5)
+        time.sleep(0.5)
+        shutil.rmtree(cls.dir, ignore_errors=True)
         after = terminals()
         assert {h: after.get(h) for h in cls.others} == cls.others, "another Windows Terminal window changed"
 
