@@ -112,6 +112,8 @@ class VoiceHost:
         self.raw = []          # (t, chunk) of everything read, for the log
         self.t0 = time.monotonic()
         self.trusted = False
+        self.trust_seen = None  # when the unnumbered trust question was first seen
+        self.trust_moved = 0.0  # when an arrow key last went to it
         self.pending = ""      # an escape sequence cut by a read, kept for the next one
 
     # ---- process ----
@@ -318,7 +320,10 @@ class VoiceHost:
         """The folder-trust question, answered Yes only while it is on screen. Older Claude Code numbers its options
         ('1. Yes, proceed'): the Yes option's own number key. Newer (2.1.3xx) lists 'No, exit' first, unnumbered,
         with the cursor (U+276F) on it, so a '1' or a bare Enter would answer No and end it: the arrow keys move the
-        cursor to the Yes line, then Enter."""
+        cursor to the Yes line, then Enter, only once the screen shows the cursor there. Claude Code 2.1.334 draws the
+        question, then sets it up again within 0.3 s with the cursor back on No: a key sent in that time is lost or
+        undone, and an Enter after it answers No. So nothing is sent until the question has been on screen
+        TRUST_SETTLE_S, the arrow goes again every TRUST_RETRY_S while the cursor has not moved."""
         t = self.text()
         if not re.search(r"trust the files|trust this folder|Yes, proceed|Yes, I trust", t, re.I):
             return False
@@ -333,10 +338,18 @@ class VoiceHost:
         cur = next((i for i, l in enumerate(lines) if l.lstrip().startswith("❯")), None)
         if yes is None or cur is None:
             return False  # not fully drawn yet: looked at again on the next change
-        moves = "\x1b[B" * (yes - cur) if yes >= cur else "\x1b[A" * (cur - yes)
-        self.log("trust question on screen; moving %+d to Yes and confirming" % (yes - cur))
-        self.proc.write(moves)
-        time.sleep(0.2)
+        now = time.monotonic()
+        if self.trust_seen is None:
+            self.trust_seen = now
+        if now - self.trust_seen < TRUST_SETTLE_S:
+            return False
+        if yes != cur:
+            if now - self.trust_moved >= TRUST_RETRY_S:
+                self.trust_moved = now
+                self.log("trust question on screen; moving %+d to Yes" % (yes - cur))
+                self.proc.write("\x1b[B" * (yes - cur) if yes > cur else "\x1b[A" * (cur - yes))
+            return False  # Enter only once the cursor shows on the Yes line
+        self.log("trust question: the cursor is on Yes; confirming")
         self.proc.write("\r")
         self.trusted = True
         return True
@@ -356,6 +369,8 @@ LISTEN_WAIT_S = 4.0    # no "listening…" or level meter this long after the fi
 BEAT_S = 1.5           # the page reads at least this often while Space is held; past it the hold is let go
 MAX_HOLD_S = 300       # a hold is let go after this long whatever the page says
 SLOT_WAIT_S = 2.0      # a new hold waits this long for the last take's prompt to be emptied
+TRUST_SETTLE_S = 1.0   # the unnumbered trust question gets no key until it has been on screen this long
+TRUST_RETRY_S = 0.5    # the trust question's arrow key goes again this often while the cursor has not moved
 START_WAIT_S = 30      # the prompt must be drawn this long after the start
 RESTART_GAPS = (30, 60, 120, 300, 900, 1800)  # seconds before each further start after a start failed or it died
 STEADY_S = 300         # up this long: the next death restarts after the first gap again

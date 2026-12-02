@@ -421,5 +421,37 @@ check("no server set, an error mid-take: fallback false with the note",
 r = api_for(NotReady(), server=True).voice("read")
 check("server set, an error mid-take: no fallback flag (Voice to Text takes it)", "fallback" not in r, r)
 
+# the trust question (VoiceHost.answer_trust on a scripted screen): numbered, the number; unnumbered, nothing until
+# it has stood TRUST_SETTLE_S, the arrow (again only after TRUST_RETRY_S), Enter only once the cursor shows on Yes
+def trust_host(screen):
+    h = m.VoiceHost.__new__(m.VoiceHost)
+    h.log, h.trusted, h.trust_seen, h.trust_moved = (lambda *a: None), False, None, 0.0
+    h.sent, h.screen_text = [], screen
+    h.proc = SimpleNamespace(write=h.sent.append)
+    h.text = lambda: h.screen_text
+    return h
+
+
+m.TRUST_SETTLE_S, m.TRUST_RETRY_S = 0.15, 0.1
+ON_NO = " Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n"
+ON_YES = " Quick safety check: Is this a project you created or one you trust?\n   No, exit\n ❯ Yes, I trust this folder\n"
+h = trust_host(" Do you trust the files in this folder?\n ❯ 1. Yes, proceed\n   2. No, exit\n")
+check("trust, numbered: its number at once", h.answer_trust() and h.sent == ["1"] and h.trusted, h.sent)
+h = trust_host(ON_NO)
+r1 = h.answer_trust()
+check("trust, unnumbered: no key before it has stood", not r1 and h.sent == [] and not h.trusted, h.sent)
+time.sleep(0.2)
+r2, r3 = h.answer_trust(), h.answer_trust()
+check("trust, unnumbered: one arrow down, no Enter while the cursor is on No",
+      not r2 and not r3 and h.sent == ["\x1b[B"] and not h.trusted, h.sent)
+time.sleep(0.12)
+h.answer_trust()
+check("trust, unnumbered: the arrow again when the cursor has not moved", h.sent == ["\x1b[B", "\x1b[B"], h.sent)
+h.screen_text = ON_YES
+check("trust, unnumbered: Enter once the cursor shows on Yes",
+      h.answer_trust() and h.sent[-1] == "\r" and h.sent.count("\r") == 1 and h.trusted, h.sent)
+h = trust_host(" Some other screen\n")
+check("no trust question: nothing sent", not h.answer_trust() and h.sent == [], h.sent)
+
 print("%d checks, %d failed" % (count, fails))
 sys.exit(1 if fails else 0)
