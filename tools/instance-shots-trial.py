@@ -16,9 +16,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
 
 
-def made_up_profile(base):
+def made_up_profile(base, reply=None):
     """Two sessions in real folders (C:\\Windows open, C:\\Users closed), three screenshots, settings that keep the
-    instance away from every real terminal."""
+    instance away from every real terminal. reply: the open session's last reply in place of the invoice one."""
     home = os.path.join(base, "home")
     claude = os.path.join(home, ".claude")
     t = time.localtime()  # fixed clock times (today 09:30 for the reply), so two runs draw the same pictures
@@ -43,7 +43,7 @@ def made_up_profile(base):
     transcript("C:\\Windows", sid_open, "invoice check", "Check the totals in the March invoices.",
                "## Totals\n\nThe March invoices add up, with two notes:\n\n1. Invoice 14 lists the delivery twice.\n"
                "2. Invoice 22 has no tax line.\n\n| Invoice | Total |\n|---|---|\n| 14 | 1,240.00 |\n| 22 | 980.50 |\n\n"
-               "Shall I correct invoice 14?", now - 120)
+               "Shall I correct invoice 14?" if reply is None else reply, now - 120)
     transcript("C:\\Users", sid_closed, "report layout", "Make the report two columns.", "Done.", now - 7200)
     os.makedirs(os.path.join(claude, "sessions"), exist_ok=True)
     with open(os.path.join(claude, "sessions", "%d.json" % os.getpid()), "w") as f:
@@ -107,8 +107,9 @@ def main():
         shutil.rmtree(base, ignore_errors=True)
 
 
-def run(args, out, base):
-    home = made_up_profile(base)
+def run(args, out, base, act=None, reply=None):
+    """act(panel, ns), if given, runs in place of the captures; the instance quits once it returns."""
+    home = made_up_profile(base, reply)
     tmp = os.path.join(base, "tmp")
     os.makedirs(tmp)
     for k in ("USERPROFILE", "HOME"):
@@ -171,7 +172,13 @@ def run(args, out, base):
             json.dump(got, f, indent=1, default=str)
         ctypes.windll.kernel32.SetEvent(ns["QUIT_EVENT"])
 
-    threading.Thread(target=shoot, daemon=True).start()
+    def then():
+        try:
+            act(panel, ns)
+        finally:
+            ctypes.windll.kernel32.SetEvent(ns["QUIT_EVENT"])
+
+    threading.Thread(target=shoot if act is None else then, daemon=True).start()
     panel.run()
 
 

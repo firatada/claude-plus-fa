@@ -188,6 +188,9 @@ a.lnk code { color: var(--blue); }
 #replies .para:hover { background: rgba(27, 77, 245, .04); }  /* with its tooltip, the hint that a click answers it */
 #replies { cursor: default; }  /* a drag on text draws the area, it does not select: no I-beam */
 .ans, #replies .code pre { cursor: text; }  /* a drag in a box or on a code block's text selects it, as in any editor */
+/* pywebview's text_select=False puts user-select: none on body, which the code would inherit: its text is given back
+   (a drag, a double or triple click select in it), except while the area or a resize grip is being dragged */
+body:not(.areaing):not([class*="sizing-"]) #replies .code pre { -webkit-user-select: text; user-select: text; }
 .hr { height: 1px; background: var(--line); margin: 10px 0; }
 code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--surface2); border-radius: 4px; padding: 1px 4px; }
 /* a code block: drawn open; a click on its head shuts it to one line, another opens it again */

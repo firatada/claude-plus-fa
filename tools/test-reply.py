@@ -1597,13 +1597,26 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 """
 
 
-def page_run(test=PAGE_TEST, size="800,600", budget=3000, flags=()):
+# What pywebview's customize.js does once the page has loaded when a window is created with text_select=False (its
+# default, and the reply window's): a <style> with this rule appended to <head>. Headless Edge alone never adds it,
+# so a page that selects text there may select nothing in the real window (2026-12-02: a code block's text).
+PYWEBVIEW_CSS = "body {-webkit-user-select: none; -khtml-user-select: none; -ms-user-select: none; user-select: none; cursor: default;}"
+PYWEBVIEW_STYLE = ("<script>{const css = document.createElement('style'); css.innerHTML = %s; "
+                   "document.head.appendChild(css);}</script>" % json.dumps(PYWEBVIEW_CSS))
+
+
+def page_html(test=PAGE_TEST, pywebview=False):
+    """The reply page with the stub panel before its script and the test after it; with pywebview, its style too."""
     with open(os.path.join(ROOT, "agent-reply.html"), encoding="utf-8") as f:
         page = f.read()
     at = page.index("<script>")
     page = page[:at] + PAGE_STUB + page[at:]
     at = page.rindex("</body>")
-    page = page[:at] + test + page[at:]
+    return page[:at] + (PYWEBVIEW_STYLE if pywebview else "") + test + page[at:]
+
+
+def page_run(test=PAGE_TEST, size="800,600", budget=3000, flags=(), pywebview=False):
+    page = page_html(test, pywebview)
     d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
     try:
         path = os.path.join(d, "page.html")
@@ -2228,6 +2241,151 @@ class AreaAnywherePage(unittest.TestCase):
         self.assertTrue(self.o["outsideTakesCode"])
 
 
+# The real window's text_select=False (2026-12-02): with pywebview's body { user-select: none } in the page, a code
+# block's text is still selectable, and only it: paragraphs, the head and the code block's own head stay unselectable,
+# and so does the code while the area or a resize grip is dragged. The area and code block page tests run again under
+# that style (AreaAnywherePywebviewPage, CodeAnswerPywebviewPage), so nothing they check changes in the real window.
+PYWEBVIEW_SELECT_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const R = "Run this first.\n\n```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```\n\nThen tell me.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const us = el => getComputedStyle(el).userSelect;
+  const code = document.querySelector("#replies .para.code"), pre = code.querySelector("pre");
+  const o = {styled: [...document.head.querySelectorAll("style")].pop().textContent.includes("user-select: none")};
+  o.plain = [us(document.body), us(document.querySelector('#replies .para[data-key="m1#0"]')), us(code), us(code.querySelector("button")),
+    us(pre), getComputedStyle(pre).cursor];
+  document.body.classList.add("areaing"); o.areaing = us(pre); document.body.classList.remove("areaing");
+  document.body.classList.add("sizing-e"); o.sizing = us(pre); document.body.classList.remove("sizing-e");
+  o.after = us(pre);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class PywebviewSelectPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(PYWEBVIEW_SELECT_TEST, pywebview=True)
+
+    def test_no_error_and_the_style_is_there(self):
+        self.assertNotIn("error", self.o)
+        self.assertTrue(self.o["styled"])
+
+    def test_only_the_code_blocks_text_is_selectable(self):
+        self.assertEqual(self.o["plain"], ["none", "none", "none", "none", "text", "text"])
+
+    def test_the_code_is_not_selectable_while_the_area_or_a_grip_is_dragged(self):
+        self.assertEqual((self.o["areaing"], self.o["sizing"], self.o["after"]), ("none", "none", "text"))
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class AreaAnywherePywebviewPage(AreaAnywherePage):
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(AREA_ANYWHERE_TEST, budget=5000, pywebview=True)
+
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+# Real mouse and keyboard on the page with pywebview's style (Edge driven by playwright): a drag on the code selects
+# part of it with no box and no area, a double click a word, a triple click a line; Ctrl+C puts that text alone on the
+# clipboard; a click in place opens the code block's Answer box; its head only folds it.
+@unittest.skipUnless(EDGE and sync_playwright, "Microsoft Edge or playwright is not installed")
+class PywebviewMousePage(unittest.TestCase):
+    o = None
+    R = "Run this first.\n\n```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```\n\nThen tell me."
+
+    @classmethod
+    def setUpClass(cls):
+        d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+        try:
+            path = os.path.join(d, "page.html")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(page_html("", pywebview=True))
+            with sync_playwright() as pw:
+                b = pw.chromium.launch(executable_path=EDGE, headless=True)
+                try:
+                    cls.o = cls.drive(b.new_page(viewport={"width": 800, "height": 600}), "file:///" + path.replace("\\", "/"))
+                finally:
+                    b.close()
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    @classmethod
+    def drive(cls, pg, url):
+        pg.goto(url)
+        pg.evaluate("""r => { reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: r}], answers: {},
+          selections: [], note: "", pins: []});
+          window.copied = []; addEventListener("copy", e => copied.push([e.defaultPrevented, e.clipboardData.getData("text/plain"),
+          e.clipboardData.getData("text/html")])); }""", cls.R)
+        pg.wait_for_timeout(100)
+        seen = """() => ({sel: getSelection().toString(), rows: [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for),
+          area: document.getElementById("area").hidden, framed: document.querySelectorAll(".agroup").length,
+          open: document.querySelector("#replies .para.code").classList.contains("open")})"""
+        q = pg.locator("#replies .para.code pre").bounding_box()
+        x, y = q["x"] + 30, q["y"] + 8  # on "Get-ChildItem", the first line
+        o = {}
+        pg.mouse.move(x, y)
+        pg.mouse.down()
+        pg.mouse.move(x + 100, y, steps=10)
+        pg.mouse.up()
+        pg.wait_for_timeout(50)
+        o["drag"] = pg.evaluate(seen)
+        pg.keyboard.press("Control+c")
+        pg.wait_for_timeout(50)
+        o["copy"] = pg.evaluate("() => copied.slice()")
+        pg.mouse.dblclick(x + 4, y)
+        pg.wait_for_timeout(50)
+        o["double"] = pg.evaluate(seen)
+        pg.mouse.click(x, y, click_count=3)
+        pg.wait_for_timeout(50)
+        o["triple"] = pg.evaluate(seen)
+        pg.evaluate("() => getSelection().removeAllRanges()")
+        pg.wait_for_timeout(50)
+        o["before"] = pg.evaluate(seen)
+        pg.mouse.click(x, y + 18)  # in place, on the second line
+        pg.wait_for_timeout(50)
+        o["click"] = pg.evaluate(seen)
+        o["focus"] = pg.evaluate("() => !!document.activeElement.closest('.ansrow[data-for=\"m1#1\"]')")
+        h = pg.locator("#replies .para.code > button").bounding_box()
+        pg.mouse.click(h["x"] + 40, h["y"] + h["height"] / 2)
+        pg.wait_for_timeout(50)
+        o["fold"] = pg.evaluate(seen)
+        return o
+
+    def test_a_drag_on_the_code_selects_part_of_it_with_no_box_and_no_area(self):
+        d = self.o["drag"]
+        self.assertTrue(d["sel"] and d["sel"] in "Get-ChildItem -Recurse", d["sel"])
+        self.assertEqual((d["rows"], d["area"], d["framed"]), ([], True, 0))
+
+    def test_ctrl_c_copies_the_selected_code_as_plain_text(self):
+        self.assertEqual(self.o["copy"], [[True, self.o["drag"]["sel"], ""]])
+
+    def test_a_double_click_selects_a_word_and_a_triple_click_a_line(self):
+        w = self.o["double"]["sel"]
+        self.assertTrue(w and " " not in w.strip() and w.strip() in "Get-ChildItem", w)
+        self.assertEqual(self.o["triple"]["sel"].strip(), "Get-ChildItem -Recurse")
+        self.assertEqual((self.o["double"]["rows"], self.o["triple"]["rows"]), ([], []))
+
+    def test_a_click_in_place_opens_the_code_blocks_answer_box(self):
+        self.assertEqual(self.o["before"]["rows"], [])
+        self.assertEqual(self.o["click"]["rows"], ["m1#1"])
+        self.assertTrue(self.o["focus"])
+
+    def test_the_head_only_folds(self):
+        self.assertEqual((self.o["fold"]["open"], self.o["fold"]["rows"]), (False, ["m1#1"]))
+
+
 # A code block answered (asked 2026-12-02), in the real page (headless Edge, events dispatched to the page): its hint
 # says a click answers it; a press released in place on its code opens its box under it, caret in it, a second closes
 # it while empty; a drag on its code, or a click while part of it is selected, opens nothing; its head folds it and
@@ -2390,6 +2548,13 @@ class CodeAnswerPage(unittest.TestCase):
         self.assertIn('My answer to "Get-ChildItem -Recurse": see [Image 2]', lines)
         self.assertEqual(lines.index("> ```") + 2, lines.index('My answer to "Get-ChildItem -Recurse": see [Image 2]'))
         self.assertIn('My answer to "Then tell me.": [Image 3]', lines)
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class CodeAnswerPywebviewPage(CodeAnswerPage):
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(CODE_ANSWER_TEST, budget=6000, pywebview=True)
 
 
 class AreaAnswerText(unittest.TestCase):

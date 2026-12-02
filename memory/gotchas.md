@@ -18,6 +18,7 @@ Owns: the platform and tool traps met while building claude-plus-fa, each with w
 - A pywebview window shown only by `SetWindowPos(SWP_SHOWWINDOW)` stays blank white (no `WM_SHOWWINDOW` reaches WinForms); show it once with `ShowWindow`.
 - pywebview 6.2 activates every window it makes (WinForms applies `MinimumSize` and `TopMost` with `SetWindowPos` without `SWP_NOACTIVATE`, `Show()` is `SW_SHOW`, Shown calls `webview.Focus()`, `show()` calls `Activate()`); `focus=False` only adds `WS_EX_NOACTIVATE`. Hence `quiet_forms()`.
 - pywebview sets an empty `window.pywebview.api` before adding the methods; a call in that gap throws. Wait for `pywebviewready`.
+- pywebview's `create_window` default `text_select=False` appends `body { user-select: none; cursor: default }` (its `customize.js`) once the page has loaded, so nothing is selectable that does not set `user-select` itself; headless Edge never adds it. Page tests that check selection load the page with that style (`test-reply.py` `page_html(pywebview=True)`).
 - DWM draws the frame's shadow and border round the whole window rectangle and ignores the window region.
 - WebView2 draws no see-through pixels and does not take a layered parent; translucent effects need a separate layered window.
 - An owned window stays above its owner but does not hide with it.
