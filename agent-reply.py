@@ -700,19 +700,15 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
 # contract: POST <url>/api/dictate, body the audio of one utterance (WebM/Opus or WAV), query parameters `language`
 # and `prompt` (words the recogniser should spell as given), answer {"text", "language", "ms"}; errors as JSON with
 # an "error" (or "message"); GET <url>/api/health answers 200 while it runs. claude-plus.local.json (outside the repo):
-# "dictation_url" (default DICTATE_URL), "dictation_server" (the server's start script, started hidden when it is
-# not running), "dictation_app" (what the note's link opens when the server cannot be reached), "dictation_language"
-# (default DICTATE_LANGUAGE) and "dictation_terms" (the word list sent as the prompt; written with DICTATE_TERMS the
-# first time it is missing, so the user can edit it there).
-DICTATE_URL = "http://127.0.0.1:8765"
-DICTATE_LANGUAGE = "tr"
-DICTATE_TERMS = ["deploy", "commit", "push", "pull request", "merge", "branch", "rebase", "repo", "GitHub", "session",
-                 "panel", "Codex", "Claude", "Claude Code", "prompt", "hook", "agent", "subagent", "workflow",
-                 "README", "memory.md", "CLAUDE.md", "handoff", "terminal", "token", "context", "API", "backend",
-                 "frontend", "debug", "build", "test", "bug", "fix", "screenshot", "tooltip", "dashboard", "markdown",
-                 "JSON", "Python", "JavaScript", "TypeScript", "npm", "localhost", "server", "endpoint"]
+# "dictation_url" (the server's address; no default), "dictation_server" (the server's start script, started hidden
+# when it is not running), "dictation_app" (what the note's link opens when the server cannot be reached),
+# "dictation_language" (sent as `language`; none by default, so the server decides) and "dictation_terms" (the word
+# list sent as the prompt; none by default). With neither "dictation_url" nor "dictation_server" set (server_set()),
+# dictation never calls a server: the hidden Claude Code does every take.
 DICTATE_START_WAIT = 30   # seconds the server gets to answer its health check after it is started
 DICTATE_WAIT = 120        # seconds one transcription may take
+DICTATE_RECHECK = 30      # seconds a server found not running (and with no start script) is not asked again
+DICTATE_NO_URL = "Voice to Text has no address: set \"dictation_url\" in claude-plus.local.json."
 DICTATE_NOT_RUNNING = "Voice to Text is not running at {url}."
 DICTATE_NOT_STARTED = "Voice to Text did not start."
 DICTATE_OPEN = " Open Voice to Text to see why, then hold Space again."  # after either, when "dictation_app" is set
@@ -727,23 +723,31 @@ SETTINGS_LINKS = ("ms-settings:privacy-microphone", "ms-settings:sound")
 
 
 def dictation_settings(local):
-    """(url, server, app, language, terms) from claude-plus.local.json through `local` (key -> value or None)."""
+    """(url, server, app, language, terms) from claude-plus.local.json through `local` (key -> value or None); url,
+    server, app and language None when not set, terms [] when not set."""
     url = local("dictation_url")
-    url = url.rstrip("/") if isinstance(url, str) and url.startswith(("http://", "https://")) else DICTATE_URL
+    url = url.strip().rstrip("/") if isinstance(url, str) and url.strip().startswith(("http://", "https://")) else None
     server, app = local("dictation_server"), local("dictation_app")
     lang = local("dictation_language")
     terms = local("dictation_terms")
-    terms = [str(t).strip() for t in terms if str(t).strip()] if isinstance(terms, list) else list(DICTATE_TERMS)
+    terms = [str(t).strip() for t in terms if str(t).strip()] if isinstance(terms, list) else []
     return (url, server if isinstance(server, str) and server else None, app if isinstance(app, str) and app else None,
-            lang if isinstance(lang, str) and lang else DICTATE_LANGUAGE, terms)
+            lang.strip() if isinstance(lang, str) and lang.strip() else None, terms)
+
+
+def server_set(local):
+    """Whether claude-plus.local.json names a Voice to Text server ("dictation_url" or "dictation_server"): only
+    then may a take go to it."""
+    url, server, _, _, _ = dictation_settings(local)
+    return bool(url or server)
 
 
 def dictate_query(language, terms, context=""):
-    """The query string of a dictation request: the language, and as the prompt the term list joined by ", ", then
-    `context` (the words this hold already put in the box, its last DICTATE_CONTEXT characters), so a piece sent while
-    Space is still held reads on from them."""
+    """The query string of a dictation request: the language (when set), and as the prompt the term list joined by
+    ", ", then `context` (the words this hold already put in the box, its last DICTATE_CONTEXT characters), so a piece
+    sent while Space is still held reads on from them."""
     from urllib.parse import urlencode
-    q = {"language": language}
+    q = {"language": language} if language else {}
     context = " ".join(str(context or "").split())[-DICTATE_CONTEXT:]
     prompt = ", ".join(terms) if terms else ""
     if context:
@@ -780,19 +784,16 @@ def start_hidden(path):
 
 class Dictation:
     """The reply window's way to the local speech-to-text server: is it up, start it when it is not, and one
-    recording in, its text out. `local` reads a key of claude-plus.local.json, `save` writes one."""
+    recording in, its text out. `local` reads a key of claude-plus.local.json. With no "dictation_url" it calls
+    nothing and answers DICTATE_NO_URL."""
 
-    def __init__(self, local, save=None, start=start_hidden):
-        self.local, self.save, self.start = local, save, start
+    def __init__(self, local, start=start_hidden):
+        self.local, self.start = local, start
         self.lock = threading.Lock()
         self.started = -1e9  # monotonic time of the last start this panel made
+        self.down_until = -1e9  # found not running, with no start script: not asked again before this
 
     def settings(self):
-        if self.save and self.local("dictation_terms") is None:  # the list the user edits, written the first time
-            try:
-                self.save("dictation_terms", list(DICTATE_TERMS))
-            except OSError:
-                pass
         return dictation_settings(self.local)
 
     @staticmethod
@@ -816,14 +817,20 @@ class Dictation:
 
     def ready(self):
         """{"up"} when the server answers; {"starting"} when it was not running and has been started (now or less
-        than DICTATE_START_WAIT ago); else the note that says why it cannot be reached."""
+        than DICTATE_START_WAIT ago); else the note that says why it cannot be reached. No address set: that note,
+        nothing called. Found not running with no start script: the same note for DICTATE_RECHECK s, nothing called."""
         url, server, app, _, _ = self.settings()
+        if not url:
+            return {"note": DICTATE_NO_URL}
+        if time.monotonic() < self.down_until:
+            return self.note(DICTATE_NOT_RUNNING.format(url=url), app)
         if self.up(url):
             return {"up": True}
         with self.lock:
             if self.starting():
                 return {"starting": True}
             if not server or not os.path.exists(server):
+                self.down_until = time.monotonic() + DICTATE_RECHECK
                 return self.note(DICTATE_NOT_RUNNING.format(url=url), app)
             try:
                 self.start(server)
@@ -835,6 +842,8 @@ class Dictation:
     def wait(self):
         """Waits for a server ready() started to answer its health check: {"up"} or the note."""
         url, _, app, _, _ = self.settings()
+        if not url:
+            return {"note": DICTATE_NO_URL}
         while True:
             if self.up(url):
                 return {"up": True}
@@ -852,12 +861,11 @@ class Dictation:
         from urllib.request import Request, urlopen
         from urllib.error import HTTPError
         url, _, app, language, terms = self.settings()
-        if not self.up(url):
-            w = self.ready()
-            if w.get("starting"):
-                w = self.wait()
-            if not w.get("up"):
-                return w
+        w = self.ready()
+        if w.get("starting"):
+            w = self.wait()
+        if not w.get("up"):
+            return w
         req = Request(url + "/api/dictate?" + dictate_query(language, [] if kind == "part" else terms, context),
                       data=audio, method="POST",
                       headers={"Content-Type": mime or "application/octet-stream"})

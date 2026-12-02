@@ -1397,7 +1397,8 @@ addEventListener("drop", e => {
 // ---------- dictation: Space held in a box (spaceRule() decides). Claude Code's own hold-to-talk in the panel's hidden
 // Claude Code (agent-voice-host.py) by default: the panel sends it the held Space and the page reads its prompt line;
 // Voice to Text (the page's recording, sent by the panel) when the hidden Claude Code is not ready, its screen cannot
-// be read, it reports an error, or "dictation" is "whisper" in claude-plus.local.json ----------
+// be read, it reports an error, or "dictation" is "whisper" in claude-plus.local.json, and only when that file names
+// a Voice to Text server; without one such a take ends with the panel's note ----------
 let spaceSt = null, spaceBox = null, holdTimer = 0, typedAt = -1, rec = null;
 let voiceAsk = null;  // the panel's answer to "hold" for the hold in progress, asked at "Keep holding…"
 const VOICE_READ_MS = 100;  // the hidden Claude Code's prompt line is read this often while a take lasts
@@ -1634,6 +1635,7 @@ async function listen(t) {
     claudeTake(me);
     return;
   }
+  if (v.note) { dlog("ended", {note: v.note}); failed(me, {note: v.note}); return; }  // no Voice to Text set: the note
   me.via = "whisper";
   if (v.whisper) dlog("whisper", {why: v.whisper});
   whisperTake(me);
@@ -1663,6 +1665,7 @@ async function claudeTake(me) {
     try { r = await api().voice("read"); } catch (e) { r = null; }
     if (me.via !== "claude" || me.cancelled) return;
     if (!r || r.phase === "idle") r = {phase: "error", why: "the take was lost"};
+    if (r.phase === "error" && r.fallback === false) { claudeFailed(me, r); return; }
     if (r.phase === "error") { toWhisper(me, r.why || "an error"); return; }
     if (r.phase === "done") { claudeDone(me, r); return; }
     if (r.phase === "listening" && !me.heard) { me.heard = true; listening(me); }
@@ -1682,6 +1685,14 @@ function claudeDone(me, r) {  // the final text in at the caret (Claude Code's o
   if (r.note) vline(t, "note", r.note);
   else vline(t, "");
   release();
+}
+// Claude Code could not do this take and no Voice to Text is set: nothing goes in, the panel's note says why
+function claudeFailed(me, r) {
+  dlog("ended", {why: r.why, note: r.note});
+  me.interim = [];
+  ghost(boxOf(me), []);
+  setBusy(me.t, false);
+  failed(me, {note: r.note || "Dictation stopped. Hold Space again."});
 }
 // Claude Code could not do this take (the panel says why and logs it): Voice to Text takes it over, from the page's own
 // recording of the whole hold; while Space is still held it goes on live as a Voice to Text take

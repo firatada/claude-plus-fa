@@ -1052,7 +1052,8 @@ class Dictation(unittest.TestCase):
     def setUp(self):
         self.srv = serve()
         self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
-        self.conf, self.saved = {"dictation_url": self.url}, {}
+        # a local file set up as the maintainer's: a server address and the language
+        self.conf = {"dictation_url": self.url, "dictation_language": "tr"}
         Stub.seen, Stub.answer = [], (200, {"text": "merhaba deploy", "language": "tr", "ms": 12})
 
     def tearDown(self):
@@ -1061,16 +1062,47 @@ class Dictation(unittest.TestCase):
 
     def client(self, **kw):
         self.conf.update(kw)
-        return ar.Dictation(self.conf.get, lambda k, v: (self.saved.__setitem__(k, v), self.conf.__setitem__(k, v)))
+        return ar.Dictation(self.conf.get)
 
-    def test_the_term_list_is_written_once_with_the_defaults_and_read_from_the_file(self):
+    def test_the_term_list_is_read_from_the_file_and_never_written(self):
         d = self.client()
         self.assertEqual(d.ready(), {"up": True})
-        self.assertEqual(self.saved["dictation_terms"], ar.DICTATE_TERMS)
-        self.saved.clear()
+        self.assertEqual(d.settings()[4], [])  # none set: none sent, and nothing written to the file
         self.conf["dictation_terms"] = ["Fable", "  ", "Opus"]
         self.assertEqual(d.settings()[4], ["Fable", "Opus"])
-        self.assertEqual(self.saved, {})  # an existing list is never overwritten
+        self.assertFalse(hasattr(ar, "DICTATE_TERMS") or hasattr(ar, "DICTATE_URL") or hasattr(ar, "DICTATE_LANGUAGE"))
+
+    def test_a_fresh_local_file_sets_no_server_and_calls_nothing(self):
+        calls = []
+        real_up = ar.Dictation.__dict__["up"]
+        ar.Dictation.up = staticmethod(lambda *a, **k: calls.append(a) or True)
+        self.addCleanup(setattr, ar.Dictation, "up", real_up)
+        for conf in ({}, {"dictation_app": "C:\\made-up\\launcher.pyw"}, {"dictation_url": "not a url"}):
+            self.assertFalse(ar.server_set(conf.get), conf)
+            self.assertEqual(ar.dictation_settings(conf.get), (None, None, conf.get("dictation_app"), None, []))
+            d = ar.Dictation(conf.get, start=lambda path: calls.append(path))
+            self.assertEqual(d.ready(), {"note": ar.DICTATE_NO_URL})
+            self.assertEqual(d.wait(), {"note": ar.DICTATE_NO_URL})
+            self.assertEqual(d.transcribe(b"RIFF", "audio/wav", "whole"), {"note": ar.DICTATE_NO_URL})
+        self.assertEqual(calls, [])  # no health check, no start, no request
+        self.assertEqual(Stub.seen, [])
+        # a start script alone counts as set (the take goes the server's way), but with no address it calls nothing
+        conf = {"dictation_server": "C:\\made-up\\app.py"}
+        self.assertTrue(ar.server_set(conf.get))
+        self.assertEqual(ar.Dictation(conf.get, start=calls.append).ready(), {"note": ar.DICTATE_NO_URL})
+        self.assertEqual(calls, [])
+
+    def test_the_maintainers_file_keeps_the_old_values(self):
+        conf = {"dictation_url": "http://127.0.0.1:8765/", "dictation_language": "tr",
+                "dictation_server": "C:\\made-up\\app.py", "dictation_app": "C:\\made-up\\launcher.pyw",
+                "dictation_terms": ["deploy", "commit"]}
+        self.assertTrue(ar.server_set(conf.get))
+        self.assertEqual(ar.dictation_settings(conf.get), ("http://127.0.0.1:8765", "C:\\made-up\\app.py",
+                                                           "C:\\made-up\\launcher.pyw", "tr", ["deploy", "commit"]))
+        from urllib.parse import parse_qs
+        self.assertEqual(parse_qs(ar.dictate_query("tr", ["deploy", "commit"])),
+                         {"language": ["tr"], "prompt": ["deploy, commit"]})
+        self.assertEqual(ar.dictate_query(None, []), "")  # no language set: none sent, the server decides
 
     def test_the_recording_goes_with_its_type_the_language_and_the_terms(self):
         d = self.client(dictation_terms=["deploy", "memory.md"])
@@ -1113,8 +1145,18 @@ class Dictation(unittest.TestCase):
         self.setUp()
         port = free_port()
         d = self.client(dictation_url="http://127.0.0.1:%d" % port)
-        self.assertEqual(d.ready(), {"note": "Voice to Text is not running at http://127.0.0.1:%d. Start it, then hold "
-                                             "Space again." % port})
+        note = {"note": "Voice to Text is not running at http://127.0.0.1:%d. Start it, then hold Space again." % port}
+        self.assertEqual(d.ready(), note)
+        # found not running: the next holds get the same note without asking again, for DICTATE_RECHECK s
+        calls, real_up = [], ar.Dictation.__dict__["up"]
+        ar.Dictation.up = staticmethod(lambda *a, **k: calls.append(a) or False)
+        self.addCleanup(setattr, ar.Dictation, "up", real_up)
+        self.assertEqual((d.ready(), d.transcribe(b"x", "audio/wav")), (note, note))
+        self.assertEqual(calls, [])
+        d.down_until -= ar.DICTATE_RECHECK
+        self.assertEqual(d.ready(), note)
+        self.assertEqual(len(calls), 1)  # asked again once the time is up
+        ar.Dictation.up = real_up
         d = self.client(dictation_app="C:\\made-up\\launcher.pyw")
         n = d.ready()
         self.assertEqual(n["link"], {"text": "Open Voice to Text", "uri": ar.APP_LINK})
@@ -1131,7 +1173,7 @@ class Dictation(unittest.TestCase):
             started.append(path)
             threading.Timer(0.6, lambda: srv.append(serve(port))).start()
         d = ar.Dictation({"dictation_url": "http://127.0.0.1:%d" % port, "dictation_server": script,
-                          "dictation_terms": []}.get, None, start)
+                          "dictation_terms": []}.get, start)
         try:
             self.assertEqual(d.ready(), {"starting": True})
             self.assertEqual(d.ready(), {"starting": True})  # a second hold meanwhile starts nothing more
@@ -1150,7 +1192,7 @@ class Dictation(unittest.TestCase):
         script = os.path.join(d, "server.py")
         open(script, "w").close()
         d = ar.Dictation({"dictation_url": "http://127.0.0.1:%d" % free_port(), "dictation_server": script}.get,
-                         None, lambda path: None)
+                         lambda path: None)
         self.assertEqual(d.ready(), {"starting": True})
         d.started -= ar.DICTATE_START_WAIT - 0.5  # as if it had been starting for nearly the whole wait
         self.assertEqual(d.wait(), {"note": ar.DICTATE_NOT_STARTED})
@@ -2553,6 +2595,29 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     {phase: "error", text: "bir", why: "no final text within 15 s of the release"}]};
   reads = 0;
   out.late = await hold(t);
+  // with no Voice to Text server set (a fresh claude-plus.local.json) the panel answers a note, never whisper:
+  // 7. at the hold (the hidden Claude Code still starting): the note, Voice to Text never asked
+  const clear = () => { key(t, "keydown", false); key(t, "keyup", false); t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})); T.voice.length = 0; T.dict.length = 0; };
+  clear();
+  script = {hold: {note: "Dictation is starting. Hold Space again in a few seconds."}, reads: [{phase: "idle"}], after: []};
+  reads = 0;
+  out.unsetHold = await hold(t);
+  out.unsetHoldVoice = T.voice.slice(); out.unsetHoldDict = T.dict.slice();
+  // 8. an error while held: the note, the half words gone, Voice to Text never asked
+  clear();
+  script = {reads: [{phase: "listening", text: "yarım"}, {phase: "error", why: "Claude Code says: voice failed", fallback: false,
+    note: "Dictation stopped: Claude Code says: voice failed. Hold Space again."}], after: []};
+  reads = 0;
+  out.unsetErr = await hold(t);
+  out.unsetErrDict = T.dict.slice();
+  // 9. an error after the release: the same
+  clear();
+  script = {reads: [{phase: "listening", text: "bir"}], after: [{phase: "transcribing", text: "bir"},
+    {phase: "error", text: "bir", why: "no final text within 15 s of the release", fallback: false,
+     note: "Dictation stopped: no final text within 15 s of the release. Hold Space again."}]};
+  reads = 0;
+  out.unsetLate = await hold(t);
+  out.unsetLateDict = T.dict.slice();
   document.getElementById("tout").textContent = JSON.stringify(out);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -2616,6 +2681,25 @@ class VoiceTake(unittest.TestCase):
         self.assertEqual(c["value"], " ")
         self.assertEqual(c["line"], "")
         self.assertEqual(c["voice"], ["hold", "drop:let go before listening"])
+
+    def test_no_server_set_a_hold_the_panel_cannot_take_ends_with_its_note(self):
+        o = self.o["unsetHold"]
+        self.assertEqual(o["held"], "Dictation is starting. Hold Space again in a few seconds.")
+        self.assertEqual(o["valueHeld"], "")  # the rest of the hold types nothing
+        self.assertEqual(o["after"], "Dictation is starting. Hold Space again in a few seconds.")
+        self.assertEqual(self.o["unsetHoldVoice"], ["hold"])
+        self.assertEqual(self.o["unsetHoldDict"], [])  # no server asked
+
+    def test_no_server_set_an_error_ends_with_its_note(self):
+        o = self.o["unsetErr"]
+        self.assertEqual(o["held"], "Dictation stopped: Claude Code says: voice failed. Hold Space again.")
+        self.assertEqual((o["ghost"], o["value"]), ("", ""))
+        self.assertEqual(self.o["unsetErrDict"], [])
+        o = self.o["unsetLate"]
+        self.assertEqual(o["released"], "Transcribing…")
+        self.assertEqual(o["value"], "")
+        self.assertEqual(o["after"], "Dictation stopped: no final text within 15 s of the release. Hold Space again.")
+        self.assertEqual(self.o["unsetLateDict"], [])
 
 
 class QuickAnswers(unittest.TestCase):

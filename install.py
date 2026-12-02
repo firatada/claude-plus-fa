@@ -192,12 +192,12 @@ def install_panel():
               % r.stderr.strip()[-200:])
         return
     print("ok      pywebview, pystray and pillow installed")
-    # the hidden Claude Code that dictates into the reply window's answer boxes; without these the answer boxes use
-    # Voice to Text alone
+    # the hidden Claude Code that dictates into the reply window's answer boxes; without these dictation works only
+    # through a Voice to Text server named in claude-plus.local.json
     r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet", "pywinpty", "pyte"],
                        capture_output=True, text=True)
     print("ok      pywinpty and pyte installed" if r.returncode == 0 else
-          "WARNING could not install pywinpty and pyte (%s); dictation in the reply window uses Voice to Text alone"
+          "WARNING could not install pywinpty and pyte (%s); dictation in the reply window will not work; double-click install.cmd again to retry"
           % r.stderr.strip()[-200:])
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     command = '"%s" "%s"' % (pythonw, PANEL)

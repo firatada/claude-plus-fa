@@ -350,7 +350,7 @@ def load_quote():
 
 def load_voice():
     """agent-voice-host.py (the hidden Claude Code that dictates into the answer boxes) as a module; None when it is
-    missing or fails to load, and every hold goes to Voice to Text."""
+    missing or fails to load, and every hold goes to Voice to Text when one is set, else ends with a note."""
     try:
         spec = importlib.util.spec_from_file_location("agent_voice_host", VOICE_PY)
         mod = importlib.util.module_from_spec(spec)
@@ -437,6 +437,7 @@ REPLY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply
 REPLY_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.html")
 # dictation in an answer box through Claude Code's own hold-to-talk: a hidden Claude Code of the panel's own
 # (agent-voice-host.py), in VOICE_DIR; "dictation": "whisper" in claude-plus.local.json keeps Voice to Text instead
+# (the server that file names; agent-reply.py server_set())
 VOICE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-voice-host.py")
 VOICE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "claude-plus", "voice-host")
 REPLY_TITLE = "Field Agents Reply"
@@ -1592,6 +1593,11 @@ def dictation_mode():
     """"claude" (the hidden Claude Code's hold-to-talk, the default) or "whisper" (Voice to Text alone), from
     "dictation" in claude-plus.local.json, read at every hold and every live pass."""
     return "whisper" if str(local("dictation") or "").strip().lower() == "whisper" else "claude"
+
+
+# the line an answer box shows when "dictation" is "whisper" but no Voice to Text server is set
+WHISPER_UNSET = ("Dictation is set to \"whisper\", but no \"dictation_url\" is set in claude-plus.local.json. "
+                 "Set it, or remove \"dictation\" to dictate through Claude Code.")
 
 
 def append_log(path, *a):
@@ -3722,24 +3728,37 @@ class ReplyApi:
 
     def voice(self, step, why=""):
         # Space held in an answer box, through the hidden Claude Code (agent-voice-host.py Dictation): "hold" ({ok}
-        # or {whisper: why}: this take goes to Voice to Text), "read" (the take's {phase, text, note, why}),
-        # "release" (Space let go), "drop" (the page gave the take to Voice to Text, why)
+        # or {whisper: why}: this take goes to Voice to Text; {note} when no Voice to Text server is set: the take
+        # ends with that line), "read" (the take's {phase, text, note, why}; an error with no server set also carries
+        # {fallback: false, note}), "release" (Space let go), "drop" (the page gave the take to Voice to Text, why)
         p = self._p
         v = p.voice
         try:
             if step == "hold":
+                server = p.server_set()
                 if dictation_mode() == "whisper":
-                    return {"whisper": ""}
+                    return {"whisper": ""} if server else {"note": WHISPER_UNSET}
                 if not v:
-                    voice_log("take to Voice to Text: agent-voice-host.py did not load")
-                    return {"whisper": "agent-voice-host.py did not load"}
-                if v.state == "off" and v.host is None:
-                    v.keep(True)  # first need: start it now (after its restart gap); this take goes to Voice to Text
-                return v.hold()
+                    a = {"whisper": "agent-voice-host.py did not load"}
+                elif v.state == "off" and v.host is None:
+                    v.keep(True)  # first need: start it now (after its restart gap); this take cannot use it
+                    a = v.hold()
+                else:
+                    a = v.hold()
+                if "whisper" in a:
+                    voice_log("take to Voice to Text: %s" % a["whisper"] if server
+                              else "take ended, no Voice to Text set: %s" % a["whisper"])
+                    if not server:
+                        return {"note": p.voice_mod.note_for(a["whisper"]) if p.voice_mod
+                                else "Dictation is not available here."}
+                return a
             if not v:
                 return {"phase": "idle"}
             if step == "read":
-                return v.read()
+                r = v.read()
+                if r.get("phase") == "error" and not p.server_set():
+                    r = dict(r, fallback=False, note=p.voice_mod.note_for(r.get("why")))
+                return r
             if step == "release":
                 return v.release()
             if step == "drop":
@@ -4031,9 +4050,10 @@ class Panel:
             except Exception:
                 self.pinned = None
         # dictation in an answer box (Space held): the hidden Claude Code's hold-to-talk (self.voice), and the page's
-        # recording to the local speech-to-text server (self.dictation), its fallback
+        # recording to a local speech-to-text server (self.dictation), its fallback only when claude-plus.local.json
+        # names one (server_set())
         self.voice = None
-        voice_mod = load_voice()
+        self.voice_mod = voice_mod = load_voice()
         if voice_mod:
             try:
                 self.voice = voice_mod.Dictation(log=voice_log)
@@ -4042,7 +4062,7 @@ class Panel:
         self.dictation = None
         if self.reply_mod:
             try:
-                self.dictation = self.reply_mod.Dictation(local, save_local)
+                self.dictation = self.reply_mod.Dictation(local)
             except Exception:
                 self.dictation = None
         self.reply_open = local("reply_open") is not False
@@ -4433,6 +4453,15 @@ class Panel:
         self.check_keepalive()
         self.watch_return()
         self.keep_voice()
+
+    def server_set(self):
+        """Whether claude-plus.local.json names a Voice to Text server (agent-reply.py server_set()), read each time:
+        without one no take ever goes to a server."""
+        m = self.reply_mod
+        try:
+            return bool(m and m.server_set(local))
+        except Exception:
+            return False
 
     def keep_voice(self):
         """The hidden Claude Code that dictates: started once the reply window has shown (or at the first hold),

@@ -17,7 +17,7 @@ import shutil
 import threading
 import time
 
-try:  # user packages (install.py); without them the panel's dictation stays on Voice to Text
+try:  # user packages (install.py); without them the panel's dictation needs a Voice to Text server
     import pyte
     from winpty import PtyProcess
     MISSING = ""
@@ -386,6 +386,20 @@ def base_of(status):
     return {x for x in segments(status) if not any(q in x.lower() for q in QUIET_NOTES)}
 
 
+def note_for(why):
+    """The line the answer box shows when the hidden Claude Code cannot do a take and no Voice to Text server is set
+    (so nothing takes it over): `why` (hold()'s or read()'s reason) in the user's words."""
+    w = (why or "").lower()
+    if "not installed" in w:
+        return ("Dictation needs pywinpty and pyte. Double-click install.cmd in the claude-plus-fa folder, then hold "
+                "Space again.")
+    if "starting" in w or "not started yet" in w or "restarts soon" in w:
+        return "Dictation is starting. Hold Space again in a few seconds."
+    if "not emptied" in w:
+        return "The last dictation is still finishing. Hold Space again."
+    return "Dictation stopped: %s. Hold Space again." % (why or "no reason given").rstrip(".")
+
+
 class Dictation:
     """The panel's one hidden Claude Code and its takes. `log(line)` writes the panel's voice.log (never the text);
     `make` builds the host (tests pass a fake). Every method is safe from any thread."""
@@ -537,7 +551,7 @@ class Dictation:
         return {"ok": True}
 
     def _whisper(self, why):
-        self.log("take to Voice to Text: %s" % why)
+        self.log("take not taken: %s" % why)
         return {"whisper": why}
 
     def _spaces(self, t):

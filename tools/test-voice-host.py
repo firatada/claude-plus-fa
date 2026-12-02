@@ -235,7 +235,7 @@ ready(d)
 f.unreadable = True
 a = d.hold()
 check("unreadable screen: hold answers whisper", "whisper" in a and "screen" in a["whisper"], a)
-check("fallback logged with its reason", any("Voice to Text" in x and "screen" in x for x in log), log)
+check("take not taken, logged with its reason", any("not taken" in x and "screen" in x for x in log), log)
 
 # 7. not started / starting: whisper with the reason
 d, _ = make_dictation(Fake())
@@ -350,6 +350,62 @@ for value, want in ((None, "claude"), ("claude", "claude"), ("Whisper", "whisper
                     ("other", "claude"), (1, "claude")):
     ns["local"] = lambda k, v=value: v
     check("dictation_mode(%r) is %s" % (value, want), ns["dictation_mode"]() == want)
+
+# 17. note_for(): the reason in the user's words, when no Voice to Text server is set
+check("note_for: starting", m.note_for("the hidden Claude Code is starting").startswith("Dictation is starting."))
+check("note_for: not started yet", "starting" in m.note_for("the hidden Claude Code has not started yet"))
+check("note_for: missing packages names install.cmd", "install.cmd" in m.note_for(m.MISSING or "pyte is not installed"))
+check("note_for: slot", m.note_for("the last take's prompt was not emptied yet").startswith("The last dictation"))
+n = m.note_for("Claude Code says: Voice mode requires sign in.")
+check("note_for: other reasons quoted, one full stop", n == "Dictation stopped: Claude Code says: Voice mode requires "
+      "sign in. Hold Space again.", n)
+
+# 18. the panel's ReplyApi.voice(): a take goes to Voice to Text only when claude-plus.local.json names a server;
+# without one it ends with a note, and nothing else is called
+ns2 = {"os": os, "VOICE_DIR": m.HOST_DIR, "base64": None, "json": json}
+for node in tree.body:
+    if (isinstance(node, ast.FunctionDef) and node.name == "dictation_mode" or isinstance(node, ast.ClassDef)
+            and node.name == "ReplyApi" or isinstance(node, ast.Assign)
+            and any(getattr(t, "id", "") == "WHISPER_UNSET" for t in node.targets)):
+        exec(compile(ast.Module([node], []), "agent-panel.pyw", "exec"), ns2)
+vlog = []
+ns2["voice_log"] = lambda *a: vlog.append(" ".join(map(str, a)))
+
+
+def api_for(voice, server, mode=None):
+    ns2["local"] = lambda k: mode if k == "dictation" else None
+    p = SimpleNamespace(voice=voice, voice_mod=m, server_set=lambda: server)
+    return ns2["ReplyApi"](p)
+
+
+class NotReady:  # a host that cannot take it, and fails if anything but hold() and keep() is asked
+    state, host = "starting", None
+
+    def hold(self):
+        return {"whisper": "the hidden Claude Code is starting"}
+
+    def keep(self, want):
+        pass
+
+    def read(self):
+        return {"phase": "error", "text": "", "note": "", "why": "no \"listening…\" within 2.5 s of the first Space"}
+
+
+a = api_for(NotReady(), server=False).voice("hold")
+check("no server set, host not ready: a note, no whisper", a == {"note": m.note_for("the hidden Claude Code is starting")}, a)
+a = api_for(NotReady(), server=True).voice("hold")
+check("server set, host not ready: whisper as before", a == {"whisper": "the hidden Claude Code is starting"}, a)
+a = api_for(None, server=False).voice("hold")
+check("no server set, no voice host module: a note", "note" in a and "whisper" not in a, a)
+a = api_for(NotReady(), server=False, mode="whisper").voice("hold")
+check("no server set, dictation=whisper: the setting's note", a == {"note": ns2["WHISPER_UNSET"]}, a)
+a = api_for(NotReady(), server=True, mode="whisper").voice("hold")
+check("server set, dictation=whisper: whisper", a == {"whisper": ""}, a)
+r = api_for(NotReady(), server=False).voice("read")
+check("no server set, an error mid-take: fallback false with the note",
+      r.get("fallback") is False and r.get("note", "").startswith("Dictation stopped: no \"listening…\""), r)
+r = api_for(NotReady(), server=True).voice("read")
+check("server set, an error mid-take: no fallback flag (Voice to Text takes it)", "fallback" not in r, r)
 
 print("%d checks, %d failed" % (count, fails))
 sys.exit(1 if fails else 0)
