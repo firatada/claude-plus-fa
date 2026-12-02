@@ -55,7 +55,9 @@
      The area answered as a whole (2026-11-25): when the rectangle is let go, the blocks it touches (in one reply) get
      one frame and one answer box under the last, caret in it; that answer is for every block in the
      frame (Send to Session quotes them and leads the answer with how many blocks it covers). A block inside keeps its
-     own answer too. A rectangle over a framed area extends it; its box left empty, the area goes with its frame. -->
+     own answer too. A rectangle over a framed area extends it; its box left empty, the area goes with its frame.
+     Close (2026-12-02, the maintainer): an x right of the fold button, its twin in size and look, closes the reply
+     window alone; the panel's Reply window button opens it again. -->
 <style>
 :root {
   --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
@@ -98,7 +100,7 @@ body[class*="sizing-"] { user-select: none; }
   text-align: left; transition: transform .16s ease-out;
 }
 .tab:hover { border-color: var(--blue); }
-.tab:active, #fold:active { transform: scale(.97); }
+.tab:active, #fold:active, #close:active { transform: scale(.97); }
 .tab.on { border-color: var(--blue); box-shadow: 0 0 0 .5px var(--blue), 0 0 0 3px rgba(27, 77, 245, .12); }
 .tab .nm { align-self: center; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
@@ -113,9 +115,11 @@ body[class*="sizing-"] { user-select: none; }
 .dot.work { width: 10px; height: 10px; box-shadow: none; border: 1.5px solid var(--green); border-right-color: transparent;
   animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
-#fold { flex: none; width: 34px; min-height: var(--tabh); border: 0; border-radius: var(--r-ctl); background: none;
+#fold, #close { flex: none; width: 34px; min-height: var(--tabh); border: 0; border-radius: var(--r-ctl); background: none;
   color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out; }
-#fold:hover { color: var(--blue); background: var(--surface2); }
+#fold:hover, #close:hover { color: var(--blue); background: var(--surface2); }
+#close { margin-left: -6px; }  /* the pair reads as one group at the corner */
+#close svg { width: 10px; height: 10px; }
 #fold svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; transition: transform .16s ease-out; }
 #fold.shut svg { transform: rotate(180deg); }
@@ -328,7 +332,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 </style>
 </head>
 <body>
-<div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
+<div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
 <div id="miss" hidden></div>
@@ -2612,6 +2616,7 @@ $("head").addEventListener("pointerup", e => {
       api().tab(b.dataset.sid);
     }
     else if (b.id === "fold") api().fold();
+    else if (b.id === "close") api().close();  // the reply window alone; the panel's Reply window button opens it again
     else if (b.classList.contains("go")) showView(b.dataset.view || null);
     else if (b.classList.contains("x")) pinDo("unpin", b.dataset.unpin);
   });

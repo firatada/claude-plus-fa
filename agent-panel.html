@@ -21,8 +21,8 @@
      moving ones glance at the viewer now and then. The dot, tint and ring still carry the state. The header shows
      the most pressing session's figure. Without the strips the old logo stays. The bars' 50-80 % band is gold to match the status line,
      an exception to Spark's "gold for rewards only". Written-down exceptions to design.md "One row,
-     one shape": the header's logo (36, the hero), count pill (18, pill radius) and hide and screenshot-strip buttons (26) differ, the
-     pill qualifying the title and the button standing apart at the edge. Headings and boxes share the
+     one shape": the header's logo (36, the hero), count pill (18, pill radius) and the Reply window, screenshot strip and hide buttons (26 high; the first two 22
+     wide, the header's room at 280 px) differ, the pill qualifying the title and the buttons standing apart at the edge. Headings and boxes share the
      16 px edge; card text sits inside its card.
      Top dock (2026-11-10, the maintainer): the same page as a strip over the top edge (body.top): a grip,
      the hero and the count, the search, the cards as one row of tabs (the ones that do not fit are not shown), the
@@ -60,7 +60,8 @@ body {
 button { font: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-header { flex: none; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 var(--edge); cursor: grab; }
+/* gap 6: at 280 px the title, a three-digit count and the three buttons fit on one line only so (278 px measured) */
+header { flex: none; height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 var(--edge); cursor: grab; }
 header button { cursor: pointer; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
 #grip { display: none; flex: none; color: var(--faint); }
@@ -84,17 +85,19 @@ h1 { font-size: 15px; font-weight: 600; }
   background: none; color: var(--muted); display: grid; place-items: center;
 }
 #hide:hover { color: var(--blue); background: var(--surface2); }
-/* the strip of the last three screenshots (agent-shots.html), on or off; beside the hide button at the edge */
-#shots {
-  margin-left: auto; min-width: 26px; min-height: 26px; padding: 0; border: 0; border-radius: var(--r-ctl);
+/* the reply window (agent-reply.html) and the strip of screenshots (agent-shots.html), each shown or closed; beside
+   the hide button at the edge, in the order the two windows stand on screen, 2 px apart. Pressed (blue on a tint)
+   while open. 22 px wide on the right (the room the header has), the hide button's 26 px high */
+.wtog {
+  margin-left: auto; min-width: 22px; min-height: 26px; padding: 0; border: 0; border-radius: var(--r-ctl);
   background: none; color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out;
 }
-#shots[hidden] { display: none; }
-#shots[aria-pressed="true"] { color: var(--blue); }
-#shots:hover { color: var(--blue); background: var(--surface2); }
-#shots:active { transform: scale(.97); }
-#shots:not([hidden]) + #hide { margin-left: -6px; }
-@media (prefers-reduced-motion: reduce) { #shots:active { transform: none; } }
+.wtog[hidden] { display: none; }
+.wtog[aria-pressed="true"] { color: var(--blue); background: var(--surface2); }
+.wtog:hover { color: var(--blue); background: var(--surface2); }
+.wtog:active { transform: scale(.97); }
+.wtog:not([hidden]) + .wtog, .wtog:not([hidden]) + #hide { margin-left: -4px; }
+@media (prefers-reduced-motion: reduce) { .wtog:active { transform: none; } }
 
 .search {
   flex: none; margin: 2px var(--edge) 12px; min-height: 32px; display: flex; align-items: center; gap: 8px;
@@ -467,7 +470,7 @@ body.top #grip { display: block; cursor: grab; }
 body.top h1 { display: none; }
 body.top .logo.mascot { width: 32px; height: 32px; }
 body.top svg.logo { width: 28px; height: 28px; }
-body.top #hide, body.top #shots { margin-left: 0; min-width: var(--tab); min-height: var(--tab); }
+body.top #hide, body.top .wtog { margin-left: 0; min-width: var(--tab); min-height: var(--tab); }
 body.top .search { margin: 0; flex: 0 1 210px; min-width: 120px; min-height: var(--tab); }
 body.top #new { min-width: var(--tab); min-height: var(--tab); }
 /* a narrow screen gives the tabs the room the reset times took */
@@ -552,7 +555,12 @@ body.top #drop.open {
   </svg>
   <h1 data-tip data-full="Drag to the top edge to dock the panel there">Field Agents</h1>
   <span id="count" data-tip data-full="Sessions in the main list"></span>
-  <button id="shots" type="button" aria-pressed="false" data-tip hidden>
+  <button id="replyw" class="wtog" type="button" aria-pressed="false" data-tip hidden>
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H6l-3 2.5V10h-.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z"/>
+      <path d="M4.5 5h5M4.5 7.3h3.2"/></svg>
+  </button>
+  <button id="shots" class="wtog" type="button" aria-pressed="false" data-tip hidden>
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"
       stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="11" height="9" rx="1.5"/>
       <path d="M1.5 9.5l3.2-3 2.6 2.4 1.7-1.5 3.5 3"/><circle cx="9.5" cy="5.3" r=".9" fill="currentColor" stroke="none"/></svg>
@@ -974,12 +982,15 @@ function render() {
   const rest = showHidden ? hits : [];
   $("count").textContent = !state.ready ? "" : q ? `${rows.length}/${nMain}` : nMain;
   $("count").dataset.full = q ? "Matches in the main list / sessions in it" : "Sessions in the main list";
-  // the screenshot strip's switch; gone while the keeper is off ("screenshots": false), as the strip has nothing then
-  const sh = $("shots"), shotsOn = !!state.strip;
-  sh.hidden = state.strip == null;
-  sh.setAttribute("aria-pressed", shotsOn);
-  sh.dataset.full = shotsOn ? "Hide the last three screenshots" : "Show the last three screenshots";
-  sh.setAttribute("aria-label", sh.dataset.full);
+  // the reply window's and the screenshot strip's buttons: pressed while that window is open (its x closes it too);
+  // gone while the keeper is off ("screenshots": false), as neither window shows then
+  for (const [id, on, what] of [["replyw", state.reply, "the Reply window"], ["shots", state.strip, "the screenshot strip"]]) {
+    const b = $(id);
+    b.hidden = on == null;
+    b.setAttribute("aria-pressed", !!on);
+    b.dataset.full = (on ? "Hide " : "Show ") + what;
+    b.setAttribute("aria-label", b.dataset.full);
+  }
   $("footer").setAttribute("aria-expanded", showHidden);
   $("footer").dataset.full = showHidden ? "Takes those sessions out of the list again" : "Lists the sessions kept out of the main list";
   const nShown = q ? hits.length : nAside;
@@ -1980,6 +1991,7 @@ function patchRow(el, r) {
   }
 }
 $("shots").onclick = () => window.pywebview && api().strip();
+$("replyw").onclick = () => window.pywebview && api().reply_window();
 
 // ----- docking: the header (the grip on top) drags the panel between the right edge and the top edge -----
 // agent-panel.pyw moves the window while the button is held and changes its shape on the way
@@ -2012,11 +2024,11 @@ function setDock(d) {
 }
 
 // the hide button ends the strip on top, in the reading order as well as on screen; on the right it is in the header.
-// The screenshot strip's button goes with it, just before it
+// The reply window's and the screenshot strip's buttons go with it, just before it
 function placeHide() {
   if (onTop()) document.body.insertBefore($("hide"), $("drop"));
   else document.querySelector("header").append($("hide"));
-  $("hide").before($("shots"));
+  $("hide").before($("replyw"), $("shots"));
 }
 
 // say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after

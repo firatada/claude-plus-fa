@@ -532,7 +532,8 @@ def layout():
     agent-panel.pyw by ast."""
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
-    names = {"SHOT_W", "SHOT_H", "SHOT_MIN", "SHOT_PAD", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W", "REPLY_MIN_H"}
+    names = {"SHOT_W", "SHOT_H", "SHOT_MIN", "SHOT_PAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
+             "REPLY_MIN_H"}
     keep = [n for n in tree.body if isinstance(n, ast.Assign) and any(
         getattr(t, "id", "") in names or any(getattr(e, "id", "") in names for e in getattr(t, "elts", [])) for t in n.targets)]
     keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("band_layout", "reply_height", "resized")]
@@ -559,14 +560,14 @@ class Layout(unittest.TestCase):
         self.assertEqual(self.check(1632, 6, True), (5, 2, 812, 812))  # 1920 screen, panel docked right
         self.assertEqual(self.check(1632, 5, True), (5, 1, 812, 812))
         self.assertEqual(self.check(2400, 7, True), (5, 2, 820, 820))  # room to spare: both REPLY_W
-        self.assertEqual(self.check(1000, 3, True), (3, 1, 496, 496))
+        self.assertEqual(self.check(1000, 3, True), (2, 2, 496, 496))  # SHOT_X for the close button leaves room for two
 
     def test_fewer_than_a_row_keep_their_width_and_the_reply_window_its_own(self):
-        self.assertEqual(self.check(1632, 3, True), (3, 1, 474, 812))
+        self.assertEqual(self.check(1632, 3, True), (3, 1, 498, 812))  # 6 + 3 x 156 + SHOT_X 24
 
     def test_the_users_width_is_the_strips_full_row_too(self):
         self.assertEqual(self.check(1632, 6, True, 600), (3, 2, 600, 600))  # narrower: three columns spread over 600
-        self.assertEqual(self.check(2400, 9, True, 1100), (7, 2, 1100, 1100))  # wider, room to spare
+        self.assertEqual(self.check(2400, 9, True, 1100), (6, 2, 1100, 1100))  # wider, room to spare
         self.assertEqual(self.check(1632, 6, True, 1100), (5, 2, 812, 812))  # wider than half the room: held there
         self.assertEqual(self.check(1632, 0, True, 1100), (0, 0, 0, 1100))  # no screenshot: the whole width
         self.assertEqual(self.check(1632, 0, True, 2000), (0, 0, 0, 1632))  # never past the room
@@ -642,10 +643,10 @@ class Layout(unittest.TestCase):
         self.assertEqual(self.check(1600, 0, True), (0, 0, 0, 820))
 
     def test_no_session_is_the_strip_alone(self):
-        self.assertEqual(self.check(1600, 3, False), (3, 1, 474, 0))
+        self.assertEqual(self.check(1600, 3, False), (3, 1, 498, 0))
 
     def test_a_narrow_screen_narrows_the_reply_window(self):
-        self.assertEqual(self.check(600, 2, True), (1, 2, 162, 430))
+        self.assertEqual(self.check(600, 2, True), (1, 2, 186, 406))
 
     def card(self, head_h, head=True):
         return self.ns["card_h"](type("P", (), {"head_h": head_h})(), head)
@@ -2438,7 +2439,8 @@ class HeadLink(unittest.TestCase):
         self.assertEqual(self.o["note"], [["File not found", "C:\\Users\\x\\gone", "meta"]])
 
 
-# The head's tabs at the reply window's width on a 1920 px screen (808 px): nine sessions, long names among them.
+# The head's tabs at the reply window's width on a 1920 px screen (812 px: headless Edge's window is 24 px wider than
+# its page), fold and close buttons beside them: nine sessions, long names among them.
 TABS_TEST = r"""<pre id="tout"></pre><script>
 (async () => {
   const names = ["order_processing", "audio_capture", "claude-plus", "warehouse-portal", "mindmap", "photoframe",
@@ -2469,7 +2471,7 @@ class Tabs(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.o = page_run(TABS_TEST, "808,300")
+        cls.o = page_run(TABS_TEST, "836,300")
 
     def test_nine_tabs_share_one_row_with_every_name_whole_and_readable(self):
         self.assertNotIn("error", self.o)

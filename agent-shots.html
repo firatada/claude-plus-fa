@@ -39,6 +39,9 @@
      agent-panel.pyw sends the card's height h, and every row, wrapped or not, takes it. The card is compact: its
      top row, the name under it, the time small right under the name. The
      selections for the ":" reply are marked inside the reply window, not listed here.
+     Close (2026-12-02, the maintainer): an x in the strip's top-right corner, on the cards' top row, in a slim
+     column of its own right of them (agent-panel.pyw SHOT_X), so it covers no card's Copy. It closes the strip
+     alone; the panel's screenshot strip button opens it again.
 -->
 <style>
 :root {
@@ -53,8 +56,8 @@ body {
 }
 button { font: inherit; cursor: pointer; }
 #strip {
-  height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 6px;
-}  /* no edge of its own: the window's DWM frame draws it, square with its shadow, as the panel's */
+  height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 6px 30px 6px 6px;
+}  /* 30 = SHOT_PAD + SHOT_X: the close button's column */  /* no edge of its own: the window's DWM frame draws it, square with its shadow, as the panel's */
 body.moving, body.moving * { cursor: grabbing !important; }
 /* a card: SHOT_W x --h (150 wide so the top row holds a pinned 2-digit badge, Pin and "Reading…"; --h from
    agent-panel.pyw, 73 for a reply window head of 85). The whole card is the button that opens the preview; its text
@@ -87,7 +90,15 @@ body.moving, body.moving * { cursor: grabbing !important; }
   background: var(--panel); color: var(--muted); pointer-events: auto;
 }
 .copy { margin-left: auto; }
-.copy:hover, .pin:hover { color: var(--blue); border-color: var(--blue); }
+.copy:hover, .pin:hover, #close:hover { color: var(--blue); border-color: var(--blue); }
+/* the strip's close button: Pin's box, square, on the cards' top row in the corner */
+#close {
+  position: absolute; top: 12px; right: 6px; width: 20px; height: 20px; padding: 0; display: grid;
+  place-items: center; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel);
+  color: var(--muted); transition: transform .16s ease-out;
+}
+#close:active { transform: scale(.97); }
+#close svg { width: 8px; height: 8px; }
 .pin.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 .copy.done { color: var(--green); border-color: var(--green); }
 /* the number badge: dark with a white edge, readable on a light or a dark screenshot; the pinned one adds a pin */
@@ -131,12 +142,12 @@ body.view #view { display: flex; }
 #big img { display: none; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
 #big img.on { display: block; }
 @media (prefers-reduced-motion: reduce) {
-  .pic, .tip { transition: none; animation: none; } .pic:active { transform: none; }
+  .pic, .tip, #close { transition: none; animation: none; } .pic:active, #close:active { transform: none; }
 }
 </style>
 </head>
 <body>
-<div id="strip"><div id="shots"></div></div>
+<div id="strip"><div id="shots"></div><button type="button" id="close" aria-label="Close the screenshot strip" data-full="Close the screenshot strip"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
 <div id="view"><div id="head"><span id="badge" class="num" aria-hidden="true"></span><span id="name"></span><button type="button" id="del" aria-label="Delete: move it to the Recycle Bin">Delete</button><button type="button" id="copy">Copy as Text</button><button type="button" id="copyimg">Copy as Image</button><button type="button" id="open">Open</button></div><div id="big"></div></div>
 <script>
 /*MODE*/
@@ -219,7 +230,7 @@ function tipHide() {
 addEventListener("pointermove", e => {  // only a real mouse that really moved: not a card redrawn under a still pointer
   if (e.pointerType !== "mouse" || (e.clientX === lx && e.clientY === ly) || pressed) return;
   lx = e.clientX; ly = e.clientY;
-  const p = e.target.closest(".pin, .copy") ? null : e.target.closest(".shot");
+  const p = e.target.closest(".pin, .copy") ? null : e.target.closest(".shot, #close");
   if (p !== tipDone) tipDone = null;
   if (p && p === tipTarget) return;
   tipHide();
@@ -250,6 +261,7 @@ strip.addEventListener("pointerup", e => {
   n.then(id => api().release(id)).then(moved => {
     document.body.classList.remove("moving");
     if (moved || !b) return;
+    if (b.id === "close") { api().close(); return; }  // the strip alone; the panel's button opens it again
     const at = Number(b.dataset.at);
     if (b.classList.contains("copy")) copy(b, at);
     else if (b.classList.contains("pin")) pin(b, at);
