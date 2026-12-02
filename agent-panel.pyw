@@ -101,6 +101,20 @@ def strip_at():
         return None
 
 
+def reply_window_wanted():
+    """The reply window: shown unless claude-plus.local.json says "reply_window": false (its x, or the panel's
+    Reply window button). Apart from "reply_open", which folds it to its head."""
+    return local("reply_window") is not False
+
+
+def near_home(at, home, scale=1.0):
+    """at, home: (right, top) screen pixels of the strip's top-right corner where it is let go and where it stands
+    when first opened. True within SNAP_HOME logical pixels (straight-line distance, the edge itself counting): the
+    strip and the reply window then snap back to their first place."""
+    dx, dy = at[0] - home[0], at[1] - home[1]
+    return dx * dx + dy * dy <= (SNAP_HOME * scale) ** 2
+
+
 def reply_wanted():
     """The reply window's size the user dragged it to, [width, height] in logical pixels ("reply_width",
     "reply_height" in claude-plus.local.json); None for a side never sized (the width is then REPLY_W, the height
@@ -433,6 +447,9 @@ SHOT_MIN = 60          # logical pixels: the shortest card (its top row, one lin
 SHOT_N = 3             # unpinned screenshots in the strip (the pinned ones come on top of these)
 SHOT_GAP = 8           # logical pixels between the strip and the screen's edge or the panel
 SHOT_MOVE = 4          # logical pixels a press must travel before it drags the strip instead of clicking
+SHOT_X = 24            # logical pixels right of the cards for the strip's close button (20) and its gap to them (4)
+SNAP_HOME = 40         # logical pixels: the strip and the reply window let go this near their first place snap back to it
+HOME_RGB = (0x1B, 0x4D, 0xF5)  # --blue: the outline of that place while a drag is near enough to snap
 REPLY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.py")
 REPLY_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.html")
 # dictation in an answer box through Claude Code's own hold-to-talk: a hidden Claude Code of the panel's own
@@ -2719,7 +2736,7 @@ class Shade:
     those pixels clear, and it looks as if it lay under the panel. Its own thread creates it and pumps its
     messages."""
 
-    CLASS = "ClaudePlusFAAgentPanelShadow"
+    CLASS, TITLE = "ClaudePlusFAAgentPanelShadow", "Field Agents Shadow"
 
     def __init__(self, owner):
         self.owner, self.hwnd, self.lock = owner, None, threading.Lock()
@@ -2735,7 +2752,7 @@ class Shade:
             wc = WNDCLASSW(lpfnWndProc=self.proc, hInstance=inst, lpszClassName=self.CLASS)
             user32.RegisterClassW(ctypes.byref(wc))
             # WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE; WS_POPUP
-            self.hwnd = CreateWindowEx(0x80000 | 0x20 | 0x80 | 0x8000000, self.CLASS, "Field Agents Shadow",
+            self.hwnd = CreateWindowEx(0x80000 | 0x20 | 0x80 | 0x8000000, self.CLASS, self.TITLE,
                                        0x80000000, 0, 0, 1, 1, self.owner, None, inst, None)
         finally:
             up.set()
@@ -2783,7 +2800,10 @@ class Shade:
                 if c1 > c0:
                     row[c0 * 4:c1 * 4] = bytes((c1 - c0) * 4)
             rows.append(bytes(row))
-        bits = b"".join(rows)
+        self.push(x, y, w, h, b"".join(rows))
+
+    def push(self, x, y, w, h, bits):
+        """Puts w x h premultiplied BGRA pixels (top-down) on screen at x, y as the window's picture."""
         bmi = BITMAPINFOHEADER(biSize=ctypes.sizeof(BITMAPINFOHEADER), biWidth=w, biHeight=-h, biPlanes=1,
                                biBitCount=32)  # top-down, BI_RGB
         screen = GetDC(None)
@@ -2803,6 +2823,51 @@ class Shade:
     def close(self):
         if self.hwnd:
             user32.PostMessageW(self.hwnd, 0x0010, 0, 0)  # WM_CLOSE: destroyed on its own thread
+
+
+class HomeMark(Shade):
+    """The quiet hint while the strip or the reply window is dragged near enough to its first place to snap back:
+    that place outlined in --blue over a faint tint, one outline per window. A window of the Shade's kind (layered,
+    click-through, never activated, owned by the panel), so it shows over whatever is there without taking a
+    click."""
+
+    CLASS, TITLE = "ClaudePlusFAAgentPanelHome", "Field Agents Home"
+
+    def mark(self, rects, scale=1.0):
+        """rects: [(x, y, w, h)] in screen pixels, the windows' first places; empty or None hides the outline."""
+        with self.lock:
+            if not self.hwnd:
+                return
+            if not rects:
+                if self.shown:
+                    user32.ShowWindow(self.hwnd, 0)  # SW_HIDE
+                    self.shown = False
+                return
+            key = (tuple(tuple(r) for r in rects), scale)
+            if key != self.drawn:
+                x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
+                w = max(r[0] + r[2] for r in rects) - x0
+                h = max(r[1] + r[3] for r in rects) - y0
+                bits = bytearray(w * h * 4)
+                line = max(1, int(round(2 * scale)))
+                r_, g_, b_ = HOME_RGB
+
+                def px(a):  # one premultiplied BGRA pixel of --blue at alpha a
+                    return bytes((round(b_ * a), round(g_ * a), round(r_ * a), round(255 * a)))
+                tint, edge = px(0.06), px(0.7)
+                for rx, ry, rw, rh in rects:
+                    rx, ry = rx - x0, ry - y0
+                    for j in range(rh):
+                        at = ((ry + j) * w + rx) * 4
+                        if j < line or j >= rh - line:
+                            bits[at:at + rw * 4] = edge * rw
+                        else:
+                            bits[at:at + rw * 4] = edge * line + tint * (rw - 2 * line) + edge * line
+                self.push(x0, y0, w, h, bytes(bits))
+                self.drawn = key
+            if not self.shown:
+                user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
+                self.shown = True
 
 
 # ---------- the paste key: agent-panel-paste.py, a process of its own ----------
@@ -3220,19 +3285,20 @@ def band_layout(room, n, head, want=None):
     less SHOT_GAP when that is narrower): a full row of the strip is exactly as wide as the reply window (the page
     spreads its cards over it), fewer screenshots than a row holds keep their own width, and more wrap into rows. When
     that width holds fewer than two columns, the strip takes one column and the reply window the rest (REPLY_MIN, or
-    want when smaller, kept first). SHOT_GAP parts the two windows."""
+    want when smaller, kept first). SHOT_GAP parts the two windows. The strip keeps SHOT_X at its right for its
+    close button."""
     step = SHOT_W + SHOT_PAD
     pref = want or REPLY_W
     if head and n:
         w = int(min(pref, (room - SHOT_GAP) // 2))
-        fit = int((w - SHOT_PAD) // step)
+        fit = int((w - SHOT_PAD - SHOT_X) // step)
         if fit >= 2:
             cols = min(n, fit)
-            return cols, -(-n // cols), (w if n >= fit else SHOT_PAD + cols * step), w
-    fit = int((room - SHOT_PAD - (min(pref, REPLY_MIN) + SHOT_GAP if head else 0)) // step)
+            return cols, -(-n // cols), (w if n >= fit else SHOT_PAD + SHOT_X + cols * step), w
+    fit = int((room - SHOT_PAD - SHOT_X - (min(pref, REPLY_MIN) + SHOT_GAP if head else 0)) // step)
     cols = max(1, min(n, fit)) if n else 0
     rows = -(-n // cols) if n else 0
-    strip_w = SHOT_PAD + cols * step if n else 0
+    strip_w = SHOT_PAD + SHOT_X + cols * step if n else 0
     reply_w = max(0, min(pref, int(room - (strip_w + SHOT_GAP if n else 0)))) if head else 0
     return cols, rows, strip_w, reply_w
 
@@ -3335,6 +3401,9 @@ class Api:
     def strip(self):
         self._p.events.put("strip")
 
+    def reply_window(self):
+        self._p.events.put("reply-window")
+
     def status_page(self):
         try:
             os.startfile(STATUS_PAGE)  # the default browser
@@ -3396,6 +3465,9 @@ class StripApi:
     def pin(self, at):
         self._p.events.put("pin:" + json.dumps(at))  # done on the poll loop's thread, as every other strip change
 
+    def close(self):
+        self._p.events.put("strip-close")  # its x: the strip alone closes; the panel's button opens it again
+
 
 def drop_state():
     """pywebview's list of the paths WebView2 handed it for dropped files ({"paths": [(name, path)]}, filled from a
@@ -3432,6 +3504,9 @@ class ReplyApi:
 
     def fold(self):
         self._p.events.put("fold")
+
+    def close(self):
+        self._p.events.put("reply-close")  # its x: the reply window alone closes; the panel's button opens it again
 
     def link(self, url):
         # a link in a reply: a web address in the default browser, a file or folder with Windows' handler for it;
@@ -3856,6 +3931,7 @@ class Panel:
             except Exception:
                 self.dictation = None
         self.reply_open = local("reply_open") is not False
+        self.reply_on = reply_window_wanted()
         self.reply_hwnd, self.reply_ready, self.reply_shown, self.reply_h = None, False, False, 0
         self.head_h = 0  # logical pixels: the reply window's head as its page measured it (ReplyApi.size)
         self.reply_want = reply_wanted()  # [width, height] the user sized it to, None for a side never sized
@@ -3914,6 +3990,7 @@ class Panel:
         user32.SetWindowLongW(self.hwnd, -20, (ex | 0x80) & ~0x40000)  # WS_EX_TOOLWINDOW, not WS_EX_APPWINDOW
         self.dock = Edge(self.hwnd)
         self.shadow = Shade(self.hwnd)
+        self.homemark = HomeMark(self.hwnd)
         self.place()
         user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
         threading.Thread(target=self.follow_front, daemon=True).start()
@@ -3941,6 +4018,12 @@ class Panel:
                         return self.quit()
                     elif ev == "strip":
                         self.toggle_strip()
+                    elif ev == "strip-close":
+                        self.toggle_strip(False)
+                    elif ev == "reply-window":
+                        self.toggle_reply()
+                    elif ev == "reply-close":
+                        self.toggle_reply(False)
                     elif ev.startswith("pin:"):
                         self.toggle_pin(float(ev[4:]))
                     elif ev.startswith("tab:"):
@@ -5225,11 +5308,24 @@ class Panel:
             self.view_sent, self.view_ready = {}, True
             self.strip_key = None
 
-    def toggle_strip(self):
-        """The header button: the strip on or off, the choice kept in claude-plus.local.json."""
-        self.strip_on = not self.strip_on
+    def toggle_strip(self, on=None):
+        """The panel's screenshot strip button (on=None: the other way), or the strip's own x (False): the strip
+        shown or closed, the choice kept in claude-plus.local.json. The reply window is left as it is."""
+        self.strip_on = (not self.strip_on) if on is None else on
         try:
             save_local("shot_strip", self.strip_on)
+        except OSError:
+            pass
+        self.update_strip()
+        self.push()
+
+    def toggle_reply(self, on=None):
+        """The panel's Reply window button (on=None: the other way), or the reply window's own x (False): it shown
+        or closed, kept as "reply_window"; the strip is left as it is. The ":" reply's lists live only while it is
+        on (quote_poll(), on the poll loop's next turn), as they show in it."""
+        self.reply_on = (not self.reply_on) if on is None else on
+        try:
+            save_local("reply_window", self.reply_on)
         except OSError:
             pass
         self.update_strip()
@@ -5273,14 +5369,15 @@ class Panel:
         GetMonitorInfo(mon, ctypes.byref(mi))
         return mi.rcWork
 
-    def strip_anchor(self):
+    def strip_anchor(self, home=False):
         """(right, top, work area): the strip's top-right corner in screen pixels. Where the user dropped it, pulled
-        back onto the nearest screen when it would leave it (a monitor gone, a smaller resolution); never dragged: at
-        the top of the panel's screen, just left of the column when the panel is docked on the right (it covers none
-        of it), just under the bar on the right when it is docked on top."""
+        back onto the nearest screen when it would leave it (a monitor gone, a smaller resolution); never dragged, or
+        snapped back (home=True asks for this place whatever was dropped): at the top of the panel's screen, just left
+        of the column when the panel is docked on the right (it covers none of it), just under the bar on the right
+        when it is docked on top."""
         s = self.scale()
         gap = int(round(SHOT_GAP * s))
-        if self.strip_at:
+        if self.strip_at and not home:
             right, top = self.strip_at
             wa = self.work_area((right - 1, top, 1, 1))
             return min(max(right, wa.left + 1), wa.right), top, wa
@@ -5300,14 +5397,14 @@ class Panel:
         head when its tabs wrap or its pin chips come and go. Without one, SHOT_H."""
         return max(SHOT_MIN, self.head_h - 2 * SHOT_PAD) if head and self.head_h else SHOT_H
 
-    def strip_rect(self, n, head=False):
+    def strip_rect(self, n, head=False, anchor=None):
         """Screen pixels (x, y, w, h) of a strip of n screenshots (None with none), and how many columns they take.
-        It grows left from its top-right corner (strip_anchor()) and wraps into rows below. With head (a session is
-        open) the reply window stands flush with the screen's left edge, its top on the strip's: self.reply_box
-        = (x, y, w) in screen pixels (None without a head or room), laid out by band_layout(). Only asked while the
-        panel shows: the strip is hidden with it."""
+        It grows left from its top-right corner (anchor, else strip_anchor()) and wraps into rows below. With head (a
+        session is open) the reply window stands flush with the screen's left edge, its top on the strip's:
+        self.reply_box = (x, y, w) in screen pixels (None without a head or room), laid out by band_layout(). Only
+        asked while the panel shows: the strip is hidden with it."""
         s = self.scale()
-        right, top, wa = self.strip_anchor()
+        right, top, wa = anchor or self.strip_anchor()
         room = (right - wa.left) / s  # logical pixels from its right end to the left edge
         cols, rows, sw, rw = band_layout(room, n, head, self.reply_want[0])
         rect = None
@@ -5317,14 +5414,14 @@ class Panel:
             x, y = right - w, top
             wb = self.work_area((x, y, w, h))
             rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(y, wb.bottom - h)), w, h)
-        self.reply_box = None
+        self.reply_box = None  # (anchor: the reply window's box at that corner, for home_rects())
         if head and rw > 0:
             self.reply_box = (wa.left, rect[1] if rect else max(wa.top, top), int(math.ceil(rw * s)))
         return rect, cols
 
     def update_strip(self):
-        """Draws the strip again when what it shows or where it sits has changed; hides it when it is switched off,
-        the keeper is off, no screenshot is left or the panel is hidden. Left
+        """Draws the strip again when what it shows or where it sits has changed; hides it when it is closed (its x,
+        the panel's button), the keeper is off, no screenshot is left or the panel is hidden. Left
         alone while it is being dragged. The strip is owned by the panel (GWLP_HWNDPARENT), so Windows keeps it
         directly above the panel in z-order: it sinks when another window covers the panel and comes forward with
         it (lift(), a click on the panel, Ctrl+Alt+C), never above a window the panel is under. Never topmost,
@@ -5342,9 +5439,9 @@ class Panel:
             gone = [a for a in self.pins if not self.shots.alive(a)]
             if gone:
                 self.save_pins([a for a in self.pins if a not in gone])
-        on = self.strip_on and self.keeping() and self.visible
-        items = self.shots.latest(SHOT_N, self.pins) if on else []
-        head = self.head_state() if on else None
+        on = self.keeping() and self.visible  # then each window by its own switch (its x, the panel's button)
+        items = self.shots.latest(SHOT_N, self.pins) if on and self.strip_on else []
+        head = self.head_state() if on and self.reply_on else None
         counts = {True: 0, False: 0}
         for i in items:  # two sequences: pinned 1.. by pin order, recent 1.. from the newest back
             counts[i["pin"]] += 1
@@ -5611,15 +5708,18 @@ class Panel:
             user32.SetWindowLongPtrW(self.reply_hwnd, -8, self.hwnd)  # GWLP_HWNDPARENT, before it shows
             self.wake(self.reply_hwnd, False)
             self.reply_shown = True
+        place = self.reply_place(box)
+        if place != self.reply_now or not user32.IsWindowVisible(self.reply_hwnd):
+            self.reply_now = place
+            user32.SetWindowPos(self.reply_hwnd, 0, *place, 0x0004 | 0x0010 | 0x0040)
+
+    def reply_place(self, box):
+        """(x, y, w, h) in screen pixels of the reply window at box (x, y, w): as tall as reply_height() says there."""
         s = self.scale()
         x, y, w = box
         wa = self.work_area((x, y, w, 1))
         room = (wa.bottom - int(REPLY_BELOW * s) - y) / s
-        h = int(math.ceil(reply_height(self.reply_h, self.reply_want[1], room, not self.reply_open) * s))
-        place = (x, y, w, h)
-        if place != self.reply_now or not user32.IsWindowVisible(self.reply_hwnd):
-            self.reply_now = place
-            user32.SetWindowPos(self.reply_hwnd, 0, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
+        return x, y, w, int(math.ceil(reply_height(self.reply_h, self.reply_want[1], room, not self.reply_open) * s))
 
     def reply_resize(self, edge):
         """A press on the reply window's right edge, bottom or corner (its page's grips): sizes it until the button is
@@ -5843,7 +5943,7 @@ class Panel:
                 self.qreset[sid] = m
                 if m is not None and q.apply_reset(lists, sid, q.load(path)):
                     changed = True
-        live = self.strip_on and self.keeping() and self.visible
+        live = self.reply_on and self.keeping() and self.visible  # the lists show in the reply window
         if not live:
             self.quote_seq = None
             if self.quote_on or lists:
@@ -5895,9 +5995,15 @@ class Panel:
     def strip_follow(self, d):
         """While the button is held: once the pointer has gone SHOT_MOVE px, the strip and the reply window move with
         it (moved with SWP_NOACTIVATE, so the keyboard stays where it was); where the strip's corner is let go is
-        kept in claude-plus.local.json and used from then on, also while the strip is hidden (no screenshot)."""
+        kept in claude-plus.local.json and used from then on, also while the strip is hidden (no screenshot).
+        Let go within SNAP_HOME of their first place (near_home()), both glide back to it and the saved place is
+        cleared ("shot_strip_at": null), so they stay there as if never dragged; while the drag is that near, that
+        place is outlined (home_mark())."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-        far = (SHOT_MOVE * self.scale()) ** 2
+        s = self.scale()
+        far = (SHOT_MOVE * s) ** 2
+        home = self.strip_anchor(home=True)[:2]
+        homes, near = None, False  # the first places, measured the first time the drag comes near
         p0, pt, r, rr = wt.POINT(), wt.POINT(), wt.RECT(), wt.RECT()
         user32.GetCursorPos(ctypes.byref(p0))
         right, top, _ = self.strip_anchor()
@@ -5923,16 +6029,65 @@ class Panel:
                     user32.SetWindowPos(strip, 0, r.left + dx, r.top + dy, 0, 0, 0x0001 | 0x0004 | 0x0010)
                 if reply:
                     user32.SetWindowPos(self.reply_hwnd, 0, rr.left + dx, rr.top + dy, 0, 0, 0x0001 | 0x0004 | 0x0010)
+                if near_home((right + dx, top + dy), home, s) != near:
+                    near = not near
+                    if near and homes is None:
+                        homes = self.home_rects(bool(strip), bool(reply))
+                    self.home_mark(homes if near and held else None)
             if held:
                 time.sleep(0.01)
         if d["moved"]:
-            self.strip_at = (right + dx, top + dy)
+            self.home_mark(None)
+            if near_home((right + dx, top + dy), home, s):
+                homes = homes or self.home_rects(bool(strip), bool(reply))
+                self.glide_home([(strip, r.left + dx, r.top + dy, homes.get("strip")),
+                                 (reply and self.reply_hwnd, rr.left + dx, rr.top + dy, homes.get("reply"))])
+                self.strip_at = None
+            else:
+                self.strip_at = (right + dx, top + dy)
             try:
-                save_local("shot_strip_at", list(self.strip_at))
+                save_local("shot_strip_at", list(self.strip_at) if self.strip_at else None)
             except OSError:
                 pass
             self.strip_seen = -1  # the poll loop places it again: pulled back onto the screen if it was let go off it
             self.reply_now = None  # ... and the reply window beside it
+
+    def home_rects(self, strip, reply):
+        """{"strip": (x, y, w, h), "reply": (x, y, w, h)} in screen pixels: where the strip (when strip) and the reply
+        window (when reply) stand at their first place, at the sizes they would have there."""
+        keep = self.reply_box
+        try:
+            rect, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply, self.strip_anchor(home=True))
+            box = self.reply_box
+        finally:
+            self.reply_box = keep
+        out = {}
+        if strip and rect:
+            out["strip"] = rect
+        if reply and box:
+            out["reply"] = self.reply_place(box)
+        return out
+
+    def home_mark(self, homes):
+        """The outline of the first places (home_rects()) while a drag is near enough to snap; None hides it."""
+        mark = getattr(self, "homemark", None)
+        if mark:
+            try:
+                mark.mark(list(homes.values()) if homes else None, self.scale())
+            except Exception:
+                pass
+
+    def glide_home(self, moves):
+        """moves: [(hwnd, x, y, rect)]: each window glides from x, y to its rect's corner in 160 ms, easing out (as
+        the column to its dock); at once when Windows animations are off. The poll loop then places it exactly."""
+        moves = [m for m in moves if m[0] and m[3]]
+        steps = 8 if animations_on() else 0
+        for i in range(1, steps + 1):
+            t = 1 - (1 - i / steps) ** 3
+            for hwnd, x0, y0, (x1, y1, _, _) in moves:
+                user32.SetWindowPos(hwnd, 0, int(x0 + (x1 - x0) * t), int(y0 + (y1 - y0) * t), 0, 0,
+                                    0x0001 | 0x0004 | 0x0010)  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            time.sleep(0.02)
 
     def strip_release(self, n):
         """The page's release: True when press n became a drag (then the page fires no click)."""
@@ -6195,7 +6350,8 @@ class Panel:
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
                           "seven_day": usage(lim.get("seven_day"), "%a %H:%M")},
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
-               "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None}
+               "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
+               "reply": self.reply_on if self.keeping() and self.reply_mod else None}
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out
@@ -6393,6 +6549,8 @@ class Panel:
             self.icon.stop()
         if getattr(self, "shadow", None):
             self.shadow.close()
+        if getattr(self, "homemark", None):
+            self.homemark.close()
         if getattr(self, "shots", None):
             self.shots.stop()
         if self.paste_proc and self.paste_proc.poll() is None and paste_window():

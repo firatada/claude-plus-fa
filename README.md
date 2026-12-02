@@ -86,8 +86,9 @@ To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your ow
 
 - `glm` runs Claude Code on GLM by hand, with your usual sessions: `glm`, or `glm --resume <session>`.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
-- Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"minimize_other_terminals": false`, `"quick_answers": []`.
+- Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"quick_answers": []`.
 - Open or hide Field Agents with `Ctrl+Alt+C`, its tray icon or its desktop icon.
+- Drag the screenshot strip or the reply window back near its first place and we snap it home; close either with its ×, and bring it back with its button at the top of Field Agents.
 - The tray icon shows your 5-hour usage: a filled tile while a session works, a hollow one once every session has stopped.
 - Windows only. We do not show Codex sessions in the reply window.
 
