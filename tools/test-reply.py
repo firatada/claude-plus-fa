@@ -743,8 +743,8 @@ out.sendUnordered = sendList(ans, src, []).length;
 out.links = inline("See [the shot](file:///C:/Users/x/a%20b/shot.png), file:///C:/Users/x/a%20b/shot.png. Also " +
   "C:\\Users\\x\\plain.txt and (C:/Users/x/notes.md). Code `C:\\Users\\x\\a b\\shot.png` and `npm run C:` and https://ex.com/q");
 // the area: what a press starts, the rectangle after a drag, and what its Copy takes
-const AP = (o) => areaPress(Object.assign({button: 0, ctl: false, scrollbar: false, detail: 1}, o));
-out.areaPress = [AP({}), AP({detail: 0}), AP({ctl: true}), AP({scrollbar: true}), AP({button: 2}), AP({detail: 2}), AP({detail: 3})];
+const AP = (o) => areaPress(Object.assign({button: 0, ctl: false, scrollbar: false, code: false, detail: 1}, o));
+out.areaPress = [AP({}), AP({detail: 0}), AP({ctl: true}), AP({scrollbar: true}), AP({button: 2}), AP({detail: 2}), AP({detail: 3}), AP({code: true})];
 const AB = {w: 800, h: 1000}, p0 = {x: 50, y: 60};
 out.areaRect = {draw: areaRect(p0, {x: 170, y: 140}, AB), drawBack: areaRect(p0, {x: 20, y: 20}, AB),
   clamp: areaRect({x: 100, y: 100}, {x: 2000, y: 2000}, AB), out: areaRect({x: 100, y: 100}, {x: -40, y: -9}, AB)};
@@ -1430,7 +1430,7 @@ class AreaRules(unittest.TestCase):
     def test_a_press_anywhere_starts_the_area_but_controls_scroll_bars_and_double_clicks(self):
         # text or blank space alike (a pointerdown's detail is 0): a rectangle; a control, a scroll bar, another
         # button: their own; the second and third press of a double or triple click: the browser's word or paragraph
-        self.assertEqual(self.md["areaPress"], ["area", "area", "", "", "", "", ""])
+        self.assertEqual(self.md["areaPress"], ["area", "area", "", "", "", "", "", ""])
 
     def test_the_rectangle_while_it_is_drawn(self):
         r = self.md["areaRect"]
@@ -2097,10 +2097,34 @@ addEventListener("error", e => errs.push(e.message));
   moves(pre, pq.left + 40, by, pq.left + 240, by);
   o.barDraws = !area.hidden;
   ev(pre, "pointerup", pq.left + 240, by);
-  ev(pre, "pointerdown", pq.left + 40, pq.top + 8); ev(pre, "mousedown", pq.left + 40, pq.top + 8);
+  // its code: the press is left to the browser (a native selection), a drag draws nothing, a click opens no box
+  const rows0 = rows().length;
+  ev(pre, "pointerdown", pq.left + 40, pq.top + 8);
+  o.codeNative = !ev(pre, "mousedown", pq.left + 40, pq.top + 8).defaultPrevented;
   moves(pre, pq.left + 40, pq.top + 8, pq.left + 240, pq.top + 20);
   o.codeDraws = !area.hidden;
-  ev(pre, "pointerup", pq.left + 240, pq.top + 20);
+  ev(pre, "pointerup", pq.left + 240, pq.top + 20); ev(pre, "mouseup", pq.left + 240, pq.top + 20); ev(pre, "click", pq.left + 240, pq.top + 20);
+  ev(pre, "pointerdown", pq.left + 40, pq.top + 8); ev(pre, "mousedown", pq.left + 40, pq.top + 8);
+  ev(pre, "pointerup", pq.left + 40, pq.top + 8); ev(pre, "mouseup", pq.left + 40, pq.top + 8); ev(pre, "click", pq.left + 40, pq.top + 8);
+  await later(20);
+  o.codeClick = [rows().length - rows0, area.hidden];
+  o.codeCursor = getComputedStyle(pre).cursor;
+  // part of the code selected, scrolled sideways: Ctrl+C's copy is that text alone, as plain text
+  pre.scrollLeft = 200;
+  const tn = pre.firstChild, rg = document.createRange();
+  rg.setStart(tn, 120); rg.setEnd(tn, 140);
+  getSelection().removeAllRanges(); getSelection().addRange(rg);
+  const dt = new DataTransfer(), ce = new ClipboardEvent("copy", {clipboardData: dt, bubbles: true, cancelable: true});
+  pre.dispatchEvent(ce);
+  o.codeCopy = [ce.defaultPrevented, dt.getData("text/plain"), dt.getData("text/html"), tn.data.slice(120, 140), pre.scrollLeft];
+  getSelection().removeAllRanges();
+  // a drag from outside, in the margin past the text, still takes the code block in
+  const cb = pre.closest("[data-n]"), cn = +cb.dataset.n, rq = document.getElementById("replies").getBoundingClientRect();
+  const mx = rq.right - 4, my = B(cn - 1).top + 4;
+  ev(document.getElementById("replies"), "pointerdown", mx, my); ev(document.getElementById("replies"), "mousedown", mx, my);
+  moves(document.getElementById("replies"), mx, my, mx - 30, B(cn).bottom - 4);
+  o.outsideTakesCode = cb.classList.contains("inarea");
+  ev(document.getElementById("replies"), "pointerup", mx - 30, B(cn).bottom - 4);
   o.errs = errs;
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
@@ -2138,9 +2162,19 @@ class AreaAnywherePage(unittest.TestCase):
         self.assertEqual(self.o["linkClick"], ["https://ex.com/r"])
         self.assertEqual(self.o["linkDrag"], [True, 1])
 
-    def test_a_code_blocks_scroll_bar_scrolls_and_its_code_draws(self):
+    def test_a_code_blocks_scroll_bar_scrolls_and_its_code_selects_natively(self):
         self.assertGreater(self.o["bar"], 0)  # the long line gives it a scroll bar
-        self.assertEqual((self.o["barDraws"], self.o["codeDraws"]), (False, True))
+        self.assertEqual((self.o["barDraws"], self.o["codeNative"], self.o["codeDraws"]), (False, True, False))
+        self.assertEqual(self.o["codeClick"], [0, True])  # a drag or a click on code opens no box, draws no area
+        self.assertEqual(self.o["codeCursor"], "text")
+
+    def test_ctrl_c_copies_the_selected_code_as_plain_text_in_a_scrolled_line(self):
+        handled, plain, markup, want, left = self.o["codeCopy"]
+        self.assertEqual((handled, plain, markup), (True, want, ""))
+        self.assertGreater(left, 0)
+
+    def test_an_area_drawn_from_outside_takes_the_code_block_in(self):
+        self.assertTrue(self.o["outsideTakesCode"])
 
 
 class AreaAnswerText(unittest.TestCase):
