@@ -6523,7 +6523,9 @@ class Panel:
         """What Send to Session pastes and Copy copies: each reply answered, in the order its answers come
         ([{key "<message id>#<block>", passage, text, line}], as the page's sendList() gives them), its text as the
         window was handed it (reply_seen, by message id) with the answers inside it (agent-reply.py format_answered_replies()).
-        A key "<message id>#" (no block: the page's toSend() with no answer typed) names a reply sent as it is; a key
+        A key "<message id>#" (no block: the page's toSend() with no answer typed, or a reply under Latest with none
+        while another has one, so several go together under one heading: agent-reply.py together()) names a reply sent
+        as it is; a key
         "<message id>#<a>-<b>" an area answered as a whole (its blocks a to b, agent-reply.py area_size()); a key
         "<message id>#whole" the whole reply answered (the footer's box: last of all, agent-reply.py span_of()). An
         answer's pictures and files stand where they are in it as their numbers, named with their paths after its
@@ -6620,11 +6622,11 @@ class Panel:
             bring_front(hwnd)
             send_log("after", after, "raised again:", where() or "ok")
         self.reply_key = None
-        n = len(sent)
+        n, k = len(sent), len({str(a.get("key") or "").rpartition("#")[0] for a in answers})
         if not n:
-            return ok("Pasted the reply into %s. Press Enter there to send it." % name)
-        return ok("Pasted into %s: %d answer%s inside the reply. Press Enter there to send it."
-                  % (name, n, "" if n == 1 else "s"))
+            return ok("Pasted the %s into %s. Press Enter there to send it." % ("reply" if k < 2 else "%d replies" % k, name))
+        return ok("Pasted into %s: %d answer%s inside the %s. Press Enter there to send it."
+                  % (name, n, "" if n == 1 else "s", "reply" if k < 2 else "%d replies" % k))
 
     def quote_load(self):
         """The ":" reply's lists as the last run left them (LIST: {session id: list}), so a restart (a reinstall)

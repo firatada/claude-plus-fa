@@ -784,6 +784,18 @@ function sendList(answers, sources, order, ends) {
       line: ends && key in ends ? ends[key] : -1}));
 }
 
+// Latest holding several replies is one answer to work on (asked 2026-12-02): once any of them has an answer, every
+// reply shown goes, oldest first, each with its own answers (in list's order) or, with none, as "<message id>#", so
+// agent-reply.py together() quotes them all under one heading. A pin's reply, or Latest with one: the answers alone.
+// list: sendList()'s, reps: the replies shown, latest: Latest is shown. Pure, so tools/test-reply.py runs it in node.
+function withReplies(list, reps, latest) {
+  const bare = r => ({key: r.id + "#", passage: "", text: "", line: -1});
+  if (!list.length) return reps.map(bare);
+  if (!latest || reps.length < 2) return list;
+  const rid = a => a.key.slice(0, a.key.lastIndexOf("#"));
+  return reps.flatMap(r => { const own = list.filter(a => rid(a) === r.id); return own.length ? own : [bare(r)]; });
+}
+
 // ---------- drawing ----------
 const sources = {};  // key -> the paragraph's source text
 const ends = {};     // key -> the index of its last line in the reply's text (where Send to Session puts the answer)
@@ -945,7 +957,9 @@ function count() {
   if (other) parts.push(`${other} more under another chip`);
   if (s) parts.push(`${s} selection${s === 1 ? "" : "s"}`);
   $("count").innerHTML = parts.join(" · ");
-  const what = n ? "the replies you answered, with your answers inside them," : "the reply as it is";
+  const k = S && !pinShown() ? shownReplies().length : 1;
+  const what = n ? (k > 1 ? `all ${k} replies shown, with your answers inside them,` : "the reply you answered, with your answers inside it,")
+    : k > 1 ? `the ${k} replies as they are` : "the reply as it is";
   $("copy").dataset.tip = `Copies ${what} to paste anywhere.`;
   $("send").dataset.tip = S ? `Pastes ${what} into the prompt of ${S.name}, after what is there. Nothing is sent until you press Enter there.` : "";
   size();
@@ -2140,9 +2154,9 @@ function ordered() {
 // What Copy and Send to Session hand the panel: the answers (ordered()); with none, each reply shown, as it is (a key
 // "<message id>#" with no text: agent-panel.pyw reply_text() quotes that reply whole, no answer inside)
 function toSend() {
-  const list = ordered();
-  return list.length || !S ? list : shownReplies().map(r => ({key: r.id + "#", passage: "", text: "", line: -1}));
+  return S ? withReplies(ordered(), shownReplies(), !pinShown()) : ordered();
 }
+function pinShown() { return !!(view && (S.pins || []).some(p => p.id === view)); }
 const sig = list => list.length ? JSON.stringify(list.map(a => [a.key, a.text, a.files || []])) : "";
 const sentAs = {};  // sid -> sig() of what its last Send to Session pasted (this run only)
 let sending = false;
