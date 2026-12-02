@@ -73,16 +73,32 @@ def shown(s, now, hours):
     return not s.get("headless") or bool(s.get("status")) or now - s["at"] <= hours * 3600
 
 
-QUICK_ANSWERS = ["I approve"]  # the chips in an empty answer box of the reply window; "quick_answers" overrides them
+# the chips in an empty answer box of the reply window, by Windows' display language (its primary subtag); any
+# other language gets QUICK_ANSWERS[""]. "quick_answers" in claude-plus.local.json replaces them whatever the language
+QUICK_ANSWERS = {"tr": ["Uygundur"], "": ["I approve"]}
 
 
-def quick_answers():
+def display_language():
+    """Windows' display language (Settings > Time & Language > Language, GetUserDefaultUILanguage()) as its primary
+    subtag, lower case ("tr", "en"); "" when it cannot be read."""
+    try:
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.LCIDToLocaleName(ctypes.windll.kernel32.GetUserDefaultUILanguage(), buf, 85, 0):
+            return buf.value.split("-")[0].lower()
+    except Exception:
+        pass
+    return ""
+
+
+def quick_answers(lang=None):
     """The reply window's quick answers, each a chip in an empty answer box that puts its text in the box: the user's
-    "quick_answers" (a list of texts, in order; [] for none) from claude-plus.local.json, else QUICK_ANSWERS. Anything
-    but a list, and any entry but a non-blank text, is left out."""
+    "quick_answers" (a list of texts, in order; [] for none) from claude-plus.local.json, used as it is; without one
+    (or anything but a list), QUICK_ANSWERS for Windows' display language (lang, else display_language()). Any entry
+    but a non-blank text is left out."""
     v = local("quick_answers")
     if not isinstance(v, list):
-        return list(QUICK_ANSWERS)
+        lang = display_language() if lang is None else lang
+        return list(QUICK_ANSWERS.get(lang) or QUICK_ANSWERS[""])
     return [s.strip() for s in v if isinstance(s, str) and s.strip()]
 
 

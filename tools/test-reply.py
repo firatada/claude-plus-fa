@@ -7,7 +7,7 @@
 # Run: python -I tools/test-reply.py
 # Every transcript here is made up, in a temporary folder; the drafts file too. The prompt rule is the panel's own
 # typed_prompt(), taken out of agent-panel.pyw by ast (importing it would trip its one-instance mutex).
-import ast, http.server, importlib.util, json, os, re, shutil, tempfile, threading, time, unittest
+import ast, ctypes, http.server, importlib.util, json, os, re, shutil, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -2706,13 +2706,15 @@ class VoiceTake(unittest.TestCase):
 
 
 class QuickAnswers(unittest.TestCase):
-    """The quick answers the panel hands the page: the user's "quick_answers" from claude-plus.local.json, else
-    "I approve"; quick_answers() taken out of agent-panel.pyw by ast."""
+    """The quick answers the panel hands the page: the user's "quick_answers" from claude-plus.local.json as they are,
+    else one for Windows' display language ("Uygundur" in Turkish, "I approve" in any other); quick_answers() taken
+    out of agent-panel.pyw by ast."""
 
-    def run_with(self, content):
+    def run_with(self, content, lang="en"):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
-        keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("local", "quick_answers")]
+        keep = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+                and n.name in ("local", "quick_answers", "display_language")]
         keep += [n for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "QUICK_ANSWERS" for t in n.targets)]
         d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
         try:
@@ -2720,13 +2722,28 @@ class QuickAnswers(unittest.TestCase):
             if content is not None:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(content)
-            ns = {"json": json, "LOCAL": path}
+            ns = {"json": json, "LOCAL": path, "ctypes": ctypes}
             exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
-            return ns["quick_answers"]()
+            if lang == "this PC":  # Windows' own display language, read for real
+                return ns["quick_answers"](), ns["display_language"]()
+            return ns["quick_answers"](lang)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    def test_the_default_is_english(self):
+    def test_the_default_follows_the_display_language(self):
+        self.assertEqual(self.run_with(None, "tr"), ["Uygundur"])
+        for lang in ("en", "de", "fr", ""):  # any other, or none read
+            self.assertEqual(self.run_with(None, lang), ["I approve"], lang)
+        answers, lang = self.run_with(None, "this PC")
+        self.assertIsInstance(lang, str)
+        self.assertEqual(answers, ["Uygundur"] if lang == "tr" else ["I approve"])
+
+    def test_a_list_set_is_used_whatever_the_language(self):
+        self.assertEqual(self.run_with('{"quick_answers": ["Onaylıyorum"]}', "tr"), ["Onaylıyorum"])
+        self.assertEqual(self.run_with('{"quick_answers": ["Uygundur"]}', "en"), ["Uygundur"])
+        self.assertEqual(self.run_with('{"quick_answers": []}', "tr"), [])
+
+    def test_without_a_list_the_default(self):
         self.assertEqual(self.run_with(None), ["I approve"])  # no file
         self.assertEqual(self.run_with('{"reply_open": true}'), ["I approve"])  # no key
         self.assertEqual(self.run_with("not json"), ["I approve"])
