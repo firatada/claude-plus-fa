@@ -179,6 +179,18 @@ body.top #find { display: contents; }
 .cw.kept { background: var(--panel); color: var(--green); box-shadow: inset 0 0 0 1.5px var(--green), 0 0 0 2px var(--bg); }
 @keyframes cwblink { 50% { opacity: .2; } }
 .name { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Rename: the title becomes a field in its own box (mindmap inline-editing.md): same font, size, weight and line,
+   no frame, a light tint and one underline; refused, the tint and line turn red. The hint stands where the age was,
+   on the same line; in a tab on top it gives way. */
+.rn { flex: 1; width: 0; min-width: 0; height: 18px; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--blue);
+      border-radius: 0; outline: none; background: var(--hit); color: var(--text); font: inherit; font-size: 13px;
+      font-weight: 600; line-height: 17px; }
+.rn.bad { background: var(--red-tint); border-bottom-color: var(--red); }
+.rn[readonly] { color: var(--muted); }
+.rnh { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.card[data-editing] .age, .card[data-editing] .arrow, .card[data-editing] .name { display: none; }
+body.top #list .rn { font-size: 12px; }
+body.top #list .rnh { display: none; }
 .arrow { flex: none; visibility: hidden; color: var(--blue); font-size: 12px; }
 .card.here:hover .arrow { visibility: visible; }
 .age { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); }
@@ -947,7 +959,7 @@ function glide(els, was) {
 function holdOrder(els, list) {
   const now = rowsOf(list);
   // an opened card holds it too: on top its box hangs outside the list, the column on the right is another window
-  const held = hovering || menu || xp || (document.hasFocus() && list.contains(document.activeElement));
+  const held = hovering || menu || xp || editing || (document.hasFocus() && list.contains(document.activeElement));
   if (!held || els.length !== now.length || !els.every(e => now.includes(e))) return els;
   return now;
 }
@@ -1439,7 +1451,7 @@ addEventListener("pointermove", e => {
   // the mark has its own tooltip: one thing at a time opens over a card
   if (e.target.closest && e.target.closest(".cw")) { if (peekCard) peekHide(); return; }
   if (peekCard && inZone(e.target)) { clearTimeout(leaveJob); leaveJob = null; return; }
-  const c = !menu && !document.body.classList.contains("dragging") && e.target.closest(".card[data-id]");
+  const c = !menu && !editing && !document.body.classList.contains("dragging") && e.target.closest(".card[data-id]");
   if (c !== peekDone) peekDone = null;
   if (c && c !== peekDone) peekArm(c);  // another card: that one, at once
   else if (peekCard) peekLeave(xp && (colOpen || !grows(peekCard)) ? PEEK_GRACE : 0);
@@ -1519,6 +1531,9 @@ function openMenu(s, card, x, y) {
       ? `Continues it with Claude in a new window once ${s.via} is idle, then closes the ${s.via} window`
       : `Continues it with Claude in a new window, from where ${s.via} stopped`,
     () => { closeMenu(); say(card, "Going back to Claude…", false, true); api().back(s.id).then(reply(card)); }]);
+  items.push(["Rename", s.status ? "Types /rename with the new name into its prompt, once Claude is idle there"
+                                 : "Gives it a new name, as /rename does; it keeps the name when resumed",
+    () => { closeMenu(); startRename(card, s); }]);
   // a headless run is set aside already, so Hide would change nothing
   if (!(s.headless && !s.hidden)) items.push(s.hidden
     ? ["Unhide", "Moves it back to the main list", () => { closeMenu(); api().set_hidden(s.id, false); announce("Moved back to the main list."); }]
@@ -1569,6 +1584,78 @@ function openMenu(s, card, x, y) {
   document.body.append(m);
   placePop(m, x, y);
   m.querySelector(".item").focus({preventScroll: true});
+}
+// ----- Rename (agent-panel.pyw Panel.rename(): /rename typed into an open session's idle, empty prompt, or its two
+// lines appended to a closed session's transcript). The title turns into a field in its own place (mindmap
+// inline-editing.md), prefilled and selected; Enter or leaving it saves, Esc puts the name back, an empty name is
+// refused and the field stays open in red. One editor at a time: opening another saves the first.
+let editing = null;
+function startRename(card, s) {
+  if (editing) saveRename(editing, true);
+  tipHide(); peekHide(); sayGone();
+  const n = card.querySelector(".name"), f = document.createElement("input"), h = document.createElement("span");
+  f.className = "rn";
+  f.value = s.title;
+  f.spellcheck = false;
+  f.setAttribute("aria-label", "New name");
+  f.setAttribute("aria-describedby", "rnh");
+  h.className = "rnh"; h.id = "rnh";
+  h.textContent = "Enter · Esc";
+  h.setAttribute("aria-label", "Enter saves, Esc cancels");
+  n.after(f);
+  card.querySelector(".age").before(h);
+  card.dataset.editing = "1";
+  const ed = editing = {id: s.id, card, f, h, was: s.title, busy: false};
+  f.addEventListener("keydown", e => {
+    e.stopPropagation();  // the card's own keys (Enter opens, Space, the menu key) stay out of the field
+    if (e.key === "Enter") { e.preventDefault(); if (!e.repeat) saveRename(ed); }
+    else if (e.key === "Escape") { e.preventDefault(); endRename(ed); }
+  });
+  f.addEventListener("input", () => f.classList.remove("bad"));
+  f.addEventListener("blur", () => { if (editing === ed && !ed.busy) saveRename(ed, true); });
+  // a click in the field places the caret; it does not raise the session's window or open it
+  for (const ev of ["click", "dblclick"]) f.addEventListener(ev, e => e.stopPropagation());
+  f.focus({preventScroll: true});
+  f.select();
+}
+function saveRename(ed, left) {
+  if (ed.busy) return;
+  const v = ed.f.value.replace(/\s+/g, " ").trim();
+  if (!v) {
+    ed.f.classList.add("bad");
+    say(ed.card, "Type a name first.", true);
+    if (!left) ed.f.focus({preventScroll: true});
+    return;
+  }
+  if (v === ed.was) return endRename(ed);
+  ed.busy = true;
+  ed.f.readOnly = true;
+  say(ed.card, "Renaming…", false, true);
+  api().rename(ed.id, v).then(r => {
+    ed.busy = false;
+    ed.f.readOnly = false;
+    if (r && !r.err) {
+      const s = find(ed.id);
+      if (s) s.title = r.title;
+      ed.card.querySelector(".name").textContent = r.title;
+      endRename(ed);
+      say(ed.card, r.t);
+      return;
+    }
+    ed.f.classList.add("bad");
+    say(ed.card, r ? r.t : "Could not rename it. Try again.", true);
+    if (!left && editing === ed) ed.f.focus({preventScroll: true});
+  });
+}
+function endRename(ed) {
+  const had = document.activeElement === ed.f;
+  if (editing === ed) editing = null;
+  ed.f.remove(); ed.h.remove();
+  delete ed.card.dataset.editing;
+  delete ed.card.querySelector(".name").dataset.html;  // the next patch writes the title (and any search mark) again
+  if (had && document.body.contains(ed.card)) ed.card.focus({preventScroll: true});
+  lastKey = null;
+  render();
 }
 // "+" right of the search: the folders of recent sessions (agent-panel.pyw recent_folders(), newest first, each once, only
 // those still there), then Choose folder…, Windows' folder picker; a pick starts claude --dangerously-skip-permissions

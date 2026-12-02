@@ -1979,6 +1979,192 @@ def console_root(pid, par):
     return root
 
 
+# ---------- Rename: what /rename does, done from the card (measured on 2.1.334, trials.md 2026-12-02) ----------
+# /rename appends a custom-title line (the terminal's title, the card's title for a closed session) and an
+# agent-name line (the session file's "name", the name on the prompt's top rule), then records the command. A running
+# session keeps its name in memory and appends its own custom-title again after a turn, so a line appended from
+# outside lasts only until then: an open session is renamed by typing /rename into its own prompt, a closed one by
+# appending the two lines, which a resume reads.
+RENAME_WAIT = 5        # seconds an open session gets to show the new name in its session file after /rename is typed
+RENAME_KEYS = 0.3      # seconds between typing "/rename <name>" and its Enter (one read each, never a paste)
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # its own handle: these signatures stay out of the shared one
+k32.CreateFileW.restype = wt.HANDLE
+k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+k32.WriteFile.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+k32.CloseHandle.argtypes = [wt.HANDLE]
+INVALID_HANDLE = wt.HANDLE(-1).value
+
+
+class COORD(ctypes.Structure):
+    _fields_ = [("X", wt.SHORT), ("Y", wt.SHORT)]
+
+
+class SMALL_RECT(ctypes.Structure):
+    _fields_ = [("Left", wt.SHORT), ("Top", wt.SHORT), ("Right", wt.SHORT), ("Bottom", wt.SHORT)]
+
+
+class SCREEN_INFO(ctypes.Structure):  # CONSOLE_SCREEN_BUFFER_INFO
+    _fields_ = [("dwSize", COORD), ("dwCursorPosition", COORD), ("wAttributes", wt.WORD), ("srWindow", SMALL_RECT),
+                ("dwMaximumWindowSize", COORD)]
+
+
+class KEY_EVENT(ctypes.Structure):  # KEY_EVENT_RECORD
+    _fields_ = [("bKeyDown", wt.BOOL), ("wRepeatCount", wt.WORD), ("wVirtualKeyCode", wt.WORD),
+                ("wVirtualScanCode", wt.WORD), ("uChar", wt.WCHAR), ("dwControlKeyState", wt.DWORD)]
+
+
+class INPUT_RECORD(ctypes.Structure):
+    class _Event(ctypes.Union):
+        _fields_ = [("KeyEvent", KEY_EVENT), ("pad", ctypes.c_byte * 16)]
+    _fields_ = [("EventType", wt.WORD), ("Event", _Event)]
+
+
+k32.GetConsoleScreenBufferInfo.argtypes = [wt.HANDLE, ctypes.POINTER(SCREEN_INFO)]
+k32.ReadConsoleOutputCharacterW.argtypes = [wt.HANDLE, wt.LPWSTR, wt.DWORD, COORD, ctypes.POINTER(wt.DWORD)]
+k32.WriteConsoleInputW.argtypes = [wt.HANDLE, ctypes.POINTER(INPUT_RECORD), wt.DWORD, ctypes.POINTER(wt.DWORD)]
+
+
+def clean_name(name):
+    """A session name as /rename takes it: one line, spaces collapsed, no control characters."""
+    return " ".join("".join(c for c in str(name or "") if c.isprintable() or c.isspace()).split())
+
+
+def title_lines(sid, name):
+    """The two lines /rename appends to the transcript, as it writes them."""
+    return "".join(json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n" for o in (
+        {"type": "custom-title", "customTitle": name, "sessionId": sid},
+        {"type": "agent-name", "agentName": name, "sessionId": sid}))
+
+
+def append_once(path, text):
+    """text added at the end of path in one write, through a handle that may only append (FILE_APPEND_DATA without
+    FILE_WRITE_DATA): Windows puts each write at the end of the file whole, never over what is there, and the file is
+    never truncated or rewritten. A newline goes first when the file does not end with one, so the text starts a line
+    of its own. True when all of it was written."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            if f.tell():
+                f.seek(-1, 2)
+                if f.read(1) != b"\n":
+                    text = "\n" + text
+    except OSError:
+        return False
+    data = text.encode("utf-8")
+    h = k32.CreateFileW(path, 0x0004, 0x0007, None, 3, 0x80, None)  # FILE_APPEND_DATA, share all, OPEN_EXISTING
+    if not h or h == INVALID_HANDLE:
+        return False
+    try:
+        n = wt.DWORD()
+        return bool(k32.WriteFile(h, data, len(data), ctypes.byref(n), None)) and n.value == len(data)
+    finally:
+        k32.CloseHandle(h)
+
+
+def console_rows(pid):
+    """The rows the console of process pid shows (a console window, or the pseudo console of a Windows Terminal tab,
+    which keeps its own copy of the screen), read through that console's own screen buffer; None when it cannot be
+    read. The window is not touched."""
+    with console_lock:
+        k32.FreeConsole()
+        if not k32.AttachConsole(int(pid)):
+            return None
+        try:
+            h = k32.CreateFileW("CONOUT$", 0xC0000000, 0x0003, None, 3, 0, None)  # read/write, share, OPEN_EXISTING
+            if not h or h == INVALID_HANDLE:
+                return None
+            try:
+                info = SCREEN_INFO()
+                if not k32.GetConsoleScreenBufferInfo(h, ctypes.byref(info)):
+                    return None
+                w = info.srWindow
+                width, rows = w.Right - w.Left + 1, []
+                for y in range(w.Top, w.Bottom + 1):
+                    buf, n = ctypes.create_unicode_buffer(width + 1), wt.DWORD()
+                    k32.ReadConsoleOutputCharacterW(h, buf, width, COORD(w.Left, y), ctypes.byref(n))
+                    rows.append(buf.value[:n.value].rstrip())
+                return rows
+            finally:
+                k32.CloseHandle(h)
+        finally:
+            k32.FreeConsole()
+
+
+PROMPT_RULE = re.compile(r"^\s*[─━]{3,}")
+PROMPT_ROW = re.compile(r"^\s*[❯>]")
+# what Claude Code shows in the empty prompt of a session that has had no prompt yet; the console holds it in the
+# same colours as typed text, so it is told apart by its words and by the transcript having no prompt
+PLACEHOLDER = re.compile(r'^Try "[^"]*"$')
+
+
+def prompt_text(rows):
+    """What is typed in Claude Code's prompt as the screen shows it: the input sits between two rules (the top one
+    may carry the session's name), its first row led by '❯'. The last such box on screen is the live one. '' for an
+    empty prompt; None when no prompt box shows (a menu, a question or a dialog has its place)."""
+    rows = rows or []
+    for i in range(len(rows) - 1, 0, -1):
+        if PROMPT_ROW.match(rows[i]) and PROMPT_RULE.match(rows[i - 1]):
+            out = [PROMPT_ROW.sub("", rows[i], count=1)]
+            for r in rows[i + 1:]:
+                if PROMPT_RULE.match(r):
+                    return " ".join(x.strip() for x in out).replace("\xa0", " ").strip()
+                out.append(r)
+            return None
+    return None
+
+
+def key_records(text, enter=False):
+    """KEY_EVENT records typing text (each UTF-16 unit pressed and released, as a keyboard's character would come),
+    or one Enter."""
+    recs = []
+    units = [("\r", 0x0D)] if enter else [
+        (chr(int.from_bytes(text.encode("utf-16-le")[i:i + 2], "little")), 0)
+        for i in range(0, len(text.encode("utf-16-le")), 2)]
+    for ch, vk in units:
+        for down in (True, False):
+            r = INPUT_RECORD()
+            r.EventType = 0x0001  # KEY_EVENT
+            k = r.Event.KeyEvent
+            k.bKeyDown, k.wRepeatCount, k.wVirtualKeyCode, k.uChar = down, 1, vk, ch
+            recs.append(r)
+    return recs
+
+
+def console_type(pid, text):
+    """text typed into the console of process pid, then Enter after RENAME_KEYS, written into that console's own
+    input (WriteConsoleInputW): it reaches that session's tab wherever its window is, with no window raised, focused
+    or sent a key, and the clipboard untouched. True when every record was written."""
+    for i, part in enumerate((key_records(text), key_records("", enter=True))):
+        if i:
+            time.sleep(RENAME_KEYS)
+        with console_lock:
+            k32.FreeConsole()
+            if not k32.AttachConsole(int(pid)):
+                return False
+            try:
+                h = k32.CreateFileW("CONIN$", 0xC0000000, 0x0003, None, 3, 0, None)
+                if not h or h == INVALID_HANDLE:
+                    return False
+                try:
+                    arr, n = (INPUT_RECORD * len(part))(*part), wt.DWORD()
+                    if not k32.WriteConsoleInputW(h, arr, len(part), ctypes.byref(n)) or n.value != len(part):
+                        return False
+                finally:
+                    k32.CloseHandle(h)
+            finally:
+                k32.FreeConsole()
+    return True
+
+
+def session_name(pid):
+    """The "name" in an open session's file, ~/.claude/sessions/<pid>.json, or None."""
+    try:
+        with open(os.path.join(CLAUDE, "sessions", "%d.json" % int(pid)), encoding="utf-8") as f:
+            return json.load(f).get("name")
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def session_procs(sid):
     """The live processes holding a session, from ~/.claude/sessions/<pid>.json: [{"pid", "status"}]."""
     folder, out = os.path.join(CLAUDE, "sessions"), []
@@ -3296,6 +3482,10 @@ class Api:
     def set_hidden(self, sid, on):
         self._p.set_hidden(sid, on)
 
+    def rename(self, sid, name):
+        self._p.used = time.time()
+        return self._p.rename(sid, name)
+
     def close(self, sid):
         return self._p.close(sid)
 
@@ -4221,6 +4411,8 @@ class Panel:
         for s in self.sessions:
             run = live.get(s["id"]) or {}
             s["status"], s["pid"], s["waiting"], s["since"] = run.get("status"), run.get("pid"), run.get("waiting"), run.get("since")
+            if run.get("name") and run["name"] != s.get("name"):  # renamed in its terminal (/rename) or from its card
+                s["name"] = s["title"] = run["name"]
             if s["status"]:
                 s["ctx"] = read_ctx(s["id"])
                 try:  # the file changed: read its last real activity again (never the file's own time)
@@ -6345,6 +6537,56 @@ class Panel:
         (self.hidden.add if on else self.hidden.discard)(sid)
         save_hidden(self.hidden)
         self.push()
+
+    def rename(self, sid, name):
+        """Rename from the card: what /rename does (§ Rename above). An open session gets /rename typed into its own
+        prompt, only while it is idle and its prompt shows empty, and counts as renamed once its session file shows
+        the name; a closed one gets /rename's two lines appended. Under self.opening, so a resume never starts
+        between the check and the write. The answer carries the name the card shows from now on."""
+        name = clean_name(name)
+        s = self.find(sid)
+        if not name:
+            return err("Type a name first.")
+        if not s:
+            return err("That session is gone.")
+        if sid in self.returns and self.returns[sid].get("open"):
+            return err("It is running on %s. Rename it once it is back on Claude." % self.returns[sid]["via"])
+        with self.opening:
+            live = running().get(sid)
+            if not live and time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT:
+                return err("It is starting. Rename it in a moment.")
+            if live:
+                if live.get("waiting"):
+                    return err("It is asking you something. Answer it there, then rename it.")
+                if live.get("status") != "idle":
+                    return err("Claude is working in it. Rename it once the turn ends.")
+                rows = console_rows(live["pid"])
+                typed = prompt_text(rows) if rows else None
+                if rows is None:
+                    return err("Its terminal could not be read, so nothing was typed. Type /rename %s there." % name)
+                if typed is None:
+                    return err("Its prompt is not showing (a menu or question is open there). Close it, then rename.")
+                if typed and not (PLACEHOLDER.match(typed) and not (self.cache.get(s["path"]) or {}).get("first")):
+                    return err("Something is typed in its prompt. Send or clear it, then rename.")
+                if not console_type(live["pid"], "/rename " + name):
+                    return err("Could not type into its terminal. Type /rename %s there." % name)
+                end = time.time() + RENAME_WAIT
+                while session_name(live["pid"]) != name:
+                    if time.time() > end:
+                        return err("It did not take the name. Look at its terminal, or type /rename %s there." % name)
+                    time.sleep(0.1)
+            elif not append_once(s["path"], title_lines(sid, name)):
+                return err("Could not write to its conversation file. Try again in a moment.")
+        s["title"] = name
+        if live:
+            s["name"] = name
+        hit = self.cache.get(s["path"])
+        if hit:
+            hit["title"] = name
+        self.push()
+        r = ok("Renamed to %s." % short(name, end="."))
+        r["title"] = name
+        return r
 
     def close(self, sid):
         s = self.find(sid)
