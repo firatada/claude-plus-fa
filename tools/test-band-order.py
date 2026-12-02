@@ -30,7 +30,7 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("keep_under", "covers", "lift", "beneath", "surface", "place_reply")
+METHODS = ("keep_under", "covers", "lift", "beneath", "surface", "place_reply", "hover_holds")
 ns = take({"REPLY_BELOW", "bring_front", "put"}, {"math": __import__("math"), "ctypes": ctypes,
                                                  "wt": __import__("ctypes.wintypes").wintypes}, METHODS)
 
@@ -70,7 +70,7 @@ class User32:
 
 
 def panel(u, **kw):
-    p = types.SimpleNamespace(hwnd=PANEL, visible=True, dragging=False, wins={1: TERM, 2: TERM2})
+    p = types.SimpleNamespace(hwnd=PANEL, visible=True, dragging=False, wins={1: TERM, 2: TERM2}, hover=None, used=0.0)
     p.__dict__.update(kw)
     for m in METHODS:
         setattr(p, m, types.MethodType(ns[m], p))
@@ -214,7 +214,8 @@ class RealWindows(unittest.TestCase):
         time.sleep(0.3)
         band = {self.panel_, self.strip, self.reply}
         ns.update(user32=u, own=lambda h: h in band, press=lambda *k: None)  # never a key: no Alt for the foreground
-        self.p = types.SimpleNamespace(hwnd=self.panel_, visible=True, dragging=False, wins={1: self.term})
+        self.p = types.SimpleNamespace(hwnd=self.panel_, visible=True, dragging=False, wins={1: self.term},
+                                       hover=None, used=0.0)
         for m in METHODS:
             setattr(self.p, m, types.MethodType(ns[m], self.p))
 
@@ -259,7 +260,7 @@ class RealWindows(unittest.TestCase):
         r.scale = lambda at=None: 1.0
         r.work_area = lambda rect: types.SimpleNamespace(bottom=1000)
         r.reply_place = lambda box: (*box, r.reply_h)  # its height rules: test-reply.py
-        r.zoom = lambda key, win, f: None  # its page's zoom: test-dpi.py
+        r.zoom, r.reply = lambda key, win, f: None, None  # its page's zoom: test-dpi.py
         for h in (300, 640, 120):
             r.reply_h = h
             r.place_reply()

@@ -579,6 +579,9 @@ LAUNCH_WAIT = 8        # seconds a session opened from the panel is not opened a
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
 TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
+HOVER_WAIT = 0.3      # seconds the pointer rests on a covered panel before it comes up, and is away from it before
+                      # the panel goes back under the window that covered it (hover_turn)
+HOVER_EVERY = 0.05    # seconds between looks at the pointer while the panel shows (watch_hover)
 HIDE_WAIT = 3          # seconds a session window being minimised is watched for, to take it off the taskbar once it
                        # is minimised (hide_off_taskbar)
 SHOWN_AGAIN = 2        # seconds after "Show All Terminals" in which no terminal is taken off the taskbar again
@@ -1883,6 +1886,48 @@ def top_window():
             return h
         h = user32.GetWindow(h, 2)  # GW_HWNDNEXT
     return None
+
+
+def cloaked(hwnd):
+    """DWM keeps the window out of sight (another virtual desktop, a background UWP frame)."""
+    c = ctypes.c_int(0)
+    dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(c), 4)  # DWMWA_CLOAKED
+    return bool(c.value)
+
+
+def window_rect(hwnd):
+    """The window's rectangle (left, top, right, bottom), physical pixels; None when it cannot be read."""
+    r = wt.RECT()
+    return (r.left, r.top, r.right, r.bottom) if user32.GetWindowRect(hwnd, ctypes.byref(r)) else None
+
+
+def window_box(hwnd):
+    """What of the window the user sees: DWM's frame bounds, without the invisible resize borders that reach a few
+    pixels past a window's edges (a window beside the panel must not count as covering it); else its rectangle."""
+    r = wt.RECT()
+    if not dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)):  # DWMWA_EXTENDED_FRAME_BOUNDS
+        return (r.left, r.top, r.right, r.bottom)
+    return window_rect(hwnd)
+
+
+def region_box(hwnd):
+    """The bounding box of the window's region (SetWindowRgn: the top dock's strip and what is open under it), in
+    window coordinates; None when it has none."""
+    r = wt.RECT()
+    return (r.left, r.top, r.right, r.bottom) if user32.GetWindowRgnBox(hwnd, ctypes.byref(r)) in (2, 3) else None
+
+
+def cursor_at():
+    """The pointer's position, physical pixels; None when it cannot be read (a secure desktop: the lock screen)."""
+    pt = wt.POINT()
+    return (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+
+
+def window_at(pt):
+    """The top-level window the user sees at a point: the root of WindowFromPoint (a page's WebView2 child windows
+    give their top-level window); None when there is none."""
+    h = user32.WindowFromPoint(wt.POINT(*pt))
+    return user32.GetAncestor(h, 2) if h else None  # GA_ROOT
 
 
 # Following the foreground window: a WinEvent hook (no polling) tells the panel each time another window comes to
@@ -4449,6 +4494,10 @@ class Panel:
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
         self.raised = None  # (session id, window) the last card click raised, while nothing else came forward (put_away)
+        # a covered panel brought up by the pointer resting on it (hover_turn): {"above": the window that covered it,
+        # "fg": the foreground then, "at": when, "left": when the pointer left it}, None otherwise; hover_from: when the
+        # pointer moved onto the panel (False once that stay is decided); hover_pt: the pointer at the last look
+        self.hover, self.hover_from, self.hover_pt = None, None, None
         # every reply the page was handed, {(session id, message id): (text, at)}, newest last, SEEN_MAX at most: Send
         # to Session and Copy put in exactly the text the window showed, even one held while an answer box was typed in
         self.reply_seen = {}
@@ -4543,6 +4592,7 @@ class Panel:
         threading.Thread(target=self.follow_front, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
+        threading.Thread(target=self.watch_hover, daemon=True).start()
         threading.Thread(target=hotkey_loop, args=(self.events,), daemon=True).start()
         threading.Thread(target=self.watch_status, daemon=True).start()
         threading.Thread(target=self.watch_paste, daemon=True).start()
@@ -5053,7 +5103,7 @@ class Panel:
                 moves[0] = SetWinEventHook(0x800B, 0x800B, None, self.move_proc, pid.value, 0, 0)  # LOCATIONCHANGE
 
         def on_move(hook, event, hwnd, obj, child, thread, ms):
-            if obj == 0 and hwnd == self.front and not self.beneath(hwnd):  # OBJID_WINDOW
+            if obj == 0 and hwnd == self.front and not self.beneath(hwnd) and not self.hover_holds():  # OBJID_WINDOW
                 self.lift(hwnd)
 
         def on_min(hook, event, hwnd, obj, child, thread, ms):
@@ -5201,7 +5251,7 @@ class Panel:
             time.sleep(wait)
             if user32.GetForegroundWindow() != hwnd:
                 return
-            if not self.beneath(hwnd):
+            if not self.beneath(hwnd) and not self.hover_holds():
                 self.lift(hwnd)
 
     def stay_on_screen(self, hwnd):
@@ -5231,9 +5281,9 @@ class Panel:
         the panel, the strip, the reply window or the shadow is above it (whatever raised them: the panel surfaced
         after a minimise, a terminal activated without being raised, the panel made topmost in a race with
         bring_front()), the panel goes back right under it (lift()). The band comes over a terminal only while one of
-        its own windows is in front (a click on the reply window, the panel, Ctrl+Alt+C), and any other window the
-        user brings forward is left alone. True when it lifted."""
-        if not self.visible or self.dragging or not fg or fg not in set(self.wins.values()):
+        its own windows is in front (a click on the reply window, the panel, Ctrl+Alt+C) or while the pointer rests on
+        the panel (hover_holds()), and any other window the user brings forward is left alone. True when it lifted."""
+        if not self.visible or self.dragging or not fg or fg not in set(self.wins.values()) or self.hover_holds():
             return False
         if user32.IsIconic(fg) or user32.GetWindowLongW(fg, -20) & 0x8:  # WS_EX_TOPMOST: bring_front()'s moment
             return False
@@ -5279,6 +5329,111 @@ class Panel:
             if user32.IsWindowVisible(h) and not own(h):
                 return False
             h = user32.GetWindow(h, 2)
+        return False
+
+    # ----- a covered panel comes up while the pointer rests on it -----
+    def watch_hover(self):
+        """Its own thread: the pointer read every HOVER_EVERY while the panel shows (GetCursorPos, WindowFromPoint:
+        no hook, the mouse never waits for this process), every 0.25 s while it is hidden."""
+        while True:
+            time.sleep(HOVER_EVERY if self.visible else 0.25)
+            try:
+                self.hover_turn(time.time(), cursor_at())
+            except Exception:
+                pass
+
+    def hover_turn(self, now, pt):
+        """One look at the pointer (pt, None when unreadable). A window (a terminal, a browser) covering part of the
+        panel: the pointer moving onto the panel's visible part and resting there HOVER_WAIT brings the panel up over
+        it, not activated, so the window the user types in keeps the keyboard (hover_raise()). Only a pointer that
+        moved onto the panel counts, not a window sliding off from under one standing still, and a pass across it
+        does nothing. Away from the panel and its own windows (the strip, the reply window, the column, the alert)
+        for HOVER_WAIT, the panel goes back right under the window that covered it (hover_back()). A click on the
+        panel or any of its windows (self.used: a card clicked, one of its windows in front, which a right-click, a
+        drag or typing in it also makes it) keeps it up, as today; the foreground moving to another window meanwhile
+        leaves the order to Windows. Nothing while the panel is hidden or dragged, nor when nothing covers it."""
+        h = self.hover
+        if not self.visible or self.dragging:
+            self.hover = self.hover_from = None
+            return
+        if h and (self.used > h["at"] or user32.GetForegroundWindow() != h["fg"]):
+            self.hover = h = None  # used, or the user went on elsewhere: it stays where it is
+        where = window_at(pt) if pt else None
+        moved, self.hover_pt = pt != self.hover_pt, pt
+        if h:
+            if where and own(where):
+                h["left"] = None
+            elif h["left"] is None:
+                h["left"] = now
+            elif now - h["left"] >= HOVER_WAIT:
+                self.hover_back()
+            return
+        if where != self.hwnd:
+            self.hover_from = None
+        elif self.hover_from is None:
+            self.hover_from = now if moved else None
+        elif self.hover_from is not False and now - self.hover_from >= HOVER_WAIT:
+            self.hover_from = False  # decided once for this stay on the panel
+            if self.covered():
+                self.hover_raise(now)
+
+    def hover_holds(self):
+        """The pointer brought the panel up over a window and nothing has ended that yet: keep_under(), stay_over()
+        and a session window's move leave the panel where it is meanwhile."""
+        h = self.hover
+        return bool(h) and self.used <= h["at"] and user32.GetForegroundWindow() == h["fg"]
+
+    def hover_raise(self, now):
+        """The panel (with the strip, the reply window and the shadow it owns) over every ordinary window, not
+        activated: the foreground window stays the foreground. The window right above it is kept to go back under."""
+        above = self.above_panel()
+        if not above:
+            return False
+        self.surface()
+        self.hover = {"above": above, "fg": user32.GetForegroundWindow(), "at": now, "left": None}
+        return True
+
+    def hover_back(self):
+        """The panel goes back right under the window that was above it before it came up (as lift() does), not
+        activated; left where it is when that window is gone, hidden, minimised or topmost now."""
+        h, self.hover = self.hover, None
+        a = h and h["above"]
+        if (not a or not user32.IsWindow(a) or not user32.IsWindowVisible(a) or user32.IsIconic(a) or cloaked(a)
+                or user32.GetWindowLongW(a, -20) & 0x8):  # WS_EX_TOPMOST
+            return False
+        user32.SetWindowPos(self.hwnd, a, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
+        return True
+
+    def above_panel(self):
+        """The window right above the panel in z-order that the user can see: the nearest one over it that is not the
+        panel's own (the strip, the reply window, the shadow), shown, not minimised, cloaked or topmost (raising
+        never goes over a topmost window); None when there is none."""
+        h = user32.GetWindow(self.hwnd, 3)  # GW_HWNDPREV
+        while h:
+            if (not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
+                    and not user32.GetWindowLongW(h, -20) & 0x8):
+                return h
+            h = user32.GetWindow(h, 3)
+        return None
+
+    def covered(self):
+        """A window above the panel hides part of what the panel shows: an ordinary window (not topmost, not the
+        panel's own, shown, not minimised or cloaked) whose visible frame overlaps the panel's visible part (on top,
+        the strip and what is open under it: its region's box)."""
+        r = window_rect(self.hwnd)
+        if not r:
+            return False
+        g = region_box(self.hwnd)
+        if g:
+            r = (r[0] + g[0], r[1] + g[1], r[0] + g[2], r[1] + g[3])
+        h = user32.GetWindow(self.hwnd, 3)  # GW_HWNDPREV
+        while h:
+            if (not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
+                    and not user32.GetWindowLongW(h, -20) & 0x8):
+                b = window_box(h)
+                if b and b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3]:
+                    return True
+            h = user32.GetWindow(h, 3)
         return False
 
     # ----- a link opened from a session's terminal comes to the front -----
