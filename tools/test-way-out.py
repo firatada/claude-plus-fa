@@ -230,6 +230,30 @@ class Trust(unittest.TestCase):
         self.assertEqual(fb.prepare_codex("T9", "", self.sub), (False, False))
 
 
+class WindowSize(unittest.TestCase):
+    """window_size(): the way-out and way-back windows are their page's design width by its content height times the
+    scale the page is drawn at (its devicePixelRatio: display scale times Windows' Text size); too big for the work
+    area, the whole page is drawn smaller, never laid out again or cut off."""
+
+    def test_at_100_percent_the_size_it_always_had(self):
+        self.assertEqual(fb.window_size(424, 300, 1.0, (1920, 1040)), (1.0, 424, 300))
+        self.assertEqual(fb.window_size(524, 480.4, 1.0, (1920, 1040)), (1.0, 524, 481))  # never a pixel short
+
+    def test_the_same_proportions_at_every_scale(self):
+        for base in (1.25, 1.5, 1.75, 1.5625, 1.875):  # 125 to 175 % display, and with 125 % text
+            f, w, h = fb.window_size(424, 300, base, (3840, 2100))
+            self.assertEqual((f, w, h), (1.0, round(424 * base), -(-300 * base // 1)), base)
+
+    def test_too_tall_for_the_work_area_drawn_smaller_whole(self):
+        f, w, h = fb.window_size(524, 480, 2.1875, (1920, 1040))  # 175 % display x 125 % text on 1920 x 1080
+        self.assertAlmostEqual(f, 1040 / (480 * 2.1875), places=4)
+        self.assertLessEqual(h, 1040)
+        self.assertAlmostEqual(w / h, 524 / 480, places=2)  # the design's proportions kept
+        f, w, h = fb.window_size(524, 300, 3.0, (1280, 2000))  # too wide
+        self.assertEqual(w, 1280)
+        self.assertAlmostEqual(f, 1280 / (524 * 3.0), places=4)
+
+
 if __name__ == "__main__":
     try:
         unittest.main()

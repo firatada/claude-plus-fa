@@ -533,10 +533,10 @@ def layout():
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     names = {"SHOT_W", "SHOT_H", "SHOT_MIN", "SHOT_PAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
-             "REPLY_MIN_H"}
+             "REPLY_MIN_H", "BAND_MAX"}
     keep = [n for n in tree.body if isinstance(n, ast.Assign) and any(
         getattr(t, "id", "") in names or any(getattr(e, "id", "") in names for e in getattr(t, "elts", [])) for t in n.targets)]
-    keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("band_layout", "reply_height", "resized")]
+    keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("band_layout", "band_fit", "reply_height", "resized")]
     keep += [m for n in tree.body if isinstance(n, ast.ClassDef) for m in n.body
              if isinstance(m, ast.FunctionDef) and m.name in ("card_h", "strip_rect")]
     keep.insert(0, ast.parse("import math").body[0])
@@ -578,8 +578,9 @@ class Layout(unittest.TestCase):
             P = type("P", (), {"scale": lambda self, at=None: scale, "head_h": 85, "reply_want": [want, None],
                                "strip_anchor": lambda self: (-288, 0, wa), "work_area": lambda self, r=None: wa,
                                "card_h": self.ns["card_h"], "strip_rect": self.ns["strip_rect"]})()
-            rect, cols = P.strip_rect(n, True)
-            x, y, w = P.reply_box
+            rect, cols, zoom = P.strip_rect(n, True)
+            self.assertEqual(zoom, 1.0)  # room enough: drawn at the display's own scale (smaller: test-dpi.py)
+            x, y, w = P.reply_box[:3]
             self.assertEqual((x, y), (wa.left, 0))  # no gap at the left
             if rect:  # the strip SHOT_GAP right of it
                 self.assertGreaterEqual(rect[0] - (x + w), int(self.ns["SHOT_GAP"] * scale) - 1)
@@ -615,7 +616,7 @@ class Layout(unittest.TestCase):
         exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), "agent-panel.pyw", "exec"), ns)
         p = ns["P"]()
         p.scale, p.events, p.size_queued, p.reply_want = (lambda at=None: 1.25), queue.Queue(), False, [None, None]
-        p.update_strip = lambda: None
+        p.update_strip, p.zooms = (lambda: None), {}
         seen = []
         p.events.put = lambda e, q=p.events: (seen.append((e, list(p.reply_want))), queue.Queue.put(q, e))
         p.reply_sizing_follow("rb", (0, 0, 1000, 625))  # 800 x 500 logical at 125 %

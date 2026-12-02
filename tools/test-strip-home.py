@@ -190,9 +190,10 @@ class Place(unittest.TestCase):
             return True
         u.GetWindowRect = rect
         p = ns["P"]()
-        p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now = True, 1, 2, True, None
+        p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now, p.reply = True, 1, 2, True, None, None
         p.reply_box, p.head_key, p.reply_sid = (0, 0, 812), {"tabs": []}, "s"
         p.reply_place = lambda box: (0, 0, 812, 300)
+        p.zoom = lambda key, win, f: self.assertEqual((key, f), ("reply", 1.0))
         p.place_reply()
         self.assertEqual(moves, [(2, 0, 0, 0, 812, 300, 0x0004 | 0x0010 | 0x0040)])
         self.assertEqual(p.reply_now, (0, 0, 812, 300))
@@ -203,7 +204,7 @@ class Place(unittest.TestCase):
 
         def rect(self, n, head, anchor):
             self.reply_box = (0, anchor[1], 812) if head else None
-            return ((anchor[0] - 498, anchor[1], 498, 85) if n else None), 3
+            return ((anchor[0] - 498, anchor[1], 498, 85) if n else None), 3, 1.0
         P.strip_rect = rect
         P.strip_anchor = lambda self, home=False: (1632, 0, None) if home else (1900, 300, None)
         P.reply_place = lambda self, box: box + (300,)

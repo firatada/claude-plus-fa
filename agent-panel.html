@@ -1133,7 +1133,14 @@ function fit() {
     if (off && c === document.activeElement) c.blur();
   });
 }
-addEventListener("resize", () => { fit(); peekHide(); closeMenu(); sayGone(); placePrefs(); });
+addEventListener("resize", () => { fit(); peekHide(); closeMenu(); sayGone(); placePrefs(); rescaled(); });
+// a resize may come from a new scale (Windows' Text size changes devicePixelRatio, and so innerWidth): the panel reads
+// the scale the page is drawn at again and sizes every window by it, once the resizing has settled
+let rescaleSoon = 0;
+function rescaled() {
+  clearTimeout(rescaleSoon);
+  rescaleSoon = setTimeout(() => { if (bridged && api().scaled) api().scaled(); }, 150);
+}
 
 // ----- messages: one about a card sits under that card; one about the whole panel floats above the link -----
 // The bottom line shows a passing message when there is one, else the standing one (a failed

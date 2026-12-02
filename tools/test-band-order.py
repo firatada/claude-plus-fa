@@ -259,6 +259,7 @@ class RealWindows(unittest.TestCase):
         r.scale = lambda at=None: 1.0
         r.work_area = lambda rect: types.SimpleNamespace(bottom=1000)
         r.reply_place = lambda box: (*box, r.reply_h)  # its height rules: test-reply.py
+        r.zoom = lambda key, win, f: None  # its page's zoom: test-dpi.py
         for h in (300, 640, 120):
             r.reply_h = h
             r.place_reply()

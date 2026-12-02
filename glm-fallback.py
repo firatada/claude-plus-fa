@@ -123,18 +123,21 @@ SIZE_JS = """
 // the asking hero, its 4 frames played as on an asking card (180 ms each); frame 0 only under reduced motion
 const me = document.getElementById("me"), still = matchMedia("(prefers-reduced-motion: reduce)");
 if (me) { let f = 0; setInterval(() => { f = still.matches ? 0 : (f + 1) % 4; me.style.backgroundPositionX = f * 100 / 3 + "%"; }, 180); }
-// the window is sized to its content (again after every change of it), so nothing is cut at any display scale
-// one resize at a time: each measures after the last one has landed, so two quick changes never add up
-let sizing = Promise.resolve();
+// the window is sized to its content (again after every change of it) at its design width, both times the scale the
+// page is drawn at (devicePixelRatio: the display's scale and Windows' Text size), so nothing is cut or laid out
+// again at any scale; one resize at a time: each measures after the last one has landed, so two never add up
+let sizing = Promise.resolve(), designW = 0;
 function fit() {
   return sizing = sizing.then(async () => {
     const need = [...document.body.children].filter(e => e.tagName !== "SCRIPT")
                                            .reduce((h, e) => h + e.getBoundingClientRect().height, 0) + 2;
     const more = Math.ceil(need - innerHeight);
-    if (more || !fit.shown) await window.pywebview.api.fit(more);
+    if (more || !fit.shown || Math.abs(innerWidth - designW) > 1)
+      designW = await window.pywebview.api.fit(need, innerWidth, devicePixelRatio) || innerWidth;
     fit.shown = true;
   });
 }
+addEventListener("resize", () => fit());
 """
 
 # the way back: one question, two buttons
@@ -276,15 +279,79 @@ def come_forward(title):
         user32.SetForegroundWindow(hwnd)
 
 
+def work_area(hwnd):
+    """The work area (left, top, right, bottom) of the display a window is on; None when it cannot be read."""
+    user32 = ctypes.windll.user32
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    mon = user32.MonitorFromWindow(wt.HWND(hwnd), 2)  # MONITOR_DEFAULTTONEAREST
+    mi = (ctypes.c_long * 10)(40)  # MONITORINFO: cbSize, rcMonitor, rcWork, dwFlags
+    if not mon or not user32.GetMonitorInfoW(ctypes.c_void_p(mon), mi):
+        return None
+    return mi[5], mi[6], mi[7], mi[8]
+
+
+def window_size(design_w, need, base, room):
+    """(zoom, width, height) in physical px of a themed window: its page laid out design_w CSS px wide and need
+    CSS px tall, drawn at base (its devicePixelRatio at zoom 1: the display's scale times Windows' Text size); when
+    that does not fit room (w, h, physical px) the whole page is drawn smaller (zoom under 1), never laid out again
+    or cut off."""
+    f = 1.0
+    for n, r in ((design_w, room[0]), (need, room[1])):
+        if n * base > r > 0:
+            f = min(f, r / (n * base))
+    s = base * f
+    return round(f, 4), int(round(design_w * s)), int(-(-(need * s - 1e-6) // 1))  # ceil, never past room by a rounding
+
+
+def set_zoom(window, f):
+    """WebView2's own zoom of the window's page (its ZoomFactor); False without such a control."""
+    form = getattr(window, "native", None)
+    view = getattr(form, "webview", None)
+    if view is None:
+        return False
+    try:
+        from System import Func, Type
+
+        def go():
+            view.ZoomFactor = f
+        form.Invoke(Func[Type](go))
+        return True
+    except Exception:
+        return False
+
+
 class Base:
     """The js_api of a themed window: the page sizes the window with fit() and closes it with close().
     The window lives in WIN, not on the object: pywebview walks the js_api object's attributes, and a window
     stored on it sent that walk into endless recursion."""
-    title, forward, activate = "", True, True
+    title, forward, activate, width = "", True, True, 424
 
-    def fit(self, more):
+    def fit(self, need, inner_w=None, dpr=None):
+        """need: the page's content height in CSS px; inner_w, dpr: its innerWidth and devicePixelRatio. The window
+        becomes the design width (self.width) by need, times the scale the page is drawn at, its top and centre kept
+        (window_size()); returns the design width, which the page keeps as innerWidth."""
         w = WIN[id(self)]
-        w.resize(w.width, w.height + int(more))
+        user32 = ctypes.windll.user32
+        try:
+            need, dpr = float(need), float(dpr)
+        except (TypeError, ValueError):
+            return self.width
+        zoom = getattr(self, "zoom", 1.0)
+        if zoom == 1.0 or not getattr(self, "base", None):
+            self.base = dpr / zoom  # the page's scale at zoom 1, read while none is set (a zoomed one follows late)
+        try:
+            hwnd = int(w.native.Handle.ToInt64())
+        except Exception:
+            return self.width
+        r = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        wa = work_area(hwnd) or (r.left, r.top, r.right, r.bottom)
+        f, pw, ph = window_size(self.width, need, self.base, (wa[2] - wa[0], wa[3] - wa[1]))
+        if f != zoom and set_zoom(w, f):
+            self.zoom = f
+        x = min(max((r.left + r.right) // 2 - pw // 2, wa[0]), wa[2] - pw)
+        y = min(max(r.top, wa[1]), wa[3] - ph)
+        user32.SetWindowPos(wt.HWND(hwnd), None, x, y, pw, ph, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
         if not getattr(w, "_shown", False):
             w._shown = True
             user32 = ctypes.windll.user32
@@ -297,6 +364,7 @@ class Base:
                 user32.SetForegroundWindow(before)
             if self.forward and self.activate:
                 threading.Thread(target=come_forward, args=(self.title,), daemon=True).start()
+        return self.width
 
     def close(self):
         WIN[id(self)].destroy()
@@ -305,10 +373,11 @@ class Base:
 WIN = {}
 
 
-def show(title, page, api, forward, activate=True, width=440):
-    """Run one themed window until it is closed."""
+def show(title, page, api, forward, activate=True, width=424):
+    """Run one themed window until it is closed. width: its page's design width in CSS px (424 and 524 are what
+    pywebview's 440 and 540 gave at 100 %); fit() sizes the window to it at the page's own scale."""
     import webview
-    api.title, api.forward, api.activate = title, forward, activate
+    api.title, api.forward, api.activate, api.width = title, forward, activate, width
     WIN[id(api)] = webview.create_window(title, html=page, js_api=api, width=width, height=250, frameless=True,
                                          easy_drag=False, on_top=True, hidden=True, focus=activate,
                                          background_color="#FFFFFF")
@@ -1756,7 +1825,7 @@ def ask_out(name, forward=True, transcript=None, cwd=None, preview=None, error=N
     error = error or preview.get("error")
     if error:
         page = page.replace("<script>", "<script>window.FAIL = %s;" % json.dumps(stopped_text(error)), 1)
-    show(TITLE, page, Api(), forward, width=540)
+    show(TITLE, page, Api(), forward, width=524)
     return result["via"], result["thread"], result["cut"]
 
 

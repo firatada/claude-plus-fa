@@ -529,6 +529,10 @@ SHADE = 8              # logical pixels: the drop shadow under the strip (see Sh
 DROP_ROOM = 440        # logical pixels under the strip where its menus, tooltips and the set-aside list may open;
                        # the window region shows only the strip and whatever is open there
 TOP_ZONE = 120         # logical pixels: a drag released this close to the top edge docks the panel there
+SCALE_WAIT = 5         # seconds the panel waits at start for its page to report the scale it is drawn at (rescale())
+ZOOM_SETTLE = 0.6      # seconds after the panel's own page is zoomed before its scale is read again (rescale())
+TOP_MIN = 780          # logical pixels: the narrowest the top strip holds its controls whole, every tab dropped and the
+                       # search at its 120 (762 measured with a one-digit count, room for three); narrower, it is zoomed
 SCAN_EVERY = 15        # seconds
 LIVE_EVERY = 2         # seconds; only ~/.claude/sessions is read, so a closed session loses its dot quickly
 AT_LOOK = 8388608      # bytes from a transcript's end searched for its last prompt or reply (last_at()); past it, the
@@ -2987,14 +2991,29 @@ class Edge:
     def scale(self):
         return monitor_scale(self.monitor()[0])
 
+    def zoom(self, dock):
+        """The zoom of the panel's page: 1, except on top when the work area is narrower than TOP_MIN at its display's
+        scale (fit_zoom()): the strip is then drawn smaller, never cut off."""
+        if dock != "top":
+            return 1.0
+        mon, _, work, _, _ = self.monitor()
+        return fit_zoom(monitor_scale(mon), (TOP_MIN, None), (work.right - work.left, 0))
+
+    def page_scale(self, dock):
+        """CSS px of the panel's page to physical px on its display: the display's scale times the page's zoom."""
+        return self.scale() * self.zoom(dock)
+
     def place(self, dock):
         """The window's rectangle for a dock, in physical pixels on its display: a column down the right edge of the
         work area (the taskbar on any edge left out), or the work area's full width at its top edge, as tall as the
-        strip plus the room its menus open in (the window region hides that room); sized for that display's scale."""
+        strip plus the room its menus open in (the window region hides that room), that room no taller than the work
+        area leaves; sized for that display's scale."""
         mon, _, work, _, _ = self.monitor()
         scale = monitor_scale(mon)
         if dock == "top":
-            return work.left, work.top, work.right - work.left, int(round((STRIP + DROP_ROOM) * scale))
+            scale *= self.zoom(dock)
+            return (work.left, work.top, work.right - work.left,
+                    min(int(round((STRIP + DROP_ROOM) * scale)), work.bottom - work.top))
         width = int(round(WIDTH * scale))
         return work.right - width, work.top, width, work.bottom - work.top
 
@@ -3525,8 +3544,9 @@ def quiet_forms():
     a click, not a call. pywebview's form is replaced, before webview.start(), by a subclass that sets TopMost
     itself, with SWP_NOACTIVATE (WinForms then counts the form not TopMost, so Show() moves no focus), shows the
     form first with SW_SHOWNOACTIVATE (WinForms reads that WM_SHOWWINDOW and counts it visible, so pywebview's
-    Show() has nothing left to do), and whose Shown handler keeps only its signal. A pywebview without these
-    parts is left as it is."""
+    Show() has nothing left to do), and whose Shown handler keeps only its signal. It also turns off Ctrl+wheel
+    zoom (pywebview turns it on): the panel decides the zoom of every page (Panel.zoom()), and a page zoomed by hand
+    in a window sized for it would be cut off. A pywebview without these parts is left as it is."""
     try:
         from webview.platforms import winforms
         view = winforms.BrowserView
@@ -3535,9 +3555,19 @@ def quiet_forms():
     except Exception:
         return
 
+    def no_hand_zoom(sender, args):
+        try:
+            sender.CoreWebView2.Settings.IsZoomControlEnabled = False
+        except Exception:
+            pass
+
     class Form(base):
         def __init__(self, window, cache_dir):
             super().__init__(window, cache_dir)
+            try:  # after pywebview's own handler, which turns it on
+                self.browser.webview.CoreWebView2InitializationCompleted += no_hand_zoom
+            except Exception:
+                pass
             if window.hidden:
                 self.Opacity = 0  # never seen in its moment on screen; pywebview hides it and sets it back to 1
             user32.ShowWindow(self.Handle.ToInt64(), 4)  # SW_SHOWNOACTIVATE
@@ -3634,6 +3664,27 @@ def band_layout(room, n, head, want=None):
     return cols, rows, strip_w, reply_w
 
 
+BAND_MAX = 8000           # logical pixels: the most room band_fit() lays the band out in
+
+
+def band_fit(room, n, head, want=None):
+    """The zoom (1 or less) of the strip's and the reply window's pages, and the room in logical px they are laid out
+    in (room / zoom). band_layout() shares out the room it is given, but under REPLY_MIN_W the reply window's bars no
+    longer fit whole and its page would be cut off, and a one-column strip wider than the room would be cut off
+    too. When the room is that short (a high display scale, a large Text size, a small screen), the band is laid
+    out in the least room where neither happens and both pages are drawn that much smaller (fit_zoom()'s rule for
+    the band); with room enough, 1 and the room as given."""
+    def fits(r):
+        _, _, strip_w, reply_w = band_layout(r, n, head, want)
+        return strip_w <= r and (not head or reply_w >= REPLY_MIN_W)
+    if room <= 0:
+        return 1.0, room
+    r = room
+    while not fits(r) and r < BAND_MAX:
+        r += 1
+    return (room / r, r) if r > room else (1.0, room)
+
+
 def reply_height(natural, want, room, folded):
     """Logical pixels: the reply window's height. Folded, its head (natural). Sized by the user (want), that height:
     the replies scroll inside when they are longer and leave room below when shorter. Otherwise as tall as its content
@@ -3669,6 +3720,11 @@ class Api:
     def ready(self):
         self._p.page_ready = True
         self._p.push(force=True)
+        self._p.events.put("scale")  # a page up later than SCALE_WAIT sizes the windows by its scale now
+
+    def scaled(self):
+        # the page was resized: the scale it is drawn at may have changed (Windows' Text size); read on the poll loop
+        self._p.events.put("scale")
 
     def click(self, sid):
         return self._p.click(sid)
@@ -4147,29 +4203,68 @@ def pick_monitor(mons, screen):
             or (mons[0] if mons else None))
 
 
-def text_scale():
-    """Windows' Text size (Settings > Accessibility > Text size, TextScaleFactor 100-225 %). WebView2 zooms every page
-    by it on top of the display scale, so a window sized in CSS pixels at the display scale alone cuts its page off at
-    any text size over 100 %. Read each time, so a change in Settings takes effect at the next placement."""
+# What WebView2 multiplies a display's DPI scale by when it draws a page, as measured in the panel's own page
+# (Panel.rescale(), page_extra()): Windows' Text size, which WebView2 puts into devicePixelRatio (measured
+# 2026-12-02: Text size 125 % at 96 DPI gave devicePixelRatio 1.25 and the page laid out in 1/1.25 the CSS px, its
+# text no larger on its own). 1.0 until the page has reported; never read from Windows' settings.
+PAGE_EXTRA = 1.0
+
+
+def page_extra(dpr, inner_w, client_w, dpi, zoom=1.0):
+    """PAGE_EXTRA from what the panel's page reports (devicePixelRatio, innerWidth) and its window (client width in
+    physical px, DPI, the zoom the panel set on it): devicePixelRatio over the window's DPI scale and that zoom. None
+    when the two disagree (client_w / dpr is not innerWidth within a pixel: the window is being resized and the page
+    has not followed yet; it reports again when it has) or a value is missing."""
     try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as k:
-            return min(max(int(winreg.QueryValueEx(k, "TextScaleFactor")[0]), 100), 225) / 100.0
-    except (OSError, ValueError, TypeError):
-        return 1.0
+        dpr, inner_w, client_w, dpi, zoom = float(dpr), float(inner_w), float(client_w), float(dpi), float(zoom)
+    except (TypeError, ValueError):
+        return None
+    if dpr <= 0 or dpi <= 0 or zoom <= 0 or inner_w <= 0 or client_w <= 0 or abs(client_w / dpr - inner_w) > 1.0:
+        return None
+    return round(min(max(dpr / zoom / (dpi / 96.0), 0.5), 4.0), 4)
 
 
 def monitor_scale(mon):
-    """A display's scale for the panel's pages: its effective DPI over 96 (Windows' Settings: 1.0 at 100 %, 1.25,
-    1.5, 1.75) times Windows' Text size (text_scale()), since WebView2 zooms every page by both; the display's
-    alone (1.0) when it cannot be read."""
+    """A display's page scale: CSS px to its physical px as WebView2 draws a page there at zoom 1, its effective DPI
+    over 96 (Windows' Settings: 1.0 at 100 %, 1.25, 1.5, 1.75) times PAGE_EXTRA (measured: Windows' Text size);
+    PAGE_EXTRA alone when the DPI cannot be read."""
     x, y = ctypes.c_uint(), ctypes.c_uint()
     try:
         if mon and ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(mon), 0, ctypes.byref(x), ctypes.byref(y)) == 0:
-            return (x.value / 96.0 or 1.0) * text_scale()  # MDT_EFFECTIVE_DPI
+            return (x.value / 96.0 or 1.0) * PAGE_EXTRA  # MDT_EFFECTIVE_DPI
     except Exception:
         pass
-    return text_scale()
+    return PAGE_EXTRA
+
+
+def fit_zoom(s, need, room):
+    """The zoom (1 or less) for a page laid out at its design size need = (w, h) CSS px (None for a side that follows
+    its room) drawn at scale s, into room = (w, h) physical px: 1 when it fits, else the largest that fits, so the
+    whole page is drawn smaller and never laid out again or cut off."""
+    f = 1.0
+    for n, r in zip(need, room):
+        if n and r > 0 and n * s > r:
+            f = min(f, r / (n * s))
+    return f
+
+
+def set_zoom(window, f):
+    """WebView2's own zoom of a pywebview window's page (the WebView2 control's ZoomFactor, 1 = none): the page keeps
+    its CSS layout and is drawn f times as large. Set on the window's UI thread. False when this pywebview has no
+    such control (the page then stays at 1)."""
+    form = getattr(window, "native", None)
+    view = getattr(form, "webview", None)
+    if view is None:
+        return False
+    try:
+        from System import Func, Type
+
+        def go():
+            view.ZoomFactor = f
+        form.Invoke(Func[Type](go))
+        return True
+    except Exception:
+        return False
 
 
 def put(hwnd, after, x, y, w, h, flags):
@@ -4257,6 +4352,8 @@ class Panel:
         self.cache = load_cache()
         self.sessions, self.hidden = [], load_hidden()
         self.hwnd, self.icon, self.visible, self.page_ready, self.dragging = None, None, True, False, False
+        self.zooms = {}  # the zoom each page is drawn at ("panel", "strip", "reply", "alert", "view", "col"; missing: 1)
+        self.panel_zoomed = 0.0  # when the panel's own page was last zoomed (zoom(), rescale())
         self.place_miss = None  # a dock rectangle Windows would not give the panel (keep_placed())
         self.pushed, self.lock = None, threading.Lock()
         self.scanned, self.error = False, None  # the first scan has finished; the last scan's failure
@@ -4422,6 +4519,9 @@ class Panel:
         self.dock = Edge(self.hwnd, self.opts.get("screen"))
         self.shadow = Shade(self.hwnd)
         self.homemark = HomeMark(self.hwnd)
+        until = time.time() + SCALE_WAIT
+        while self.rescale() is None and time.time() < until:  # sized by its page's own scale from the first show
+            time.sleep(0.05)
         self.place()
         user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
         threading.Thread(target=self.follow_front, daemon=True).start()
@@ -4447,6 +4547,8 @@ class Panel:
                         self.tray_click(float(at), int(before))
                     elif ev == "refresh":
                         self.last_scan = 0
+                    elif ev == "scale":
+                        self.on_scale()
                     elif ev == "show-terminals":
                         self.show_terminals()
                     elif ev == "quit":
@@ -4547,6 +4649,39 @@ class Panel:
                 pass
 
     # ----- placement -----
+    def rescale(self):
+        """Reads the scale the panel's page is drawn at (devicePixelRatio, innerWidth) against its window (client
+        width, DPI) and keeps what WebView2 adds to the DPI scale as PAGE_EXTRA (page_extra()), so every window is sized
+        by what its page really shows, Windows' Text size included. Asked once the page has loaded and whenever it
+        reports a resize (a Text size changed in Settings changes its devicePixelRatio, and so its innerWidth). None
+        when it could not be read now (the page is not up, or the window is still being resized); else whether the
+        value changed."""
+        global PAGE_EXTRA
+        if not self.hwnd or not self.page_ready or time.time() - self.panel_zoomed < ZOOM_SETTLE:
+            return None
+        try:
+            dpr, iw = json.loads(self.window.evaluate_js("JSON.stringify([devicePixelRatio, innerWidth])"))
+        except Exception:
+            return None
+        r = wt.RECT()
+        user32.GetClientRect(self.hwnd, ctypes.byref(r))
+        extra = page_extra(dpr, iw, r.right - r.left, user32.GetDpiForWindow(self.hwnd), self.zooms.get("panel", 1.0))
+        if extra is None:
+            return None
+        if abs(extra - PAGE_EXTRA) < 0.001:
+            return False
+        PAGE_EXTRA = extra
+        return True
+
+    def zoom(self, key, window, f):
+        """The zoom one page is drawn at (fit_zoom(), band_fit()); set on its WebView2 only when it changes."""
+        f = round(f, 4)
+        if self.zooms.get(key, 1.0) != f and window and set_zoom(window, f):
+            self.zooms[key] = f
+            if key == "panel":  # its devicePixelRatio follows a moment later: read once it has
+                self.panel_zoomed = time.time()
+                threading.Timer(ZOOM_SETTLE, self.events.put, ("scale",)).start()
+
     def scale(self, at=None):
         """The scale of the display a rectangle (x, y, w, h, physical pixels) is on, else of the panel's window: a
         window sized for a display other than the panel's (the strip dragged there, the alert over another window)
@@ -4554,11 +4689,12 @@ class Panel:
         if at:
             x, y, w, h = at
             return monitor_scale(MonitorFromRect(ctypes.byref(wt.RECT(x, y, x + max(w, 1), y + max(h, 1))), 2))
-        return (user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0) * text_scale()
+        return (user32.GetDpiForWindow(self.hwnd) / 96.0 or 1.0) * PAGE_EXTRA
 
     def place(self, dock=None):
         dock = dock or self.opts["dock"]
         x, y, w, h = self.dock.place(dock)
+        self.zoom("panel", self.window, self.dock.zoom(dock))
         if dock == "top":
             self.clip(dock, w)  # shaped before it grows, so the tall window is never seen whole
         put(self.hwnd, 0, x, y, w, h, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
@@ -4581,13 +4717,25 @@ class Panel:
         self.place()
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         self.place_miss = None if (r.left, r.top, r.right - r.left, r.bottom - r.top) == tuple(want) else want
+        self.replaced()
+        return True
+
+    def replaced(self):
+        """After the panel was placed again for a new size or scale: the strip, the reply window and the alert follow,
+        an opened column and the preview close."""
         self.column_off()
         self.view_close()
         self.strip_key = None
         self.update_strip()
         if self.alert_ids:
             self.show_alert()
-        return True
+
+    def on_scale(self):
+        """The page reported a resize: when the scale it is drawn at changed (rescale()), every window is sized for it
+        again."""
+        if self.rescale() and self.visible and not self.dragging:
+            self.place()
+            self.replaced()
 
     def frame(self, dock):
         """pywebview's shadow=True forces DWM's frame on (DWMWA_NCRENDERING_POLICY = enabled): its shadow and
@@ -4607,7 +4755,7 @@ class Panel:
             user32.SetWindowRgn(self.hwnd, None, True)
             self.shade(None)
             return
-        s = self.dock.scale()
+        s = self.dock.page_scale("top")
         if width is None:
             r = wt.RECT()
             user32.GetWindowRect(self.hwnd, ctypes.byref(r))
@@ -4628,8 +4776,8 @@ class Panel:
             return
         if dock != "top" or not self.visible:
             return self.shadow.set(None)
-        _, _, work, _, _ = m = self.dock.monitor()
-        s = monitor_scale(m[0])
+        _, _, work, _, _ = self.dock.monitor()
+        s = self.dock.page_scale("top")
         self.shadow.set((work.left, work.top + int(round(STRIP * s)), work.right - work.left), self.rects, s)
 
     def region(self, rects):
@@ -4664,7 +4812,7 @@ class Panel:
         self.dragging = True
         try:
             button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-            s = self.scale()
+            s = self.scale() * self.zooms.get("panel", 1.0)  # the page's px, zoomed on a narrow top strip
             ox, oy = int(ox * s), int(oy * s)
             shape = self.opts["dock"]
             pt = wt.POINT()
@@ -5809,10 +5957,13 @@ class Panel:
         mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
         GetMonitorInfo(mon, ctypes.byref(mi))
         wa, scale = mi.rcWork, monitor_scale(mon)
-        w, h = int(round(ALERT_W * scale)), int(round(h_css * scale))
         # below the top strip when the panel is docked there, so it covers none of its tabs
-        gap = 24 + (STRIP if self.opts["dock"] == "top" and self.visible else 0)
-        x, y = wa.left + (wa.right - wa.left - w) // 2, wa.top + int(gap * scale)
+        gap = int((24 + (STRIP if self.opts["dock"] == "top" and self.visible else 0)) * scale)
+        zoom = fit_zoom(scale, (ALERT_W, h_css), (wa.right - wa.left, wa.bottom - wa.top - gap))
+        self.zoom("alert", self.alert, zoom)  # drawn smaller only when the screen is too small for it
+        scale *= zoom
+        w, h = int(round(ALERT_W * scale)), int(round(h_css * scale))
+        x, y = wa.left + (wa.right - wa.left - w) // 2, wa.top + gap
         rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, int(32 * scale), int(32 * scale))
         user32.SetWindowRgn(self.alert_hwnd, rgn, True)
         # HWND_TOPMOST, SWP_NOACTIVATE: over everything, the keyboard stays where it was. Shown by ShowWindow,
@@ -5943,7 +6094,7 @@ class Panel:
         wa = self.work_area()
         right, top = wa.right, wa.top
         if self.opts["dock"] == "top":
-            top += int(round(STRIP * s))
+            top += int(round(STRIP * s * self.zooms.get("panel", 1.0)))
         else:
             r = wt.RECT()
             user32.GetWindowRect(self.hwnd, ctypes.byref(r))
@@ -5957,14 +6108,16 @@ class Panel:
         return max(SHOT_MIN, self.head_h - 2 * SHOT_PAD) if head and self.head_h else SHOT_H
 
     def strip_rect(self, n, head=False, anchor=None):
-        """Screen pixels (x, y, w, h) of a strip of n screenshots (None with none), and how many columns they take.
-        It grows left from its top-right corner (anchor, else strip_anchor()) and wraps into rows below. With head (a
-        session is open) the reply window stands flush with the screen's left edge, its top on the strip's:
-        self.reply_box = (x, y, w) in screen pixels (None without a head or room), laid out by band_layout(). Only
-        asked while the panel shows: the strip is hidden with it. Sized for the scale of the display its corner is on."""
+        """Screen pixels (x, y, w, h) of a strip of n screenshots (None with none), how many columns they take, and the
+        zoom both pages are drawn at (band_fit(): 1 unless the room is too short for them). It grows left from its
+        top-right corner (anchor, else strip_anchor()) and wraps into rows below. With head (a session is open) the
+        reply window stands flush with the screen's left edge, its top on the strip's: self.reply_box = (x, y, w,
+        zoom) in screen pixels (None without a head or room), laid out by band_layout(). Only asked while the panel
+        shows: the strip is hidden with it. Sized for the scale of the display its corner is on."""
         right, top, wa = anchor or self.strip_anchor()
         s = self.scale((right - 1, top, 1, 1))
-        room = (right - wa.left) / s  # logical pixels from its right end to the left edge
+        zoom, room = band_fit((right - wa.left) / s, n, head, self.reply_want[0])  # logical px to the left edge
+        s *= zoom
         cols, rows, sw, rw = band_layout(room, n, head, self.reply_want[0])
         rect = None
         if n:
@@ -5975,8 +6128,8 @@ class Panel:
             rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(y, wb.bottom - h)), w, h)
         self.reply_box = None  # (anchor: the reply window's box at that corner, for home_rects())
         if head and rw > 0:
-            self.reply_box = (wa.left, rect[1] if rect else max(wa.top, top), int(math.ceil(rw * s)))
-        return rect, cols
+            self.reply_box = (wa.left, rect[1] if rect else max(wa.top, top), int(math.ceil(rw * s)), zoom)
+        return rect, cols, zoom
 
     def update_strip(self):
         """Draws the strip again when what it shows or where it sits has changed; hides it when it is closed (its x,
@@ -6007,9 +6160,9 @@ class Panel:
             i["num"] = counts[i["pin"]]
             i["title"], i["when"] = shot_label(i["path"])  # in the key: "14:32" becomes "yesterday 14:32" at midnight
         self.reply_box = None
-        rect, cols = self.strip_rect(len(items), bool(head)) if items or head else (None, 0)
+        rect, cols, zoom = self.strip_rect(len(items), bool(head)) if items or head else (None, 0, 1.0)
         ch = self.card_h(bool(head))
-        key = (json.dumps(items), rect, cols, ch)
+        key = (json.dumps(items), rect, cols, ch, zoom)
         self.push_head(head)
         if key == self.strip_key:
             self.place_reply()
@@ -6029,6 +6182,7 @@ class Panel:
             self.place_reply()
             return
         x, y, w, h = rect
+        self.zoom("strip", self.strip, zoom)  # the page drawn smaller when the band had to be (band_fit())
         # no window region: DWM draws its frame round the whole rectangle and ignores a region (see frame())
         # SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW: the owner keeps it above the panel; the keyboard stays put
         put(self.strip_hwnd, 0, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
@@ -6268,15 +6422,16 @@ class Panel:
             self.wake(self.reply_hwnd, False)
             self.reply_shown = True
         place = self.reply_place(box)
+        self.zoom("reply", self.reply, box[3] if len(box) > 3 else 1.0)
         if place != self.reply_now or not user32.IsWindowVisible(self.reply_hwnd):
             self.reply_now = place
             put(self.reply_hwnd, 0, *place, 0x0004 | 0x0010 | 0x0040)
 
     def reply_place(self, box):
-        """(x, y, w, h) in screen pixels of the reply window at box (x, y, w): as tall as reply_height() says there, for
-        the scale of the display it stands on."""
-        x, y, w = box
-        s = self.scale((x, y, w, 1))
+        """(x, y, w, h) in screen pixels of the reply window at box (x, y, w, zoom): as tall as reply_height() says
+        there, for the scale of the display it stands on times the zoom its page is drawn at (strip_rect())."""
+        x, y, w = box[:3]
+        s = self.scale((x, y, w, 1)) * (box[3] if len(box) > 3 else 1.0)
         wa = self.work_area((x, y, w, 1))
         room = (wa.bottom - int(REPLY_BELOW * s) - y) / s
         return x, y, w, int(math.ceil(reply_height(self.reply_h, self.reply_want[1], room, not self.reply_open) * s))
@@ -6296,7 +6451,7 @@ class Panel:
         row of the strip stays as wide. The left edge and the top stay where they are: the window stands flush with
         the screen's left edge, and moves with the strip by its head. Let go, the size it shows is kept."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-        s = self.scale(start)
+        s = self.scale(start) * self.zooms.get("reply", 1.0)  # the page's own px, as its width and height are kept
         w0, h0 = start[2] / s, start[3] / s
         p0, pt = wt.POINT(), wt.POINT()
         user32.GetCursorPos(ctypes.byref(p0))
@@ -6320,7 +6475,7 @@ class Panel:
         kept in claude-plus.local.json, for the sides dragged, and used from then on."""
         if not self.reply_now:
             return
-        s = self.scale(self.reply_now)
+        s = self.scale(self.reply_now) * self.zooms.get("reply", 1.0)
         for side, key, i in (("r", "reply_width", 0), ("b", "reply_height", 1)):
             if side in edge:
                 self.reply_want[i] = max((REPLY_MIN_W, REPLY_MIN_H)[i], int(round(self.reply_now[2 + i] / s)))
@@ -6617,7 +6772,7 @@ class Panel:
         window (when reply) stand at their first place, at the sizes they would have there."""
         keep = self.reply_box
         try:
-            rect, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply, self.strip_anchor(home=True))
+            rect, _, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply, self.strip_anchor(home=True))
             box = self.reply_box
         finally:
             self.reply_box = keep
@@ -6713,6 +6868,12 @@ class Panel:
         if not best:
             return
         f, l, t, r, b = best
+        zoom = fit_zoom(s, (VIEW_MIN_W, None), (r - l, 0))  # its head needs VIEW_MIN_W: drawn smaller when it has not
+        if zoom < 1:
+            s *= zoom
+            head, pad = VIEW_HEAD * s, VIEW_PAD * s
+            f = min((r - l - 2 * pad) / iw, (b - t - head - pad) / ih, 1.0)
+        self.zoom("view", self.view, zoom)
         w = min(max(int(iw * f + 2 * pad), int(VIEW_MIN_W * s)), r - l)
         h = int(ih * f + head + pad)
         x, y = l + (r - l - w) // 2, t + (b - t - h) // 2
@@ -6847,9 +7008,13 @@ class Panel:
             r, pt = wt.RECT(), wt.POINT(0, 0)
             user32.GetWindowRect(self.hwnd, ctypes.byref(r))
             user32.ClientToScreen(self.hwnd, ctypes.byref(pt))
+            y = pt.y + int(round(top * s))  # the card's top, in the panel's page
+            wa = self.work_area((r.left - 1, y, 1, 1))
+            zoom = fit_zoom(s, (COL_W, COL_MIN), (r.left - wa.left, wa.bottom - wa.top))  # smaller only when short of room
+            self.zoom("col", self.col, zoom)
+            s *= zoom
             w = int(round(COL_W * s))
-            x, y = r.left - w, pt.y + int(round(top * s))
-            wa = self.work_area((x, y, w, 1))
+            x = r.left - w
             y = max(wa.top, min(y, wa.bottom - int(round(COL_MIN * s))))  # a card near the bottom: room for a few rows
             h = max(1, min(int(math.ceil(float(need) * s)), wa.bottom - int(round(COL_BELOW * s)) - y))
             if not self.col_shown:
