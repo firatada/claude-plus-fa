@@ -4682,8 +4682,7 @@ class Panel:
                             time.strftime("%H:%M"), e,
                             "The list is from the last good read" if self.sessions else "No read has worked yet",
                             SCAN_EVERY))
-                self.wins = {}  # every scan looks each window up afresh (a tab dragged into another window)
-                self.find_windows()
+                self.find_windows(afresh=True)  # every scan looks each window up afresh (a tab dragged elsewhere)
                 self.background(running())
                 self.feed_shots()
                 self.watch_update()
@@ -5237,8 +5236,12 @@ class Panel:
         that window, over every other ordinary window, without being activated, so the keyboard stays in the
         terminal and the terminal stays over the panel (session window > panel > the rest). Any other window in
         front covers the panel as before (it is not topmost). Never behind a topmost window: that would make the
-        panel topmost too (focus_session sets the window topmost for a moment)."""
+        panel topmost too (focus_session sets the window topmost for a moment). Never while the pointer holds the
+        band up (hover_holds()), whoever calls it (a scan finding the window, its foreground event coming again):
+        the band goes back only once the pointer has left it (hover_back())."""
         if not self.visible or self.dragging or not hwnd or user32.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST
+            return
+        if self.hover_holds():
             return
         flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         user32.SetWindowPos(self.hwnd, hwnd, 0, 0, 0, 0, flags)  # hWndInsertAfter: right below that window
@@ -5354,14 +5357,16 @@ class Panel:
         (the strip, the Reply window, the column, the alert) for HOVER_WAIT, the band goes back right under the window
         that covered it (hover_back()); moving between them keeps it up. A click on the panel or any of its windows
         (self.used: a card clicked, one of its windows in front, which a right-click, a drag or typing in it also
-        makes it) keeps it up, as today; the foreground moving to another window meanwhile leaves the order to
-        Windows. Nothing while the panel is hidden or dragged, nor when nothing covers the window rested on."""
+        makes it) keeps it up, as today; the foreground having moved to another window by the time the pointer has
+        left leaves the order to Windows. While the pointer is on any of the three nothing lowers the band, whatever
+        the window in front does meanwhile (hover_holds()). Nothing while the panel is hidden or dragged, nor when
+        nothing covers the window rested on."""
         h = self.hover
         if not self.visible or self.dragging:
             self.hover = self.hover_from = None
             return
-        if h and (self.used > h["at"] or user32.GetForegroundWindow() != h["fg"]):
-            self.hover = h = None  # used, or the user went on elsewhere: it stays where it is
+        if h and self.used > h["at"]:
+            self.hover = h = None  # used (clicked, typed in): it stays where it is
         where = window_at(pt) if pt else None
         moved, self.hover_pt = pt != self.hover_pt, pt
         if h:
@@ -5370,7 +5375,10 @@ class Panel:
             elif h["left"] is None:
                 h["left"] = now
             elif now - h["left"] >= HOVER_WAIT:
-                self.hover_back()
+                if user32.GetForegroundWindow() != h["fg"]:
+                    self.hover = None  # the user went on to another window meanwhile: the order is Windows'
+                else:
+                    self.hover_back()
             return
         on = where if where and where in self.band() else None
         if on != getattr(self, "hover_on", None):
@@ -5389,10 +5397,12 @@ class Panel:
         return {w for w in (self.hwnd, getattr(self, "strip_hwnd", None), getattr(self, "reply_hwnd", None)) if w}
 
     def hover_holds(self):
-        """The pointer brought the panel up over a window and nothing has ended that yet: keep_under(), stay_over()
-        and a session window's move leave the panel where it is meanwhile."""
+        """The pointer brought the band up over a window and has not left it for HOVER_WAIT yet, nor clicked it:
+        lift() (so keep_under(), stay_over(), a scan finding the terminal, its foreground event coming again) and a
+        session window's move leave the band where it is meanwhile, whatever the window in front does (a busy
+        terminal, a turn ending, the foreground moving): it goes back only by hover_back(), once the pointer left."""
         h = self.hover
-        return bool(h) and self.used <= h["at"] and user32.GetForegroundWindow() == h["fg"]
+        return bool(h) and self.used <= h["at"]
 
     def hover_raise(self, now, on=None):
         """The band (the panel with the strip, the Reply window and the shadow it owns) over every ordinary window,
@@ -5544,13 +5554,15 @@ class Panel:
         links_log("brought forward:" if up else "could not bring forward:", exe,
                   "%.2f s after the Ctrl+click" % (now - click[1]))
 
-    def find_windows(self):
+    def find_windows(self, afresh=False):
         """The window of every open session, looked up once per process and kept: lift() runs inside the hook's
-        callback and must not attach to consoles. A session window already in front when it is first found (just
-        opened from the panel, before Claude Code wrote its session file) gets the panel under it at once."""
+        callback and must not attach to consoles. afresh (each full scan): every window is looked up again (a tab
+        dragged into another window). A session window already in front when it is first found (just opened from the
+        panel, before Claude Code wrote its session file) gets the panel under it at once; one known before this look
+        is not new, afresh or not (a scan that took every window for new lowered the band every SCAN_EVERY)."""
         live = {s["pid"] for s in self.sessions if s["status"] and s.get("pid")}
         before = set(self.wins.values())
-        wins = {p: h for p, h in self.wins.items() if p in live and user32.IsWindow(h)}
+        wins = {} if afresh else {p: h for p, h in self.wins.items() if p in live and user32.IsWindow(h)}
         for pid in live - set(wins):
             h = window_of(pid)
             if h:

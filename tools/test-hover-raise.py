@@ -26,7 +26,7 @@ def take(names, ns, methods=()):
 
 
 METHODS = ("hover_turn", "band", "hover_holds", "hover_raise", "hover_back", "above_panel", "covered", "surface",
-           "keep_under", "covers", "lift", "beneath", "stay_over")
+           "keep_under", "covers", "lift", "beneath", "stay_over", "find_windows")
 ns = take({"HOVER_WAIT", "HOVER_EVERY", "LIFT_AGAIN"}, {"ctypes": ctypes}, METHODS)
 WAIT = ns["HOVER_WAIT"]
 
@@ -456,7 +456,83 @@ class ReplyAndStrip(unittest.TestCase):
         self.assertEqual(u.z[0], REPLY)
 
 
+class BusyTerminal(unittest.TestCase):
+    """The band up under a resting pointer over the session terminal in front, while that terminal is busy (Claude
+    Code writing, its title spinning, a turn ending): nothing re-asserting the order lowers it while the pointer rests
+    on any of the three; it goes back only once the pointer has left them for HOVER_WAIT without a click. Measured
+    before the fix (tools/hover-terminal-trial.py): the 15 s full scan's find_windows() took the terminal in front
+    for a newly found window and lift()ed the band under it, 2.8 s after the raise."""
+
+    def setUp(self):
+        self.u = User32([TERM, REPLY, STRIP, PANEL, BROWSER, BACK], fg=TERM)
+        self.p = panel(self.u, sessions=[{"status": "busy", "pid": 1}], paste_windows=[TERM])
+        ns.update(window_of=lambda pid: {1: TERM, 2: BROWSER}.get(pid), save_paste_windows=lambda w: None)
+        self.t = walk(self.p, [(OFF, 0.1)] + jiggle(ON_REPLY))
+        self.assertTrue(self.up())
+
+    def up(self):
+        return self.u.z.index(REPLY) < self.u.z.index(TERM)
+
+    def test_lift_waits_while_the_pointer_rests(self):
+        self.p.lift(TERM)  # any caller: a scan, the foreground event coming again
+        self.assertTrue(self.up())
+
+    def test_a_full_scan_does_not_lower_it(self):
+        self.p.find_windows(afresh=True)
+        self.assertTrue(self.up())
+
+    def test_a_full_scan_does_not_take_a_known_window_for_new(self):
+        walk(self.p, [(OFF, 1.0)], self.t)  # back under the terminal; then the band raised by a click, say
+        self.p.surface()
+        n = len(self.u.calls)
+        self.p.find_windows(afresh=True)
+        self.assertEqual(self.u.calls[n:], [])  # keep_under() is what puts it back, and only when the terminal is in front
+
+    def test_a_window_found_in_front_for_the_first_time_still_gets_the_panel_under_it(self):
+        walk(self.p, [(OFF, 1.0)], self.t)
+        self.p.wins = {}
+        self.p.surface()
+        self.p.find_windows()
+        self.assertEqual(self.u.z[0], TERM)
+
+    def test_the_foreground_moving_meanwhile_does_not_lower_it(self):
+        self.u.fg = BROWSER  # a moment elsewhere (a notification, a hook's window), then the terminal again
+        t = walk(self.p, jiggle(ON_REPLY), self.t)
+        self.u.fg = TERM
+        walk(self.p, [(ON_REPLY, 0.2)], t)
+        self.assertFalse(self.p.keep_under(TERM))
+        self.p.stay_over(TERM)
+        self.assertTrue(self.up())
+
+    def test_ten_seconds_still_with_the_order_reasserted_every_turn(self):
+        t = self.t
+        for _ in range(50):  # 10 s in 0.2 s poll turns, the pointer not moving
+            t = walk(self.p, [(ON_REPLY, 0.2)], t)
+            self.p.keep_under(TERM)
+            self.p.lift(TERM)
+            self.p.find_windows(afresh=True)
+            self.assertTrue(self.up(), t)
+        t = walk(self.p, [(OFF, WAIT - 0.1)], t)
+        self.assertTrue(self.up())  # not before HOVER_WAIT away
+        walk(self.p, [(OFF, 0.2)], t)
+        self.assertEqual(self.u.z[:2], [TERM, REPLY])  # back right under the terminal
+
+    def test_leaving_after_the_foreground_moved_leaves_the_order_to_windows(self):
+        self.u.fg = BROWSER
+        self.u.z.remove(BROWSER)
+        self.u.z.insert(0, BROWSER)
+        z = list(self.u.z)
+        walk(self.p, [(OFF, 1.0)], self.t)
+        self.assertEqual(self.u.z, z)
+        self.assertIsNone(self.p.hover)
+
+
 class Wiring(unittest.TestCase):
+    def test_scan_does_not_empty_the_windows_first(self):
+        scan = SRC[SRC.index("if now - self.last_scan > SCAN_EVERY:"):SRC.index("self.background(running())")]
+        self.assertIn("self.find_windows(afresh=True)", scan)
+        self.assertNotIn("self.wins = {}", scan)
+
     def test_main_starts_the_watch(self):
         self.assertIn("threading.Thread(target=self.watch_hover, daemon=True).start()", SRC)
 

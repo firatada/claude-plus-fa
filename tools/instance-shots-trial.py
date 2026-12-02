@@ -107,8 +107,9 @@ def main():
         shutil.rmtree(base, ignore_errors=True)
 
 
-def run(args, out, base, act=None, reply=None):
-    """act(panel, ns), if given, runs in place of the captures; the instance quits once it returns."""
+def run(args, out, base, act=None, reply=None, keep=(), setup=None):
+    """act(panel, ns), if given, runs in place of the captures; the instance quits once it returns. keep: names of
+    the stubbed methods left real (a trial of keep_under()); setup(ns), if given, runs before the panel is made."""
     home = made_up_profile(base, reply)
     tmp = os.path.join(base, "tmp")
     os.makedirs(tmp)
@@ -139,7 +140,7 @@ def run(args, out, base, act=None, reply=None):
     P = ns["Panel"]
     for name in ("follow_front", "follow_links", "watch_clicks", "watch_status", "watch_paste", "show_terminals",
                  "keep_under", "hide_off_taskbar", "check_keepalive", "watch_update", "check_alerts"):
-        if hasattr(P, name):
+        if hasattr(P, name) and name not in keep:
             setattr(P, name, lambda self, *a, **k: None)
     if hasattr(P, "follow_terminal"):
         P.follow_terminal = lambda self, *a, **k: False
@@ -148,6 +149,8 @@ def run(args, out, base, act=None, reply=None):
     ns["load_voice"] = lambda: None
     ns["wsl_roots"] = lambda: []
     ns["Edge"].__init__ = lambda self, hwnd, screen=None: setattr(self, "screen", screen)
+    if setup:
+        setup(ns)
     panel = P()
 
     def shoot():
