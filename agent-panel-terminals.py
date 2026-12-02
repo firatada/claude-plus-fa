@@ -32,8 +32,9 @@ def load(path=FILE):
         return []
 
 
-def save(entries, path=FILE):
-    """Written whole and swapped in (a watchdog may read it at any moment); no file when nothing is hidden."""
+def save(entries, path=FILE, handover=False):
+    """Written whole and swapped in (a watchdog may read it at any moment); no file when nothing is hidden.
+    handover: the panel quits for an update and the next panel takes them on (watch(), handed_over())."""
     if not entries:
         try:
             os.remove(path)
@@ -43,8 +44,19 @@ def save(entries, path=FILE):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"windows": [[h, p] for h, p in entries]}, f)
+        json.dump(dict({"windows": [[h, p] for h, p in entries]}, **({"handover": True} if handover else {})), f)
     os.replace(tmp, path)
+
+
+def handed_over(path=FILE):
+    """The windows when the record is a hand-over (the panel quit for an update), else None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            if not json.load(f).get("handover"):
+                return None
+    except (OSError, ValueError, AttributeError):
+        return None
+    return load(path)
 
 
 def owner(hwnd, u=user32):
@@ -66,14 +78,37 @@ def restore(path=FILE, u=user32):
     return back
 
 
-def watch(panel_pid, path=FILE):
-    """Waits until the panel's process ends, then restore(). A panel already gone: restore() at once."""
+MUTEX = "Local\\claude-plus-fa-agent-panel"  # the panel's single-instance mutex
+HANDOVER_WAIT = 180  # seconds a hand-over waits for the next panel before the windows are shown after all
+
+
+def panel_up(mutex=MUTEX):
+    h = kernel32.OpenMutexW(0x00100000, False, mutex)  # SYNCHRONIZE
+    if h:
+        kernel32.CloseHandle(h)
+        return True
+    return False
+
+
+def watch(panel_pid, path=FILE, mutex=MUTEX, wait=HANDOVER_WAIT, up=panel_up, sleep=None):
+    """Waits until the panel's process ends, then restore(). A panel already gone: restore() at once. When the record
+    is a hand-over (the panel quit for an update), the windows stay hidden while the next panel comes up (it takes
+    them on); none within `wait` seconds: restore() after all."""
     h = kernel32.OpenProcess(0x00100000, False, int(panel_pid))  # SYNCHRONIZE
     if h:
         kernel32.WaitForSingleObject(h, 0xFFFFFFFF)  # INFINITE
         kernel32.CloseHandle(h)
+    if handed_over(path) is not None:
+        import time
+        until = time.time() + wait
+        while time.time() < until:
+            if up(mutex):
+                return 0
+            (sleep or time.sleep)(0.5)
     return restore(path)
 
 
+kernel32.OpenMutexW.restype = wt.HANDLE
+
 if __name__ == "__main__":
-    watch(int(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else FILE)
+    watch(int(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else FILE, sys.argv[3] if len(sys.argv) > 3 else MUTEX)

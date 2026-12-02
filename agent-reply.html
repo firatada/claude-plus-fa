@@ -1487,6 +1487,11 @@ function spaceStep(t, ev) {
     clearTimeout(holdTimer);
     holdTimer = setTimeout(() => { if (spaceBox === t) spaceStep(t, {type: "timer"}); }, HOLD_MS);
   }
+  if (r.act === "warm" && noTakes) {  // an update is about to restart Field Agents: no take would survive it
+    spaceSt = null; spaceBox = null; clearTimeout(holdTimer);
+    vline(t, "note", "Field Agents is restarting for an update. Hold Space again once it is back.");
+    return;
+  }
   if (r.act === "warm") { vline(t, "warm", "Keep holding…"); voiceAsk = askHold(); }
   if (r.act === "cold") {
     vline(t, "");
@@ -2548,6 +2553,46 @@ function apply() {
     mark();
     count();
   }
+  restoreNow();
+}
+
+// ---------- kept across an update's restart (agent-panel.pyw save_restore()) ----------
+// snapshot(): the session drawn, the pin chosen, the scroll, and every open answer box (empty ones too) with its text
+// (pictures and files as their tokens), its caret and whether it had the keyboard. restore(): the same, once that
+// session is drawn again; a box whose block is gone is skipped. A text the draft already holds is not typed again.
+let pendingRestore = null, noTakes = false;
+function snapshot() {
+  const act = document.activeElement;
+  const boxes = [...document.querySelectorAll("#replies .ansrow, #whole.made:not([hidden])")].map(r => {
+    const t = r.firstChild, s = selOf(t);
+    return {key: r.dataset.for, area: r.classList.contains("area"), whole: r.id === "whole", value: t.value,
+            sel: [s[0], s[1]], focus: t === act};
+  });
+  return {sid: shownSid, view, scroll: $("body").scrollTop, boxes};
+}
+function restoreNow() {
+  const r = pendingRestore;
+  if (!r || !S || S.sid !== r.sid || holding()) return;
+  pendingRestore = null;
+  if (r.view && view !== r.view && (S.pins || []).some(p => p.id === r.view)) { view = r.view; shownKey = null; apply(); }
+  for (const b of r.boxes || []) {
+    let t = null;
+    if (b.whole) t = $("whole").dataset.for === b.key ? $("whole").firstChild : null;
+    else if (b.area) t = openAreaBox(b.key, undefined, false);
+    else {
+      const p = $("replies").querySelector(`.para[data-key="${CSS.escape(b.key)}"]`);
+      if (p) t = openBox(p, undefined, false);
+    }
+    if (!t) continue;
+    if (typeof b.value === "string" && b.value !== t.value) { t.value = b.value; changed(t); }
+    if (b.focus) t.focus();  // first: a caret is drawn only in the box that has the keyboard (setSel())
+    if (b.sel) setSel(t, b.sel[0], b.sel[1]);
+  }
+  labelChips();
+  count();
+  size();
+  const top = +r.scroll || 0;
+  requestAnimationFrame(() => { $("body").scrollTop = top; });
 }
 window.reply = {
   // state: {sid, name, replies: [{id, when, text}], answers: {key: {text, passage}}, selections: [{n, text}], note,
@@ -2569,6 +2614,12 @@ window.reply = {
     heldHead = null;
     return drawHead(h);
   },
+  snapshot: () => JSON.stringify(snapshot()),
+  restore(snap) { pendingRestore = snap; if (S) restoreNow(); },
+  // whether a dictation take is under way (Space held, or its words still being transcribed): an update waits for it
+  dictating: () => !!rec || busy.size > 0 || !!spaceBox,
+  // an update is about to restart Field Agents: a new hold of Space starts no take until it is back
+  updating(on) { noTakes = !!on; },
 };
 function drawHead(h) {
   $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span><span class="sub"><span class="dot ${t.dot}" aria-hidden="true"></span>${t.when ? `<span class="at">${esc(t.when)}</span>` : ""}</span></button>`).join("");

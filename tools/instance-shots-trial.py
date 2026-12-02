@@ -3,7 +3,8 @@
 # keeps running), a throwaway profile in %TEMP% (USERPROFILE, HOME, LOCALAPPDATA, TEMP) with two made-up sessions
 # (one open: this process's pid) and three made-up screenshots, and every window it makes cloaked by DWM
 # (DWMWA_CLOAK) before it first shows: never seen, never in front, still drawn, so PrintWindow captures it. No tray,
-# hotkey, paste key, foreground or link hooks, tidy, status fetch, AppBar, WSL, voice host or keeper threads.
+# hotkey, paste key, foreground or link hooks, tidy, status fetch, release check, AppBar, WSL, voice host or keeper
+# threads.
 #   python tools/instance-shots-trial.py OUT [--dsf X] [--dock right|top] [--pyw PATH]
 # OUT gets panel.png, strip.png, reply.png (whichever showed) and rects.json (each window's rectangle, each page's
 # devicePixelRatio, inner and scroll size, the measured page scale and the zooms when the code has them).
@@ -138,7 +139,8 @@ def run(args, out, base, act=None, reply=None):
     exec(compile(src, args.pyw, "exec"), ns)
     P = ns["Panel"]
     for name in ("follow_front", "follow_links", "watch_clicks", "watch_status", "watch_paste", "show_terminals",
-                 "keep_under", "hide_off_taskbar", "check_keepalive", "watch_update", "check_alerts"):
+                 "keep_under", "hide_off_taskbar", "check_keepalive", "watch_update", "check_alerts",
+                 "watch_releases"):  # never asks GitHub; a trial writes updates.json itself
         if hasattr(P, name):
             setattr(P, name, lambda self, *a, **k: None)
     if hasattr(P, "follow_terminal"):

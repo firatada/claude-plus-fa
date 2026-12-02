@@ -78,15 +78,19 @@ Ask Claude Code:
 Install claude-plus-fa from github.com/firatada/claude-plus-fa.
 ```
 
-Or download the ZIP from this page, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session. To update, double-click `install.cmd` again.
+Or download the ZIP from this page, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session.
 
 To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your own hooks, `claude-plus.local.json` and your screenshots stay.
+
+### Updates
+
+When a new version is out, we say so in one line in Field Agents. Click **Update** and we download it from this page, install it and reopen Field Agents as you left it; your sessions keep running. If the install fails, we put your version back. We check GitHub once a day and send nothing about you; `"updates": false` in `claude-plus.local.json` turns the check off.
 
 ## More
 
 - `glm` runs Claude Code on GLM by hand, with your usual sessions: `glm`, or `glm --resume <session>`.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
-- Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`.
+- Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`, `"updates": false`.
 - Open or hide Field Agents with `Ctrl+Alt+C`, its tray icon or its desktop icon.
 - A window covering part of Field Agents, the screenshot strip or the Reply window? Rest the pointer on the part you can see and we bring all three to the front, while your typing stays in the window you were in; move away without clicking and we put them back under that window.
 - Rename a session from its card's right-click menu: we type `/rename` for you, or write the name into a closed session.

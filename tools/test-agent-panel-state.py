@@ -362,6 +362,7 @@ class HeadlessShown(unittest.TestCase):
             turn_start = lambda self, s, turns: None
             bg_start = lambda self, s, seen: None
             keeping = lambda self: False
+            update_view = lambda self, now=None: None  # the update line: tools/test-updates.py
         self.p = P()
         self.p.sessions, self.p.kept = self.sessions, {}
 

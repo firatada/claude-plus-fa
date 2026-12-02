@@ -11,6 +11,7 @@ Add-ons for Claude Code on Windows, so a session and its context are never lost.
 7. Prompt recall: the status line's second line shows your last prompt, so you never scroll up to find it.
 8. Field Agents (the panel; called Agent Panel before): every session on the PC in a list docked to the right edge; a click resumes it in its own folder; resting the pointer on a card opens it with what runs in its background, grouped under the prompt you typed that started each piece; right-click hides, closes or deletes one.
 9. Reply to passages: select part of Claude's answer, type `: your answer`, press Enter; the selection goes with the prompt as the passage being replied to. Several selections are numbered in the screenshot strip, and `:1 yes :3 no` answers each by number in one prompt.
+10. In-app updates: Field Agents shows one line when a newer GitHub release is out; Update installs it, rolls back on failure, and reopens the panel as it was. Releases: `tools/release.py`.
 
 Install or reinstall: double-click `install.cmd` (or `python install.py`). Remove: `uninstall.cmd`. Both are safe to rerun.
 

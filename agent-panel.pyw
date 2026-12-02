@@ -403,6 +403,62 @@ def load_reply():
         return None
 
 
+# ---------- claude-plus-fa's own update (agent-panel-update.py) ----------
+# GitHub is asked for the latest release at start and once a day, never more than once an hour, nothing about the user
+# sent; a newer one shows one quiet line in the panel (update_view()). Update downloads it, checks it, saves what the
+# user has open (save_restore()) and hands over to the updater, which runs the release's install.py; the new panel
+# restores what was saved. "updates": false in claude-plus.local.json turns the check off.
+UPDATE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-update.py")
+UPD_DIR = os.path.join(STATE_DIR, "updates")             # the download, the unpacked release, the copies, progress.json
+UPD_STATE = os.path.join(STATE_DIR, "updates.json")      # {checked, latest: {version, notes, url} or null, later}
+UPD_LOG = os.path.join(STATE_DIR, "updates.log")         # each check, step and failure; never anything of the user's
+RESTORE_FILE = os.path.join(STATE_DIR, "restore.json")   # what the user had open, saved before the restart
+RESTORE_MAX = 900      # seconds: a restore.json older than this is not applied (a restart long after a failed update)
+RESTORE_WAIT = 60      # seconds after start a part of it (the reply window's, the preview's) may wait for its window
+UPD_LOOK = 60          # seconds between looks whether a check is due (agent-panel-update.py check_due())
+CLOSED_BY_PRESS = 3    # seconds: the preview a press closed this shortly before Update counts as open (the press was it)
+
+
+def load_updates():
+    """agent-panel-update.py as a module; None when it is missing or fails to load (then no check, no line)."""
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_update", UPDATE_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        upd_log("could not load agent-panel-update.py:", repr(e))
+        return None
+
+
+def updates_on():
+    """The check for a newer release: on unless claude-plus.local.json says "updates": false (read at every look)."""
+    return local("updates") is not False
+
+
+def upd_log(*a):
+    append_log(UPD_LOG, *a)
+
+
+def load_restore(now=None):
+    """restore.json, written by the panel an update replaced (save_restore()), when it is recent; deleted as it is
+    read, so it is applied once. None otherwise."""
+    try:
+        with open(RESTORE_FILE, encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        os.remove(RESTORE_FILE)
+    except OSError:
+        pass
+    now = time.time() if now is None else now
+    if not isinstance(v, dict) or v.get("for") != "update" or not isinstance(v.get("at"), (int, float)) \
+            or now - v["at"] > RESTORE_MAX:
+        return None
+    return v
+
+
 TERMS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-terminals.py")
 
 
@@ -424,7 +480,8 @@ def start_watchdog():
     crash of the panel does not take it along. None when it could not start."""
     exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     try:
-        return subprocess.Popen([exe if os.path.exists(exe) else sys.executable, TERMS_PY, str(os.getpid())],
+        return subprocess.Popen([exe if os.path.exists(exe) else sys.executable, TERMS_PY, str(os.getpid()),
+                                 os.path.join(STATE_DIR, "hidden-terminals.json"), MUTEX],
                                 creationflags=CREATE_NO_WINDOW, env=clean_env(), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     except OSError:
@@ -625,7 +682,8 @@ if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
 # a second start sets this event (auto-reset) to bring the running panel up
 SHOW_EVENT = kernel32.CreateEventW(None, False, False, "Local\\claude-plus-fa-agent-panel-show")
 # the installer sets this event to ask a running panel to quit and give its screen space back
-QUIT_EVENT = kernel32.CreateEventW(None, True, False, "Local\\claude-plus-fa-agent-panel-quit")
+QUIT_NAME = "Local\\claude-plus-fa-agent-panel-quit"  # also handed to the updater (agent-panel-update.py)
+QUIT_EVENT = kernel32.CreateEventW(None, True, False, QUIT_NAME)
 kernel32.ResetEvent(QUIT_EVENT)
 
 
@@ -3780,8 +3838,16 @@ class Api:
 
     def ready(self):
         self._p.page_ready = True
+        self._p.after_update()
         self._p.push(force=True)
         self._p.events.put("scale")  # a page up later than SCALE_WAIT sizes the windows by its scale now
+
+    def update_now(self):
+        self._p.used = time.time()
+        self._p.update_now()
+
+    def update_later(self):
+        self._p.update_later()
 
     def scaled(self):
         # the page was resized: the scale it is drawn at may have changed (Windows' Text size); read on the poll loop
@@ -4563,6 +4629,20 @@ class Panel:
         self.col = webview.create_window(COL_TITLE, html=chtml, js_api=ColumnApi(self), width=COL_W, height=200,
                                          min_size=(0, 0), frameless=True, easy_drag=False, on_top=True, hidden=True,
                                          focus=False, shadow=False, background_color="#FFFFFF")
+        # claude-plus-fa's own update (agent-panel-update.py): the module and this copy's version; an update under way
+        # ({phase, version, notes, got}); the last one that failed ({version, error, from}); "Updated to" shown since
+        # (version, when); whether this panel is handing over to the updater (it then quits keeping what is open);
+        # the preview last closed (picture, when); what the panel an update replaced had open (restore.json)
+        self.upd_mod = load_updates()
+        self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
+        self.upd_job, self.upd_failed, self.upd_done, self.updating, self.view_closed = None, None, None, False, None
+        self.upd_failed = self.failed_before()
+        self.restoring = load_restore()
+        if self.restoring:
+            pick = self.restoring.get("pick")
+            if isinstance(pick, list) and len(pick) == 2 and isinstance(pick[0], str):
+                self.reply_pick = (pick[0], float(pick[1] or 0))
+            upd_log("restoring what v%s had open" % self.restoring.get("from"))
 
     def run(self):
         quiet_forms()
@@ -4589,15 +4669,19 @@ class Panel:
         while self.rescale() is None and time.time() < until:  # sized by its page's own scale from the first show
             time.sleep(0.05)
         self.place()
-        user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
+        if self.restoring and self.restoring.get("visible") is False:
+            self.visible = False  # hidden before an update restarted it: it stays hidden (Ctrl+Alt+C, the tray)
+        else:
+            user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
         threading.Thread(target=self.follow_front, daemon=True).start()
+        threading.Thread(target=self.watch_releases, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
         threading.Thread(target=self.watch_hover, daemon=True).start()
         threading.Thread(target=hotkey_loop, args=(self.events,), daemon=True).start()
         threading.Thread(target=self.watch_status, daemon=True).start()
         threading.Thread(target=self.watch_paste, daemon=True).start()
-        self.show_terminals()  # any a crashed panel left hidden (its watchdog normally has shown them already)
+        self.take_over_terminals()  # handed over by the panel an update replaced, else shown: a crash left them
         self.shown_again = 0.0
         self.icon = tray(self.events, self.opts, lambda: bool(self.hidden_terms))
         self.shots = load_shots()
@@ -4700,6 +4784,10 @@ class Panel:
             if self.shots and self.shots.version != self.strip_seen:  # a screenshot saved or moved: at once
                 self.strip_seen = self.shots.version
                 self.update_strip()
+            self.restore_parts()  # after an update: the reply window's page and the preview, once each is up
+            if self.upd_done and now - self.upd_done[1] >= self.upd_mod.DONE_SHOWN:
+                self.upd_done = None  # "Updated to v<x>." has been shown long enough
+                self.push()
             # the window in front, read once a turn: the reply window follows a session's terminal coming to the
             # front, and a copy is tied to the tab it was made in
             fg = user32.GetForegroundWindow()
@@ -5231,6 +5319,23 @@ class Panel:
         was, self.hidden_terms = bool(self.hidden_terms), []
         if was and self.icon:
             self.icon.update_menu()
+
+    def take_over_terminals(self):
+        """At start: terminals the panel an update replaced handed over (its record says so) stay off the taskbar and
+        are this panel's now, with a watchdog of its own; any other record is a crash's, and they are shown again."""
+        rec = self.terms.handed_over() if self.terms and hasattr(self.terms, "handed_over") else None
+        if not rec:
+            return self.show_terminals()
+        kept = [(h, p) for h, p in rec if user32.IsWindow(h) and self.terms.owner(h) == p]
+        try:
+            self.terms.save(kept)  # no longer a hand-over: the old watchdog leaves them to this panel
+        except OSError:
+            return self.show_terminals()
+        self.hidden_terms = kept
+        if kept:
+            self.watchdog = start_watchdog()
+            if self.icon:
+                self.icon.update_menu()
 
     def lift(self, hwnd):
         """A session's own window has come to the front: the panel, and with it the shadow it owns, go directly under
@@ -6004,6 +6109,294 @@ class Panel:
             self.repairing = False
             self.last_scan = 0  # the next pass pushes the bottom line at once
         threading.Thread(target=work, daemon=True).start()
+
+    # ----- claude-plus-fa's own update: the check, the line, Update (agent-panel-update.py) -----
+    def failed_before(self):
+        """At start: the last update failed and this copy is the version it went back to (its progress.json says
+        so, not yet dismissed): {version, error, from} for the line; else None."""
+        mod = self.upd_mod
+        if not mod or not self.version:
+            return None
+        p = mod.load_json(os.path.join(UPD_DIR, "progress.json"))
+        if p.get("phase") != "failed" or p.get("seen") or mod.plain(p.get("from")) != self.version:
+            return None
+        return {"version": mod.plain(p.get("version")), "error": p.get("error") or "it did not finish",
+                "from": self.version}
+
+    def watch_releases(self):
+        """Its own thread: asks GitHub for the latest release when check_due() says so (at start unless asked within
+        the hour, then once a day; a failed ask counts), and keeps the answer in updates.json. Failures are logged
+        only. Also sweeps an earlier update's leftovers once."""
+        mod, first = self.upd_mod, True
+        if mod:
+            mod.sweep(UPD_DIR)
+        while mod and self.version:
+            if updates_on():
+                st, now = mod.load_json(UPD_STATE), time.time()
+                if mod.check_due(now, st.get("checked"), not first):
+                    try:
+                        rel = mod.fetch_latest()
+                        st["latest"] = rel
+                        upd_log("checked GitHub: latest release %s, this is v%s" % (
+                            "v" + rel["version"] if rel else "none", self.version))
+                    except Exception as e:
+                        upd_log("check failed:", repr(e)[:300])
+                    st["checked"] = now
+                    try:
+                        mod.save_json(UPD_STATE, st)
+                    except OSError as e:
+                        upd_log("could not save updates.json:", repr(e))
+                    self.push()
+            first = False
+            time.sleep(UPD_LOOK)
+
+    def update_view(self, now=None):
+        """The update line's state for the page (agent-panel.html drawUpd()), or None for no line."""
+        mod = self.upd_mod
+        if not mod or not self.version:
+            return None
+        now = time.time() if now is None else now
+        st = mod.load_json(UPD_STATE)
+        rel = st.get("latest") if isinstance(st.get("latest"), dict) else None
+        notes = (rel or {}).get("notes", "")
+        if self.upd_job:
+            return dict(self.upd_job, **{"from": self.version})
+        if self.upd_done and now - self.upd_done[1] < mod.DONE_SHOWN:
+            v = self.upd_done[0]
+            return {"phase": "done", "version": v, "notes": notes if rel and rel.get("version") == v else ""}
+        if mod.later_on(st, now):
+            return None
+        if self.upd_failed:
+            return dict(self.upd_failed, phase="failed")
+        if rel and updates_on() and mod.newer(rel.get("version"), self.version):
+            return {"phase": "ready", "version": rel["version"], "notes": notes}
+        return None
+
+    def update_later(self):
+        """Later: the line hides for LATER (a failure's line too, which is then dismissed)."""
+        mod = self.upd_mod
+        if not mod:
+            return
+        st = mod.load_json(UPD_STATE)
+        st["later"] = time.time() + mod.LATER
+        try:
+            mod.save_json(UPD_STATE, st)
+        except OSError:
+            pass
+        self.dismiss_failure()
+        self.push()
+
+    def dismiss_failure(self):
+        if self.upd_failed:
+            self.upd_failed = None
+            p = self.upd_mod.load_json(os.path.join(UPD_DIR, "progress.json"))
+            if p.get("phase") == "failed":
+                p["seen"] = True
+                try:
+                    self.upd_mod.save_json(os.path.join(UPD_DIR, "progress.json"), p)
+                except OSError:
+                    pass
+
+    def update_now(self):
+        """Update (or Try Again): the newer release known from the check, downloaded and installed on a thread of
+        its own (update_run()); nothing when one runs already or none is newer."""
+        mod = self.upd_mod
+        if not mod or not self.version or self.upd_job:
+            return
+        rel = mod.load_json(UPD_STATE).get("latest") or {}
+        version = rel.get("version") or (self.upd_failed or {}).get("version")
+        if not mod.newer(version, self.version):
+            return
+        self.dismiss_failure()
+        self.upd_job = {"phase": "download", "version": version, "notes": rel.get("notes", ""), "got": 0}
+        self.upd_started = time.time()
+        upd_log("update to v%s asked (this is v%s)" % (version, self.version))
+        threading.Thread(target=self.update_run, args=(version,), daemon=True).start()
+        self.push()
+
+    def upd_step(self, phase, **more):
+        self.upd_job = dict(self.upd_job or {}, phase=phase, **more)
+        self.push()
+
+    def update_run(self, version):
+        """Update's steps (agent-panel-update.py's top): download, check, wait for a dictation take, save what is
+        open, hand over to the updater and follow its progress until this panel is quit by the install. A step that
+        fails says so in the line and leaves this version running."""
+        mod = self.upd_mod
+        zipped, into = os.path.join(UPD_DIR, "v%s.zip" % version), os.path.join(UPD_DIR, "v%s" % version)
+        step = "download"
+        try:
+            last = [0]
+
+            def got(n):
+                if n - last[0] >= 128 * 1024:
+                    last[0] = n
+                    self.upd_step("download", got=n)
+            mod.download(version, zipped, got)
+            step = "verify"
+            self.upd_step("verify")
+            tree = mod.verify(zipped, version, into)
+            step = "wait"
+            while self.dictating():
+                if self.upd_job.get("phase") != "wait":
+                    upd_log("waiting for a dictation take to finish")
+                    self.upd_step("wait")
+                time.sleep(0.3)
+            step = "save"
+            self.upd_step("save")
+            self.no_takes(True)
+            self.updating = True
+            self.save_restore()
+            step = "install"
+            self.upd_step("install")
+            proc = self.launch_updater(tree, version, into, zipped)
+        except Exception as e:
+            self.updating = False
+            self.no_takes(False)
+            what = str(e) if isinstance(e, mod.Failed) else "something unexpected went wrong at %s (%r)" % (step, e)
+            upd_log("update to v%s failed at %s: %s" % (version, step, what))
+            self.upd_job, self.upd_failed = None, {"version": version, "error": what, "from": self.version}
+            self.push()
+            return
+        self.follow_updater(proc, version)
+
+    def follow_updater(self, proc, version):
+        """Until the install quits this panel: the updater's progress. A failure before that (the copies could not be
+        made) is said in the line; this version keeps running."""
+        mod, path = self.upd_mod, os.path.join(UPD_DIR, "progress.json")
+        while True:
+            time.sleep(0.5)
+            p = mod.load_json(path)
+            if p.get("phase") == "failed" and mod.plain(p.get("version")) == version:
+                self.updating = False
+                self.no_takes(False)
+                upd_log("the updater failed at %s: %s" % (p.get("step"), p.get("error")))
+                self.upd_job, self.upd_failed = None, {"version": version, "error": p.get("error") or "it did not finish",
+                                                       "from": self.version}
+                p["seen"] = True
+                try:
+                    mod.save_json(path, p)
+                except OSError:
+                    pass
+                self.push()
+                return
+            if proc.poll() is not None and p.get("phase") not in ("install", "starting", "done", "failed"):
+                self.updating = False
+                self.no_takes(False)
+                self.upd_job, self.upd_failed = None, {"version": version, "from": self.version,
+                                                       "error": "the updater ended early (exit code %s)" % proc.returncode}
+                upd_log("the updater ended early:", proc.returncode)
+                self.push()
+                return
+
+    def dictating(self):
+        """Whether a dictation take is under way in the reply window (Space held, or its words still coming)."""
+        if not self.reply or not self.reply_ready:
+            return False
+        try:
+            return bool(self.reply.evaluate_js("reply.dictating()"))
+        except Exception:
+            return False
+
+    def no_takes(self, on):
+        """While the update restarts the panel, a new hold of Space starts no take (agent-reply.html)."""
+        if self.reply and self.reply_ready:
+            try:
+                self.reply.evaluate_js("reply.updating(%s)" % json.dumps(bool(on)))
+            except Exception:
+                pass
+
+    def save_restore(self):
+        """What the user has open, for the panel the update starts (load_restore()): whether the panel shows, its
+        search, the reply window's tab (a tab pressed) and its page (the pin shown, the scroll, every open answer box
+        with its text, caret and keyboard), the screenshot open in the preview (the one a press on Update closed too).
+        The rest is kept as it always is: the windows' switches, places and sizes, the fold, pins and drafts in
+        claude-plus.local.json and the state folder."""
+        def page(window, js):
+            try:
+                v = window.evaluate_js(js)
+                return json.loads(v) if isinstance(v, str) else v
+            except Exception:
+                return None
+        view = self.view_at
+        if view is None and self.view_closed and self.view_closed[1] >= getattr(self, "upd_started", 0) - CLOSED_BY_PRESS:
+            view = self.view_closed[0]
+        snap = {"for": "update", "at": time.time(), "from": self.version,
+                "to": (self.upd_job or {}).get("version"), "visible": self.visible,
+                "panel": page(self.window, "app.snapshot()") if self.page_ready else None,
+                "pick": list(self.reply_pick) if self.reply_pick else None,
+                "reply": page(self.reply, "reply.snapshot()") if self.reply and self.reply_ready else None,
+                "view": view}
+        self.upd_mod.save_json(RESTORE_FILE, snap)
+
+    def launch_updater(self, tree, version, into, zipped):
+        """The updater: agent-panel-update.py copied into the update's folder and run from there by pythonw, a
+        process of its own (it outlives this panel), with the job it is to do."""
+        mod = self.upd_mod
+        os.makedirs(UPD_DIR, exist_ok=True)
+        script = os.path.join(UPD_DIR, "run-update.py")
+        shutil.copy2(UPDATE_PY, script)
+        here = os.path.dirname(sys.executable)
+        python = os.path.join(here, "python.exe")
+        pythonw = os.path.join(here, "pythonw.exe")
+        job = {"home": HOME, "tree": tree, "version": version, "from": self.version,
+               "python": python if os.path.exists(python) else sys.executable, "work": UPD_DIR,
+               "mutex": MUTEX, "quit_event": QUIT_NAME, "unpacked": into, "zip": zipped}
+        path = os.path.join(UPD_DIR, "job.json")
+        mod.save_json(path, job)
+        mod.save_json(os.path.join(UPD_DIR, "progress.json"), {"phase": "begin", "version": version,
+                                                                 "from": self.version, "at": time.time()})
+        upd_log("starting the updater for v%s" % version)
+        argv = [pythonw if os.path.exists(pythonw) else sys.executable, script, "run", path]
+        # out of this panel's job object when it may leave it, so ending the panel never ends the updater
+        for flags in (CREATE_NO_WINDOW | 0x01000000 | 0x00000200, CREATE_NO_WINDOW | 0x00000200):
+            try:  # CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP
+                return subprocess.Popen(argv, creationflags=flags, env=clean_env(), stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            except OSError:
+                if not flags & 0x01000000:
+                    raise
+
+    def after_update(self):
+        """The page is up: when an update to this version is being installed, say it runs (the updater then keeps
+        it) and show "Updated to v<x>."; put back the panel page's part of what the old panel had open."""
+        mod = self.upd_mod
+        if mod and self.version:
+            try:
+                if mod.say_started(UPD_DIR, self.version):
+                    self.upd_done = (self.version, time.time())
+                    upd_log("v%s started after the update" % self.version)
+            except OSError as e:
+                upd_log("could not record the start:", repr(e))
+        r = self.restoring
+        if r and r.get("panel"):
+            try:
+                self.window.evaluate_js("app.restore(%s)" % json.dumps(r["panel"]))
+            except Exception:
+                pass
+            r["panel"] = None
+
+    def restore_parts(self):
+        """Each poll turn while restoring: the reply window's page once it is up, the preview once its picture is in
+        the strip; anything still waiting after RESTORE_WAIT is dropped."""
+        r = self.restoring
+        if not r:
+            return
+        if r.get("reply") and self.reply and self.reply_ready:
+            try:
+                self.reply.evaluate_js("reply.restore(%s)" % json.dumps(r["reply"]))
+            except Exception:
+                pass
+            r["reply"] = None
+        if r.get("view") is not None and self.view_ready and self.strip_now \
+                and any(i["at"] == r["view"] for i in self.strip_items):
+            self.view_show(r["view"])
+            r["view"] = None
+        if (not r.get("reply") and r.get("view") is None and not r.get("panel")) \
+                or time.time() - r.get("started", time.time()) > RESTORE_WAIT:
+            self.restoring = None
+        else:
+            r.setdefault("started", time.time())
 
     # ----- the alert: a session waiting for an answer shows over every window, with a knock -----
     def check_alerts(self):
@@ -7097,7 +7490,7 @@ class Panel:
         with self.view_lock:
             if self.view_at is None:
                 return
-            self.view_at = None
+            self.view_closed, self.view_at = (self.view_at, time.time()), None  # save_restore() may count it open
             user32.ShowWindow(self.view_hwnd, 0)  # SW_HIDE
             watch, self.view_watch = self.view_watch, None
         if watch:
@@ -7265,7 +7658,8 @@ class Panel:
                           "seven_day": usage(lim.get("seven_day"), "%a %H:%M")},
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
-               "reply": self.reply_on if self.keeping() and self.reply_mod else None}
+               "reply": self.reply_on if self.keeping() and self.reply_mod else None,
+               "update": self.update_view(now)}
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out
@@ -7502,7 +7896,20 @@ class Panel:
         return err("It did not close in time, so it was not deleted. Try again once its window is gone.")
 
     def quit(self):
-        self.show_terminals()  # every terminal taken off the taskbar is back on it before the panel goes
+        if self.updating:
+            # quit by the update's installer: what the user has open is saved as it is now (save_restore()), and the
+            # terminals taken off the taskbar stay off it for the next panel to take on (take_over_terminals())
+            try:
+                self.save_restore()
+            except Exception as e:
+                upd_log("could not save what is open at quit:", repr(e))
+            if self.hidden_terms and self.terms:
+                try:
+                    self.terms.save(self.hidden_terms, handover=True)
+                except (OSError, TypeError):
+                    self.show_terminals()
+        else:
+            self.show_terminals()  # every terminal taken off the taskbar is back on it before the panel goes
         if getattr(self, "voice", None):
             try:
                 self.voice.stop()  # Ctrl+C twice ends it and its session file; then a forced end of its tree

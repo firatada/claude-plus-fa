@@ -272,6 +272,28 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   animation: rise .16s var(--ease);
 }
 #note:empty { display: none; }
+/* claude-plus-fa's own update: one quiet line above the bottom link (no window, no popup), its actions inline where
+   its sentence ends; What's New opens the release's notes under it, short and scrollable */
+#upd { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
+  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease); }
+#upd[hidden] { display: none; }
+#upd .ut { color: var(--text); }
+#upd.err .ut { color: var(--red); }
+/* the words, then the actions: on one line when both fit, else the actions on a line of their own */
+#upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
+#upd .ua { white-space: nowrap; }
+#upd .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
+#upd .ub:hover { text-decoration: underline; }
+#upd .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+#upd .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
+#upd .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
+#upd.open .notes { grid-template-rows: 1fr; }
+#upd .notes > div { min-height: 0; overflow: hidden; }
+#upd .nb { max-height: 160px; overflow-y: auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+  color: var(--text); overflow-wrap: anywhere; }
+#upd .nb p { margin: 0 0 4px; }
+#upd .nb h4 { margin: 4px 0 2px; font-size: 11px; font-weight: 600; }
+#upd .nb ul { margin: 0 0 4px; padding-left: 16px; }
 #note.err { color: var(--red); border-color: var(--red-tint); }
 /* a standing fact about the whole panel, not a failure of something the reader did */
 #note.warn { color: var(--text); background: var(--amber-tint); border-color: var(--amber-line); }
@@ -521,7 +543,8 @@ body.top #usage { flex: none; margin: 0; padding: 0; border: 0; display: flex; g
 body.top .u { grid-template-columns: auto 28px auto; gap: 6px; height: var(--tab); }
 body.top .u span:last-child { min-width: 0; }
 /* a message about the whole panel, and one about a card, float under the strip */
-body.top #note { position: fixed; top: calc(var(--strip) + 6px); right: 16px; max-width: 420px; margin: 0; }
+body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; box-shadow: var(--shadow-pop); }
 body.top .say { position: fixed; }
 body.top .say::before { display: none; }
 /* the hidden, deleted and headless sessions: a list under the strip, opened by its link */
@@ -601,6 +624,7 @@ body.top #drop.open {
   <div id="pmsg" role="status"></div>
 </section>
 <div id="bottom">
+  <div id="upd" hidden></div>
   <div id="note"></div>
   <div id="foot">
     <button id="footer" type="button" data-tip data-full="Lists the sessions kept out of the main list"></button>
@@ -709,7 +733,7 @@ function tick(now) {
 // reported, at its laid-out place and corner radius, whenever it changes
 let regionKey = "", bridged = false;
 function syncRegion() {
-  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
+  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #upd:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, r].map(Math.round);
   }).concat([...document.querySelectorAll(".say.think i")].map(e => {
@@ -1152,6 +1176,73 @@ function showNote() {
   n.className = m ? m.cls : "";
 }
 function announce(text) { $("live").textContent = ""; requestAnimationFrame(() => { $("live").textContent = text; }); }
+
+// ----- claude-plus-fa's own update (agent-panel.pyw update_view()): one line, its state's words and actions -----
+// state.update: null, or {phase, version, from, notes, got, error}. phase: ready (a newer release), wait (a dictation
+// take first), download, verify, save, install (the updater runs; the panel closes and opens again), done, failed.
+// The wait shows its fixed line alone, no changing lines (waiting.md): the panel around it is still in use.
+let updOpen = false, updKey = "";
+const UPD_TEXT = {
+  ready: u => `Update available: v${u.version}`,
+  wait: u => `Waiting for the dictation to finish before updating to v${u.version}…`,
+  download: u => `Downloading v${u.version} from GitHub…` + (u.got ? ` ${Math.round(u.got / 1024)} KB` : ""),
+  verify: u => `Checking the download of v${u.version}…`,
+  save: () => "Saving what you have open…",
+  install: u => `Installing v${u.version}… Field Agents closes and opens again as you left it.`,
+  done: u => `Updated to v${u.version}.`,
+  failed: u => `Update to v${u.version} failed: ${u.error}. You still have v${u.from}.`,
+};
+const UPD_ACTS = {  // [label, what it does (its tooltip), the api call]
+  notes: u => [updOpen ? "Hide Notes" : "What's New", updOpen ? "Hides the notes of v" + u.version : "Shows what changed in v" + u.version, null],
+  update: u => ["Update", `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it; your sessions keep running`, "update_now"],
+  retry: u => ["Try Again", `Downloads v${u.version} again and installs it`, "update_now"],
+  later: () => ["Later", "Hides this for 24 hours", "update_later"],
+};
+function updNotes(md) {  // the release's notes (markdown) as plain blocks: headings, bullets, paragraphs; nothing runs
+  let html = "", list = false;
+  for (const raw of String(md || "").split(/\r?\n/)) {
+    const line = raw.trim(), item = /^[-*+]\s+(.*)$/.exec(line), head = /^#{1,6}\s+(.*)$/.exec(line);
+    if (item && !list) { html += "<ul>"; list = true; }
+    if (!item && list) { html += "</ul>"; list = false; }
+    const text = t => esc(t.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1"));
+    if (item) html += `<li>${text(item[1])}</li>`;
+    else if (head) html += `<h4>${text(head[1])}</h4>`;
+    else if (line) html += `<p>${text(line)}</p>`;
+  }
+  return (list ? html + "</ul>" : html) || "<p>This release has no notes.</p>";
+}
+function drawUpd() {
+  const u = state.update, el = $("upd");
+  if (!u) { el.hidden = true; updKey = ""; updOpen = false; document.body.style.removeProperty("--updh"); return; }
+  const acts = u.phase === "ready" ? ["notes", "update", "later"] : u.phase === "failed" ? ["retry", "later"]
+    : u.notes ? ["notes"] : [];
+  const key = JSON.stringify([u, updOpen]);
+  if (key === updKey) return;
+  updKey = key;
+  const first = el.hidden;
+  el.hidden = false;
+  el.className = (u.phase === "failed" ? "err" : "") + (updOpen ? " open" : "");
+  if (first) { el.style.animation = "none"; el.offsetWidth; el.style.animation = ""; }
+  const text = UPD_TEXT[u.phase] ? UPD_TEXT[u.phase](u) : "";
+  const buttons = acts.map(a => {
+    const [label, tip] = UPD_ACTS[a](u);
+    return `${a === acts[0] ? "" : `<span class="usep" aria-hidden="true">·</span>`}<button type="button" class="ub" data-a="${a}" data-tip data-full="${esc(tip)}"${a === "notes" ? ` aria-expanded="${updOpen}"` : ""}>${esc(label)}</button>`;
+  }).join("");
+  // the words keep their node while only the actions change, so a screen reader hears a new state once
+  if (!el.firstChild || el.firstChild.className !== "ul") el.innerHTML = `<div class="ul"><span class="ut" role="status"></span><span class="ua"></span></div><div class="notes"><div><div class="nb"></div></div></div>`;
+  if (el.querySelector(".ut").textContent !== text) el.querySelector(".ut").textContent = text;
+  el.querySelector(".ua").innerHTML = buttons;
+  el.querySelector(".nb").innerHTML = u.notes ? updNotes(u.notes) : "";
+  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--updh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+}
+$("upd").addEventListener("click", e => {
+  const b = e.target.closest(".ub");
+  if (!b || !state.update) return;
+  tipHide();
+  if (b.dataset.a === "notes") { updOpen = !updOpen; drawUpd(); if (onTop()) setTimeout(() => drawUpd(), 220); return; }
+  const call = UPD_ACTS[b.dataset.a](state.update)[2];
+  if (call && bridged) api()[call]();
+});
 function sayGone() {
   clearTimeout(sayJob);
   document.querySelectorAll(".say").forEach(e => e.remove());
@@ -2041,8 +2132,11 @@ function placeHide() {
 // say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after
 // starting), under that session's card, else above the bottom link
 const sayLate = (r, sid) => r && say(sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null, r.t, r.err);
-window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
-  say: sayLate };
+window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
+  say: sayLate,
+  // kept across an update's restart (agent-panel.pyw save_restore()): the search typed
+  snapshot: () => JSON.stringify({q: $("q").value}),
+  restore(s) { if (s && typeof s.q === "string" && s.q !== $("q").value) { $("q").value = s.q; $("qx").hidden = !s.q; render(); } } };
 document.body.classList.toggle("top", window.DOCK === "top");
 placeHide();
 render();

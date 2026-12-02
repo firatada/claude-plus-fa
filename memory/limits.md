@@ -1,4 +1,4 @@
-Parent: [`memory.md`](../memory.md) — what claude-plus-fa cannot do or has not been seen doing: the limit fallback, the status dot, update repair, screenshots, the paste key, links, tray, tidy, minimise, terminals off the taskbar, displays and scale; current state.
+Parent: [`memory.md`](../memory.md) — what claude-plus-fa cannot do or has not been seen doing: the limit fallback, the status dot, update repair, screenshots, the paste key, links, tray, tidy, minimise, terminals off the taskbar, displays and scale, the in-app update; current state.
 
 # claude-plus-fa: limits
 
@@ -36,3 +36,4 @@ What is true now; history in [`trials.md`](../trials.md).
 - New session ("+"): the start was tested with a fake `Popen` and the picker with a fake dialog; Windows' real folder picker and a real console were not opened by a test (`trials.md`, 2026-11-27, 2026-12-01). `KEEP_OPEN` and `claude_in()` were run hidden inside Ubuntu, not in a real console; the quick-exit message was seen only in the page fed `app.say()`. A WSL folder is offered only from sessions of a running distro; a picked `\\wsl.localhost\...` folder is checked with `os.path.isdir`, which may start its distro.
 - The Google Drive pause: [`drive-pause.md`](./drive-pause.md) § Limits.
 - The cache warning: [`cache-warning.md`](./cache-warning.md) § Limits.
+- In-app update: not yet run against a real GitHub release (none existed when it was built) nor with the real install.py under the updater; both halves were tested apart (`tools/update-e2e-trial.py` with a local zip and a stand-in installer, install.py as always). Field Agents is gone for the install's copy and start (seconds; the pip step runs before it stops). The restore puts back the reply window's boxes for the session shown at the time only; boxes in other sessions come back as drafts, as always. A release whose install.py fails leaves its `install.log` in `~/.claude/state/agent-panel/updates/` for a day.

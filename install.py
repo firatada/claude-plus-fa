@@ -18,12 +18,15 @@
 #   agent-panel-paste.py -> ~/.claude       (Ctrl+V / Alt+V paste a picture fast in a session's terminal; started by the panel)
 #   agent-panel-terminals.py -> ~/.claude   (the session terminals the panel took off the taskbar, and the watchdog that shows them again)
 #   agent-voice-host.py -> ~/.claude        (Space held in an answer box: Claude Code's own hold-to-talk in a hidden Claude Code)
+#   agent-panel-update.py -> ~/.claude      (the in-app update: the check, the download, the updater; it holds MANIFEST,
+#                                            the list of every file above and where it goes, which this installer reads)
+#   VERSION          -> ~/.claude/claude-plus-fa.version  (the version this copy is)
 #   Field Agents.lnk -> the user's Desktop  (starts the panel, or brings the running one up; replaces Agent Panel.lnk)
 #   settings.json    <- the hook entries and statusLine (backed up first)
 #   z.ai key file    -> ~/.claudex/profiles/glm/.env (created with a placeholder if missing)
 #   Windows Terminal -> "copyOnSelect": true in each settings file, once (copy_on_select.py; the record in
 #                       ~/.claude/state/copy-on-select.json keeps a later reinstall from undoing your choice)
-import ctypes, json, os, shutil, stat, subprocess, sys, time, winreg
+import ctypes, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
@@ -53,19 +56,35 @@ def remove_tree(path):
     shutil.rmtree(path, **({"onexc": again} if sys.version_info >= (3, 12) else {"onerror": again}))
 
 
+def manifest():
+    """agent-panel-update.py's MANIFEST: (source in this folder, destination under the home, "early" or "panel")."""
+    spec = importlib.util.spec_from_file_location("agent_panel_update", os.path.join(HERE, "agent-panel-update.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.MANIFEST
+
+
+def put(when):
+    """Copies every MANIFEST entry of that kind into place (a folder replaced whole) and says what went where."""
+    done = {}
+    for src, dest, kind in manifest():
+        if kind != when:
+            continue
+        to = os.path.join(HOME, *dest.split("/"))
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        if os.path.isdir(os.path.join(HERE, src)):
+            if os.path.exists(to):  # replaced whole, so strips of an earlier mascot do not linger
+                remove_tree(to)
+            shutil.copytree(os.path.join(HERE, src), to)
+        else:
+            shutil.copy2(os.path.join(HERE, src), to)
+        done.setdefault(os.path.dirname(to), []).append(os.path.basename(to))
+    for folder, names in done.items():
+        print("copied  %s -> %s" % (", ".join(names), folder))
+
+
 def copy_files():
-    os.makedirs(BIN, exist_ok=True)
-    os.makedirs(HOOKS, exist_ok=True)
-    shutil.copy2(os.path.join(HERE, "glm.cmd"), BIN)
-    shutil.copy2(os.path.join(HERE, "glm-fallback.py"), HOOKS)
-    shutil.copy2(os.path.join(HERE, "context-guard.py"), HOOKS)
-    shutil.copy2(os.path.join(HERE, "prompt-recall.py"), HOOKS)
-    shutil.copy2(os.path.join(HERE, "quote-reply.py"), HOOKS)
-    shutil.copy2(os.path.join(HERE, "drive-pause.py"), HOOKS)
-    shutil.copy2(os.path.join(HERE, "statusline.py"), CLAUDE_DIR)
-    print("copied  glm.cmd -> %s" % BIN)
-    print("copied  glm-fallback.py, context-guard.py, prompt-recall.py, quote-reply.py, drive-pause.py -> %s" % HOOKS)
-    print("copied  statusline.py -> %s" % CLAUDE_DIR)
+    put("early")  # glm.cmd, the hooks, the status line
 
 
 def ensure_on_path():
@@ -168,25 +187,10 @@ def ensure_key():
 
 
 def install_panel():
-    """Field Agents (the panel): copied, its tray library installed, started now and at every sign-in."""
+    """Field Agents (the panel): its libraries installed, then stopped, copied, started now and at every sign-in. The
+    libraries come first, while the old panel still runs, so the panel is gone only for the copy and the start (the
+    in-app update restarts it this way)."""
     os.makedirs(CLAUDE_DIR, exist_ok=True)
-    stop_panel()
-    remove_old_name()
-    shutil.copy2(os.path.join(HERE, "agent-panel.pyw"), PANEL)
-    shutil.copy2(os.path.join(HERE, "agent-panel.html"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-alert.html"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-shots.html"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-column.html"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-panel-shots.py"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-reply.html"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-reply.py"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-panel-paste.py"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-panel-terminals.py"), CLAUDE_DIR)
-    shutil.copy2(os.path.join(HERE, "agent-voice-host.py"), CLAUDE_DIR)
-    # replaced whole, so strips of an earlier mascot do not linger
-    remove_tree(os.path.join(CLAUDE_DIR, "agent-panel-mascot"))
-    shutil.copytree(os.path.join(HERE, "mascot"), os.path.join(CLAUDE_DIR, "agent-panel-mascot"))
-    print("copied  agent-panel.pyw, agent-panel.html, agent-alert.html, agent-shots.html, agent-column.html, agent-panel-shots.py, agent-reply.html, agent-reply.py, agent-panel-paste.py, agent-panel-terminals.py, agent-voice-host.py and agent-panel-mascot -> %s" % CLAUDE_DIR)
     r = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet", "pywebview", "pystray", "pillow"],
                        capture_output=True, text=True)
     if r.returncode != 0:
@@ -201,12 +205,14 @@ def install_panel():
     print("ok      pywinpty and pyte installed" if r.returncode == 0 else
           "WARNING could not install pywinpty and pyte (%s); dictation in the reply window will not work; double-click install.cmd again to retry"
           % r.stderr.strip()[-200:])
+    stop_panel()
+    remove_old_name()
+    put("panel")  # the panel's files, its update module, VERSION and the mascot folder
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     command = '"%s" "%s"' % (pythonw, PANEL)
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, command)
     print("ok      Field Agents starts at sign-in (HKCU\\%s\\%s)" % (RUN_KEY, RUN_NAME))
-    desktop_shortcut(pythonw)
     # without the markers of a Claude session that may be running this installer: the panel
     # passes its environment to every session it opens, and an inherited
     # CLAUDE_CODE_CHILD_SESSION stops a resumed session from saving its transcript
@@ -214,6 +220,7 @@ def install_panel():
            if not k.upper().startswith(("CLAUDE", "ANTHROPIC"))}
     subprocess.Popen([pythonw, PANEL], creationflags=0x00000008, env=env)  # DETACHED_PROCESS
     print("started Field Agents (the Field Agents desktop icon or Ctrl+Alt+C brings it up; drag its header to the top or the right edge)")
+    desktop_shortcut(pythonw)
 
 
 def desktop():
