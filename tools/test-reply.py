@@ -133,14 +133,24 @@ class Replies(Base):
         self.assertEqual(t.prompt["at"], ar.stamp(ts(3)))
 
     def test_a_pasted_prompt_under_the_new_heading_starts_afresh(self):
-        # the heading changed on 2026-11-29 and again on 2026-12-03 (HEAD); a prompt sent under any of them is the
-        # user's prompt
-        pasted = '\n\n<pasted_content id="a1b2">\n%s\n\n> x\n</pasted_content id="a1b2">\n' % (ar.HEAD % "your reply of 22:39")
-        self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user(pasted, 3))
-        t = ar.Transcript(self.path, typed)
-        self.assertEqual(self.replies(t), [])
-        self.assertTrue(t.prompt["text"].startswith("I read your reply of 22:39 and wrote my answers inside it"))
-        self.assertTrue(t.prompt["text"].endswith("ask me where a decision is still needed. > x"))
+        # the heading changed on 2026-11-29, 2026-12-03 and 2026-12-04 (HEAD); a prompt sent under any of them is
+        # the user's prompt
+        dec03 = ('I read %s and wrote my answers inside it, each under the part it is about (your reply is quoted with '
+                 '"> ", my answers start with "My answer"). Act on my answers; do not repeat your reply. What I left '
+                 'unanswered is neither approved nor rejected: do not act on it, and ask me where a decision is still '
+                 'needed.')
+        for head, end in ((ar.HEAD, "instead of deciding it yourself. > x"),
+                          (dec03, "ask me where a decision is still needed. > x")):
+            with self.subTest(end=end):
+                with open(self.path, "w", encoding="utf-8"):
+                    pass
+                pasted = ('\n\n<pasted_content id="a1b2">\n%s\n\n> x\n</pasted_content id="a1b2">\n'
+                          % (head % "your reply of 22:39"))
+                self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user(pasted, 3))
+                t = ar.Transcript(self.path, typed)
+                self.assertEqual(self.replies(t), [])
+                self.assertTrue(t.prompt["text"].startswith("I read your reply of 22:39 and wrote my answers inside it"))
+                self.assertTrue(t.prompt["text"].endswith(end))
 
     def test_a_pasted_prompt_under_the_2026_11_29_heading_starts_afresh(self):
         old = ('I read your reply of 22:39 and wrote my answers inside it, each under the part it is about (your reply '
@@ -306,8 +316,9 @@ PLAN = ("Here is the plan for the release.\n\n1. **Pricing:** monthly or yearly?
 PLAN_ENDS = [0, 2, 4, 5, 10, 12]  # the last line of each block of PLAN, as the page's blocks() counts them (Markdown)
 PLAN_SENT = (
     'I read your reply of 17:42 and wrote my answers inside it, each under the part it is about (your reply is quoted '
-    'with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply. What I left '
-    'unanswered is neither approved nor rejected: do not act on it, and ask me where a decision is still needed.\n'
+    'with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply. What I did '
+    'not comment on stands as you wrote it; but any question or choice you put to me that I did not answer is still '
+    'open, so ask it again instead of deciding it yourself.\n'
     "\n"
     "> Here is the plan for the release.\n"
     "\n"
@@ -368,9 +379,9 @@ class Sent(unittest.TestCase):
                                ("Last one.", "09:20", [(0, "Last one.", "fine")])])
         self.assertEqual(text, 'I read your 3 replies of 09:05 to 09:20 and wrote my answers inside them, each under the '
                                'part it is about (each reply is quoted with "> " under its own heading, my answers start '
-                               'with "My answer"). Act on my answers; do not repeat your replies. What I left '
-                               'unanswered is neither approved nor rejected: do not act on it, and ask me where '
-                               'decisions are still needed.\n\n'
+                               'with "My answer"). Act on my answers; do not repeat your replies. What I did '
+                               'not comment on stands as you wrote them; but any question or choice you put to me '
+                               'that I did not answer is still open, so ask it again instead of deciding it yourself.\n\n'
                                'Your reply of 09:05, quoted with "> ":\n\n> First reply.\n>\n> Second paragraph.\n\n'
                                'My answer to "Second paragraph.": ok\n\n'
                                'Your reply of 09:10, quoted with "> ":\n\n> Not answered.\n\n'
@@ -2078,8 +2089,8 @@ class AreaAnswerPage(unittest.TestCase):
         self.assertEqual(p.reply_text("s1", self.o["sent"]),
                          'I read your reply and wrote my answers inside it, each under the part it is about (your reply '
                          'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your '
-                         'reply. What I left unanswered is neither approved nor rejected: do not act on it, and ask '
-                         'me where a decision is still needed.\n\n'
+                         'reply. What I did not comment on stands as you wrote it; but any question or choice you put '
+                         'to me that I did not answer is still open, so ask it again instead of deciding it yourself.\n\n'
                          "> Intro.\n>\n> ## 1. İki bölümü kaldırmak\n>\n> 1. Birinci madde\n> 2. İkinci madde\n> 3. Üçüncü madde\n\n"
                          'My answer to "3. Üçüncü madde": Only this one needs a test.\n\n'
                          'My answer to all 4 blocks from "## 1. İki bölümü kaldırmak" down to here, as a whole: Onaylıyorum\n\n'

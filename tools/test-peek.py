@@ -552,6 +552,11 @@ class Pasted(unittest.TestCase):
                        "a decision is still needed.")
         self.assertEqual(self.typed(PASTE_THEN_TYPED.replace("My answers inside your reply of 21:06:", newer)),
                          newer + " > a quoted line Buradan hareketle ne yazabiliriz?")
+        # the heading since 2026-12-04: what was not commented on stands, an unanswered question is still open
+        newest = new + (" What I did not comment on stands as you wrote it; but any question or choice you put to me "
+                        "that I did not answer is still open, so ask it again instead of deciding it yourself.")
+        self.assertEqual(self.typed(PASTE_THEN_TYPED.replace("My answers inside your reply of 21:06:", newest)),
+                         newest + " > a quoted line Buradan hareketle ne yazabiliriz?")
 
     def test_system_lines_are_still_no_prompt(self):
         for t in ("<command-name>/model</command-name>\n<command-message>model</command-message>",
