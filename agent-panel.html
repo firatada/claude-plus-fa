@@ -177,6 +177,13 @@ body.top #find { display: contents; }
 /* open and waiting for you: a still ring in violet (the hero's cap is the same family), so an open card
    reads as alive: neither green (working) nor grey (closed, which alone looks asleep) */
 .dot.idle { background: none; box-shadow: inset 0 0 0 1.5px var(--violet); }
+/* waiting on an outside agent the session started (Codex, a `claude -p` run, Gemini: agent-panel.pyw
+   outside_agents()): three violet dashes turning, apart from the working arc by colour and by shape, in the dot's
+   slot while the session itself is not working, beside the dot when it is (or asks). Its tooltip names the agent and
+   when it started. Under reduced motion the dashes stand still, still a different shape from the still arc */
+.ox { flex: none; width: 10px; height: 10px; margin: 0 -1px; color: var(--violet); }
+.ox[hidden], .dot[hidden] { display: none; }
+.ox svg { display: block; animation: spin 1.6s linear infinite; }
 /* the whole card shows the state: working holds a still green tint and ring for as long as Claude reports
    the session busy or background work it started (subagents, Workflow agents, claude -p runs) still runs; a prompt in it waiting for an answer pulses red, the family's "this needs you", and
    is the only thing that pulses. Background and ring only, so the hover's blue border still shows. */
@@ -545,7 +552,7 @@ body.top #list .name { font-size: 12px; }
 body.top #list .age, body.top #list .arrow, body.top #list .cx, body.top #list .flags { display: none; }
 body.top #list .cw { top: -5px; right: -5px; width: 14px; height: 14px; font-size: 10px; }
 /* the tab's tint and the hero (running, asleep, grey when closed) show the state; the dot stands in only without a hero */
-body.top #list .av:not([hidden]) + .body .dot { display: none; }
+body.top #list .av:not([hidden]) + .body :is(.dot, .ox) { display: none; }
 body.top #list .meta { flex: none; padding-left: 0; gap: 4px; }
 body.top #list .meta .bar { width: 20px; }
 body.top #list .card.sk { display: block; padding: 5px 10px; }
@@ -789,8 +796,9 @@ function headerMascot() {
 // kept out of the main list
 const aside = s => s.hidden || !s.here || s.headless;
 const STATUS = {ask: "A prompt in it waits for your answer", busy: "Working", idle: "Open, waiting for you", "": "Closed"};
-// an open session with child runs or subagents running: the badge on the right of its card
-const delegated = s => !!s.status && !!(s.bg || []).length;
+// an open session with child runs or subagents running (the badge on the right of its card), or waiting on an
+// outside agent it started (the violet dashes at its dot)
+const delegated = s => !!s.status && !!((s.bg || []).length || (s.agents || []).length);
 // the session's own state, which its dot shows: the turning arc means it works itself
 // a session the "+" menu just started (agent-panel.pyw fresh_view()) counts as open from its first moment: its
 // console is coming up, and Claude Code has not shown it yet ("starting")
@@ -820,6 +828,11 @@ function clock(ms) {
 // Background work never makes it say working: that is the badge's ("2 background runs, 3:10")
 const said = (s, st) => s.starting ? "Starting" : st === "busy" && own(s) ? "Working, " + clock(Date.now() - s.turn)
                        : STATUS[st];
+// the outside agents a session waits on: "Waiting on Codex (started 14:02)", several joined with "and"
+function agentsSaid(s) {
+  const a = (s.agents || []).map(x => x.name + " (started " + hm(x.since) + ")");
+  return a.length ? "Waiting on " + (a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0]) : "";
+}
 function bgSaid(s) {
   const n = (s.bg || []).length;
   return n + (n === 1 ? " background run" : " background runs") + (s.bgSince ? ", " + clock(Date.now() - s.bgSince) : "");
@@ -865,10 +878,14 @@ function fill(el, s, q) {
   const av = el.querySelector(".av");
   sprite(av, FIGURE[figureOf(s)]);
   av.classList.toggle("gone", st === "");
-  const d = el.querySelector(".dot");
+  const d = el.querySelector(".dot"), ox = el.querySelector(".ox"), ag = agentsSaid(s);
   d.className = "dot " + st;
   d.dataset.full = said(s, st);
   d.setAttribute("aria-label", d.dataset.full);
+  // an outside agent working: its dashes take the dot's place while the session is only open, sit beside it else
+  d.hidden = !!ag && st === "idle";
+  ox.hidden = !ag;
+  if (ag && ox.dataset.full !== ag) { ox.dataset.full = ag; ox.setAttribute("aria-label", ag); }
   const n = el.querySelector(".name"), nh = hit(s.title, q);
   if (n.dataset.html !== nh) { n.innerHTML = nh; n.dataset.html = nh; }
   // a card in the working group shows how long its turn, or else its background work, has run instead of its
@@ -945,7 +962,8 @@ function cardLabel(s, st) {
   const bg = s.bg || [];
   return [s.title, said(s, st).toLowerCase(), s.path, runSince(s) ? "" : s.age,
     s.ctx == null ? "" : "context " + pct(s.ctx), flagsOf(s),
-    bg.length ? bgSaid(s) : "", s.cache ? cacheSaid(s.cache, true) : ""].filter(Boolean).join(", ");
+    bg.length ? bgSaid(s) : "", agentsSaid(s).toLowerCase(), s.cache ? cacheSaid(s.cache, true) : ""]
+    .filter(Boolean).join(", ");
 }
 // Each second the timers move on, between the 2 s refreshes, by patching their text only, so hover and
 // tooltips survive: the time's place, the dot's words and the badge's. A card's label is left alone while it
@@ -979,7 +997,10 @@ function cardEl(s, old, q) {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.innerHTML = '<span class="mascot av" aria-hidden="true" hidden></span><div class="body">' +
-                   '<div class="t"><span class="dot" role="img"></span><span class="name"></span>' +
+                   '<div class="t"><span class="dot" role="img"></span><span class="ox" role="img" data-tip hidden>' +
+                   '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
+                   'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
+                   '</svg></span><span class="name"></span>' +
                    '<span class="arrow" aria-hidden="true">↗</span><span class="bgw" hidden>' +
                    '<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1a4 4 0 1 1-4 4" fill="none" ' +
                    'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b></b></span>' +
@@ -1617,8 +1638,8 @@ let peekDone = null, px = -1, py = -1;
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse" || (e.clientX === px && e.clientY === py)) return;
   px = e.clientX; py = e.clientY;
-  // the mark has its own tooltip: one thing at a time opens over a card
-  if (e.target.closest && e.target.closest(".cw")) { if (peekCard) peekHide(); return; }
+  // the cache mark and the outside agent's dashes have their own tooltip: one thing at a time opens over a card
+  if (e.target.closest && e.target.closest(".cw, .ox")) { if (peekCard) peekHide(); return; }
   if (peekCard && inZone(e.target)) { clearTimeout(leaveJob); leaveJob = null; return; }
   const c = !menu && !editing && !document.body.classList.contains("dragging") && e.target.closest(".card[data-id]");
   if (c !== peekDone) peekDone = null;

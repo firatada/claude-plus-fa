@@ -2636,6 +2636,135 @@ def child_runs(live, table):
     return out
 
 
+# ---------- outside agents: another agent's CLI an open session started and is waiting on ----------
+# Told by the program alone, never by a command's text: an image name, or the script a node.exe runs. A session
+# hands work to Codex through the codex plugin's companion (`node codex-companion.mjs task ...`, measured
+# 2026-12-03): it starts a shared app-server broker (node) that starts `codex app-server` (bash, sh, node codex.js,
+# codex.exe) and that stays up idle after the task, its parent gone, so only a companion doing work counts, and
+# codex.exe only while its chain still reaches the session. `task --background` runs the work in a detached
+# `task-worker` whose parent has ended: the plugin's job record for it (`--job-id`) names the session it ran for.
+AGENT_IMAGES = {"codex.exe": "Codex", "opencode.exe": "OpenCode", "aider.exe": "Aider"}
+AGENT_SCRIPTS = ((re.compile(r"/codex-companion\.mjs$"), "Codex"), (re.compile(r"/@openai/codex/"), "Codex"),
+                 (re.compile(r"/@google/gemini-cli"), "Gemini"), (re.compile(r"/@qwen-code/"), "Qwen Code"))
+COMPANION_WORK = {"task", "task-worker", "review", "adversarial-review"}  # not status, result, cancel, transfer
+SCRIPT_HOSTS = {"node.exe"}
+CODEX_JOBS = (os.path.join(CLAUDE, "plugins", "data", "*", "state", "*", "jobs"),
+              os.path.join(tempfile.gettempdir(), "codex-companion", "*", "jobs"))
+ntdll = ctypes.windll.ntdll
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
+
+
+def command_line(pid):
+    """A process's command line (NtQueryInformationProcess, ProcessCommandLineInformation 60, Windows 8.1 and later),
+    None when it cannot be read."""
+    h = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        n = wt.ULONG(0)
+        ntdll.NtQueryInformationProcess(wt.HANDLE(h), 60, None, 0, ctypes.byref(n))
+        if not n.value or n.value > 1 << 20:
+            return None
+        buf = ctypes.create_string_buffer(n.value)
+        if ntdll.NtQueryInformationProcess(wt.HANDLE(h), 60, buf, n, ctypes.byref(n)) != 0:
+            return None
+        us = _UNICODE_STRING.from_buffer(buf)
+        return ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def agent_of(name, cmd):
+    """(agent, Codex job id or None) for a process, by its image name or the script node.exe runs; None otherwise."""
+    n = name.lower()
+    if n in AGENT_IMAGES:
+        return AGENT_IMAGES[n], None
+    if n not in SCRIPT_HOSTS or not cmd:
+        return None
+    args = [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', cmd)][1:]
+    i = next((k for k, a in enumerate(args) if not a.startswith("-")), None)
+    if i is None:
+        return None
+    script = args[i].replace("\\", "/").lower()
+    for pat, who in AGENT_SCRIPTS:
+        if pat.search(script):
+            if script.endswith("/codex-companion.mjs"):
+                sub = args[i + 1] if len(args) > i + 1 else ""
+                if sub not in COMPANION_WORK:
+                    return None
+                job = args[args.index("--job-id", i) + 1] if sub == "task-worker" and "--job-id" in args[i:-1] else None
+                return who, job if job and re.fullmatch(r"[\w.-]+", job) else None
+            return who, None
+    return None
+
+
+def job_session(job):
+    """The Claude Code session a detached Codex task-worker runs for, from the codex plugin's job record
+    (<plugin data>/state/<workspace>/jobs/<job id>.json, "sessionId"); None when there is none."""
+    for d in CODEX_JOBS:
+        for f in glob.glob(os.path.join(d, job + ".json")):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    sid = json.load(fh).get("sessionId")
+            except Exception:
+                continue
+            if sid:
+                return sid
+    return None
+
+
+def outside_agents(live, table, runs, cache):
+    """{session id: [{"name", "since", "pid"}]}: the outside agents each open session waits on, one per agent, the
+    oldest start kept. A process counts while it lives and either its chain of parents reaches the session's own
+    process (each parent older than its child, the nearest session winning, as child_runs()) or it is a detached
+    Codex task-worker whose job record names the session. A Claude Code run the session started (`claude -p`,
+    child_runs()) counts as "Claude Code". cache: (pid, parent, name) -> (agent, job, session of the job) or None,
+    so a command line is read once per process."""
+    by_pid = {int(r["pid"]): sid for sid, r in live.items()}
+    out = {}
+
+    def add(sid, who, since, pid):
+        have = out.setdefault(sid, {})
+        if who not in have or since < have[who]["since"]:
+            have[who] = {"name": who, "since": since, "pid": pid}
+    for pid, (ppid, name) in table.items():
+        n = name.lower()
+        if n not in AGENT_IMAGES and n not in SCRIPT_HOSTS:
+            continue
+        key = (pid, ppid, n)
+        if key not in cache:
+            got = agent_of(name, command_line(pid) if n in SCRIPT_HOSTS else None)
+            cache[key] = got and (got[0], got[1], job_session(got[1]) if got[1] else None)
+        got = cache[key]
+        if not got:
+            continue
+        t = t0 = born(pid)
+        if not t:
+            continue
+        cur, sid = pid, None
+        for _ in range(24):
+            up = table.get(cur, (0, ""))[0]
+            bu = born(up) if up else None
+            if not bu or bu > t:
+                break
+            sid = by_pid.get(up)
+            if sid:
+                break
+            cur, t = up, bu
+        sid = sid or (got[2] if got[2] in live else None)
+        if sid and int(live[sid]["pid"]) != pid:
+            add(sid, got[0], (t0 - FT_EPOCH) / 1e7, pid)
+    for key in [k for k in cache if k[0] not in table]:
+        del cache[key]
+    for sid, items in runs.items():
+        for r in items:
+            add(sid, "Claude Code", r["since"], r["pid"])
+    return {sid: sorted(v.values(), key=lambda a: a["since"]) for sid, v in out.items()}
+
+
 QUIET = 30 * 60  # seconds: an agent without "finished" whose transcript, and every agent's under it, has not grown
                  # this long has ended (killed, or its turn interrupted); a tool call of its own lasts at most 10 min
 
@@ -3796,9 +3925,10 @@ def five_hour(lim, now):
 
 def working(s):
     """Whether a session counts as working, the card's own test (agent-panel.html groupOf() == "busy"): open, not
-    asking, and either Claude is mid-turn or background work (child runs, subagents) runs. Waiting for the user,
-    idle and closed do not count."""
-    return bool(s.get("status")) and not s.get("waiting") and (s["status"] == "busy" or bool(s.get("bg")))
+    asking, and either Claude is mid-turn or background work (child runs, subagents, an outside agent) runs.
+    Waiting for the user, idle and closed do not count."""
+    return bool(s.get("status")) and not s.get("waiting") and (
+        s["status"] == "busy" or bool(s.get("bg")) or bool(s.get("agents")))
 
 
 def tray_key(busy=None):
@@ -4812,6 +4942,7 @@ class Panel:
         self.keep_busy = False  # a keep-alive runs now (one at a time)
         self.metas = {}  # subagent meta files read so far: path -> (mtime, running agent or False); see subagents()
         self.live = {}  # the session files of the last live pass, for peek()
+        self.cmds = {}  # (pid, parent, exe) -> outside agent it is, or None; see outside_agents()
         self.peeks = {}  # what peek() read so far, by transcript: last prompts, first prompts, background commands
         with open(HTML, encoding="utf-8") as f:
             html = f.read().replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s;" % json.dumps(self.opts["dock"]), 1)
@@ -5432,10 +5563,16 @@ class Panel:
         process snapshot) and its subagents (from their meta files). Every live pass; closed sessions have none."""
         self.live = live
         try:
-            runs = child_runs(live, procs())
+            table = procs()
+            runs = child_runs(live, table)
         except Exception:
-            runs = {}
+            table, runs = {}, {}
+        try:
+            agents = outside_agents(live, table, runs, self.cmds)
+        except Exception:
+            agents = {}
         for s in self.sessions:
+            s["agents"] = agents.get(s["id"], [])
             run = live.get(s["id"])
             work = list(runs.get(s["id"], []))
             if run:
@@ -7938,7 +8075,7 @@ class Panel:
         creation time, an agent's transcript creation time; see child_runs() and subagents()). None when nothing
         runs. Work without a start of its own falls back as the turn timer does: the first read that saw the
         session's background work stands in."""
-        bg = s.get("bg") or []
+        bg = (s.get("bg") or []) + (s.get("agents") or [])
         if not s["status"] or not bg:
             return None
         first = seen[s["id"]] = self.bg_seen.get(s["id"]) or int(time.time() * 1000)
@@ -7968,6 +8105,8 @@ class Panel:
                              "via": (self.returns.get(s["id"]) or {}).get("via"),
                              "viaOpen": bool((self.returns.get(s["id"]) or {}).get("open")),
                              "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])],
+                             "agents": [{"name": a["name"], "since": int(a["since"] * 1000)}
+                                        for a in s.get("agents", [])] if s["status"] else [],
                              **self.fresh_view(s)}
                             for s in self.sessions if shown(s, now, hours)],
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
