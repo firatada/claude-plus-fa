@@ -23,7 +23,7 @@ def take(names, ns, methods=()):
 
 
 NAMES = {"working", "tray_key", "tray_image", "tray_tip", "usage_image", "resting", "logo_image", "LEVELS", "INK",
-         "contrast", "tray_font", "TASKBAR", "WHITE", "FAINT_BELOW", "five_hour"}
+         "contrast", "tray_digits", "TRAY_DIGITS", "TASKBAR", "WHITE", "FAINT_BELOW", "five_hour"}
 GREEN, GOLD, RED = (0x16, 0xa3, 0x4a), (0xf5, 0xa6, 0x23), (0xe1, 0x1d, 0x48)
 NAVY = (0x0a, 0x1a, 0x40)
 WHITE = (0xff, 0xff, 0xff)
@@ -132,6 +132,38 @@ class Picture(unittest.TestCase):
             self.assertEqual(on_light.getpixel((8, 0))[:3], colour)  # 1 px border in the level colour
             self.assertEqual(on_light.getpixel((8, 1))[:3], WHITE)  # 1 px thick
             self.assertEqual(on_dark.getpixel((8, 0))[:3], WHITE)
+
+    def ink_box(self, im, ink):
+        xs, ys = zip(*[(x, y) for y in range(im.height) for x in range(im.width) if im.getpixel((x, y))[:3] == ink])
+        return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+    def test_pixel_digits_fill_the_tile_crisply(self):
+        # (slot, light taskbar resting) -> the two digits' width and height: 1 px of tile round them, 1 or 2 px between
+        for (size, light), box in {(16, False): (13, 14), (16, True): (11, 12), (20, False): (17, 18),
+                                   (24, False): (22, 22), (32, False): (30, 30)}.items():
+            ns = panel_ns(limits(88), light=light, size=size)
+            im = ns["tray_image"](ns["tray_key"](not light))
+            colours = {p[:3] for p in pixels(im) if p[3] == 255}
+            ink = WHITE if not light else RED
+            inside = im.crop((1, 1, size - 1, size - 1)) if light else im  # the border is in the level colour too
+            self.assertEqual(self.ink_box(inside, ink), box, (size, light))
+            self.assertEqual(colours, {RED, WHITE}, (size, light))  # no blur: tile and ink only
+
+    def test_one_digit_and_the_bang_keep_the_height(self):
+        for pct, text in ((7, "7"), (100, "!")):
+            ns = panel_ns(limits(pct))
+            im = ns["tray_image"](ns["tray_key"](True))
+            ink = WHITE if pct == 100 else NAVY
+            self.assertEqual(self.ink_box(im, ink)[1], 14, text)
+
+    def test_every_set_is_whole_and_distinct(self):
+        ns = panel_ns()
+        for gap, block in ns["TRAY_DIGITS"]:
+            rows = block.strip().splitlines()
+            glyphs = list(zip(*[r.split(" ") for r in rows]))
+            self.assertEqual(len(glyphs), 11)
+            self.assertEqual(len({len(r) for g in glyphs for r in g}), 1)  # one width for every glyph
+            self.assertEqual(len(set(glyphs)), 11)  # no two glyphs alike
 
     def test_head_greyed_and_faded_without_a_figure(self):
         ns = panel_ns({})

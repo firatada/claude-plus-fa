@@ -1051,3 +1051,10 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - The head on a white tile looked like a stray box round it at every size; the grey, faded head kept.
 - The real tray after the reinstall (notification area captured only): the filled green tile (21), since this session was working; the white tile seen only in the renders and the tests. Renders and screenshot deleted.
 - Tests: `tools/test-tray-state.py` 16 (the hollow test replaced; new: digits reach 3:1 on white, the border only on a light taskbar); every other suite without `--windows` passed.
+
+## 2026-12-03 Pixel digits in the tray
+- Asked by the maintainer: the 5h figure as large as the slot allows, two digits no smaller than one, crisp; hand-drawn pixel digits for 16, 20, 24 and 32 px instead of Bahnschrift Bold Condensed squeezed to fit (two digits were 14 x 12 at 16 px with blurred edges, one digit 14 tall; 12 x 11 inside the light taskbar's border).
+- Now at 16 px: each digit 6 x 14, two of them 13 x 14 with a 1 px gap; inside the light taskbar's border 5 x 12, the pair 11 x 12. 20 px: 8 x 18; 24: 10 x 22, gap 2; 32: 14 x 30, gap 2; 28 (175 %): the 5 x 12 set doubled, the tallest whole multiple that fits.
+- Shapes: seven-segment strokes 2 px thick at 16 and 20, 3 at 24, 4 at 32, outer corners cut. The first 7 (top bar and a straight right stem) read as a bracket next to a 1; slanted towards the middle, it reads as a 7. A 3 px stroke at 20 px left 2 px counters and an 8 like a 0; 2 px kept. At 32 px the digits ran over the tile's rounded corners on the dark taskbar; they are now clipped to the tile.
+- Rendered every number 0 to 100 at 16, 20, 24, 28 and 32 px, working and resting, on the dark and the light taskbar, looked at enlarged and at true size: 1/7, 3/8, 5/6, 0/8 distinct at every size.
+- Tests: `tools/test-tray-state.py` 19 (new: the pair's size per slot and no colours beyond tile and ink, one digit and `!` keep the height, every set whole and its glyphs distinct); every other suite without `--windows` passed.
