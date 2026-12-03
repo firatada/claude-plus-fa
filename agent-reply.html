@@ -206,7 +206,11 @@ code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--
   stroke-linejoin: round; flex: none; transition: transform .16s var(--snap); }
 .code.open svg { transform: rotate(90deg); }
 .code .k { font-weight: 600; color: var(--text); }
-.code .first { font: 400 12px "Cascadia Mono", Consolas, monospace; color: var(--faint); white-space: nowrap;
+/* the label and the count keep their one line whatever the code holds: .para's overflow-wrap: anywhere would give
+   them a one-letter min-content, and a long first line (its full width as .first's basis) squeezed them down to it,
+   drawn letter by letter down over the code (2026-12-04); the first line takes only the room left */
+.code > button > span:not(.first) { flex: none; white-space: nowrap; }
+.code .first { flex: 1 1 0; font: 400 12px "Cascadia Mono", Consolas, monospace; color: var(--faint); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .code.open .first { visibility: hidden; }
 .code pre { display: none; margin: 0; padding: 0 12px 10px 34px; font: 400 12px/18px "Cascadia Mono", Consolas, monospace;

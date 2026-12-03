@@ -2631,6 +2631,126 @@ class CodeAnswerPywebviewPage(CodeAnswerPage):
         cls.o = page_run(CODE_ANSWER_TEST, budget=6000, pywebview=True)
 
 
+# A code block of one very long line (with spaces, and with none) beside a short two-line one, at the reply window's
+# own width (REPLY_W 820): every head measured open and folded, then a click and a drag on the long block's code.
+LONG_CODE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+const errs = [];
+addEventListener("error", e => errs.push(e.message));
+(async () => {
+  const words = "I read your reply of 22:57 and wrote my answers inside it, each under the part it is about (your reply " +
+    "is quoted, my answers are not). Read every answer as said about the quoted text right above it; a part I did not " +
+    "comment on stands as written, and a question I did not answer is still open, so ask it again if you need it.";
+  const solid = "x".repeat(330);
+  const R = "Before.\n\n```\n" + words + "\n```\n\n```\n" + solid + "\n```\n\n```powershell\nGet-ChildItem\nSort-Object\n```\n\nAfter.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(80);
+  const r = el => el.getBoundingClientRect();
+  const mid = q => (q.top + q.bottom) / 2;
+  const codes = [...document.querySelectorAll("#replies .para.code")];
+  const box = r(document.getElementById("replies"));
+  const head = c => {
+    const b = c.querySelector(":scope > button"), [k, n] = b.querySelectorAll("span:not(.first)"), f = b.querySelector(".first");
+    const pre = c.querySelector("pre"), sv = b.querySelector("svg"), qb = r(b), qk = r(k), qn = r(n), qp = r(pre), qf = r(f);
+    const open = c.classList.contains("open");
+    return {label: k.textContent, count: n.textContent, kh: qk.height, nh: qn.height, kw: qk.width, nw: qn.width,
+      bh: qb.height, inHead: [qk, qn, r(sv)].every(q => q.top >= qb.top - .5 && q.bottom <= qb.bottom + .5),
+      overCode: open && (qk.bottom > qp.top + .5 || qn.bottom > qp.top + .5),
+      centres: [r(sv), qk, qn, qf].map(q => Math.round(mid(q) * 2) / 2),
+      firstShown: !open && qf.width > 0 && qf.right <= qb.right + .5, firstCut: f.scrollWidth > f.clientWidth,
+      within: r(c).right <= box.right + .5, scrolls: open ? pre.scrollWidth > pre.clientWidth : null};
+  };
+  const o = {errs, open: codes.map(head)};
+  // the long block's first line of code is its own, not under the head's text: what the pointer meets there is the pre
+  const pre = codes[0].querySelector("pre"), q = r(pre);
+  const at = document.elementFromPoint(q.left + 4, q.top + 9);
+  o.hit = !!(at && at.closest("pre") === pre);
+  o.select = getComputedStyle(pre).userSelect;
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, {bubbles: true,
+    cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse",
+    isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}));
+  const press = (el, x, y, x1 = x, y1 = y) => {
+    ev(el, "pointerdown", x, y); ev(el, "mousedown", x, y);
+    if (x1 !== x || y1 !== y) for (let k = 1; k <= 5; k++) ev(el, "pointermove", x + (x1 - x) * k / 5, y + (y1 - y) * k / 5);
+    ev(el, "pointerup", x1, y1); ev(el, "mouseup", x1, y1); ev(el, "click", x1, y1);
+  };
+  const rows = () => [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
+  press(pre, q.left + 30, q.top + 9, q.left + 200, q.top + 9);
+  await later(20);
+  o.drag = [rows(), document.getElementById("area").hidden];
+  press(pre, q.left + 30, q.top + 9);
+  await later(20);
+  o.click = rows();
+  document.activeElement.blur();
+  await later(20);
+  for (const c of document.querySelectorAll("#replies .para.code")) c.querySelector(":scope > button").click();
+  await later(250);
+  o.folded = [...document.querySelectorAll("#replies .para.code")].map(head);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class LongCodeHeadPage(unittest.TestCase):
+    """A code block's head is drawn the same whatever its lines' length (2026-12-04: one long line squeezed "code"
+    and "1 line" into one-letter columns, read top to bottom over the code): label and count one line each, never
+    over the code, every head's pieces on one centre; the long line scrolls sideways inside its own block."""
+    o = None
+    PYWEBVIEW = False
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(LONG_CODE_TEST, size="820,900", budget=6000, pywebview=cls.PYWEBVIEW)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["errs"], [])
+
+    def heads(self):
+        return [("open", i, h) for i, h in enumerate(self.o["open"])] + [("folded", i, h) for i, h in enumerate(self.o["folded"])]
+
+    def test_label_and_count_one_line_each_as_a_short_blocks(self):
+        short = self.o["open"][2]
+        self.assertEqual([h["label"] for h in self.o["open"]], ["code", "code", "powershell"])
+        self.assertEqual([h["count"] for h in self.o["open"]], ["1 line", "1 line", "2 lines"])
+        for state, i, h in self.heads():
+            with self.subTest(state=state, block=i):
+                self.assertLess(h["kh"], 20)
+                self.assertEqual((h["kh"], h["nh"]), (short["kh"], short["nh"]))
+                self.assertGreater(h["kw"], 20)  # "code" whole, not a one-letter column
+                self.assertGreater(h["nw"], 25)  # "1 line" whole
+                self.assertEqual(h["bh"], 34)
+                self.assertTrue(h["inHead"])
+                self.assertFalse(h["overCode"])
+
+    def test_every_heads_pieces_share_one_centre(self):
+        for state, i, h in self.heads():
+            with self.subTest(state=state, block=i):
+                self.assertLessEqual(max(h["centres"]) - min(h["centres"]), 1, h["centres"])
+
+    def test_the_long_line_scrolls_sideways_inside_its_block(self):
+        self.assertEqual([h["scrolls"] for h in self.o["open"]], [True, True, False])
+        self.assertTrue(all(h["within"] for h in self.o["open"] + self.o["folded"]))
+
+    def test_folded_the_first_line_shows_cut_in_the_room_left(self):
+        self.assertEqual([h["firstShown"] for h in self.o["folded"]], [True, True, True])
+        self.assertEqual([h["firstCut"] for h in self.o["folded"]], [True, True, False])
+
+    def test_its_code_is_a_click_target_and_a_drag_on_it_selects(self):
+        self.assertTrue(self.o["hit"])
+        self.assertEqual(self.o["drag"], [[], True])
+        self.assertEqual(self.o["click"], ["m1#1"])
+        if self.PYWEBVIEW:
+            self.assertEqual(self.o["select"], "text")
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class LongCodeHeadPywebviewPage(LongCodeHeadPage):
+    PYWEBVIEW = True
+
+
 class AreaAnswerText(unittest.TestCase):
     """How an area's answer reads inside the quoted reply (agent-reply.py lead(), answer_block())."""
 
