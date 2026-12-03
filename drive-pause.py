@@ -26,9 +26,11 @@ STATE_DIR = os.path.join(CLAUDE, "state", "drive-pause")
 STATE = os.path.join(STATE_DIR, "state.json")        # {"pid", "created", "started_for", "at", "note"}
 ACTIVITY = os.path.join(STATE_DIR, "activity.json")  # {"at", "what", "session"}: the last prompt or finished reply
 LOG = os.path.join(STATE_DIR, "drive-pause.log")
-# the hidden Claude Code that dictates in the reply window (agent-panel.pyw VOICE_DIR): it starts with the panel at
-# sign-in, which is no use of Claude
+# the hidden Claude Code that dictates in the reply window: it starts with the panel at sign-in, which is no use of
+# Claude. agent-voice-host.py records each session it starts (VOICE_RECORD, {"sessions": [{"id"}]}); its folder is
+# the second test
 VOICE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", HOME), "claude-plus", "voice-host")
+VOICE_RECORD = os.path.join(HOME, ".claude", "state", "agent-panel", "voice-host.json")
 # Field Agents' keep-alives (agent-panel.pyw keep_alive()): a headless fork that refreshes an idle session's prompt
 # cache, which is no use of Claude. Its id is listed under "forks" before it starts; its prompt starts with this.
 KEEPALIVE_FILE = os.path.join(CLAUDE, "state", "agent-panel", "keepalive.json")
@@ -264,11 +266,12 @@ def sessions():
     except OSError:
         return out
     forks = read(KEEPALIVE_FILE).get("forks") or {}
+    voice = {x.get("id") for x in read(VOICE_RECORD).get("sessions") or [] if isinstance(x, dict)}
     for n in names:
         if not n.endswith(".json"):
             continue
         o = read(os.path.join(SESSIONS, n))
-        if not o.get("pid") or not alive(o["pid"]) or o.get("sessionId") in forks:
+        if not o.get("pid") or not alive(o["pid"]) or o.get("sessionId") in forks or o.get("sessionId") in voice:
             continue
         try:
             if o.get("cwd") and os.path.normcase(os.path.normpath(o["cwd"])) == \

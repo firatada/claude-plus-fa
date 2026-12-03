@@ -9,6 +9,10 @@ tools/ (voice-host-probe.py, voice-trial.pyw) load this file too.
 Rules this module keeps: Enter (CR or LF) is never written to the hidden Claude Code's prompt; the only keys sent are
 Space, Ctrl+U / Ctrl+K (clear the line), Ctrl+E (end of line), Ctrl+C (to end it), and the trust question's answer
 when that question is on screen. Nothing is submitted, so no transcript is written. Nothing calls Anthropic directly.
+
+Every hidden Claude Code started here is given its session id (--session-id) and recorded in RECORD before it
+starts, with its process once it runs and the folder as Claude Code wrote it; the panel hides exactly the sessions
+recorded there (agent-panel.pyw voice_record()), whatever their folder, name or Claude Code version.
 """
 import json
 import os
@@ -16,6 +20,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 
 try:  # user packages (install.py); without them the panel's dictation needs a Voice to Text server
     import pyte
@@ -26,6 +31,11 @@ except Exception as _e:  # noqa: BLE001
     MISSING = "pywinpty or pyte is not installed (%s)" % _e
 
 HOST_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "claude-plus", "voice-host")
+# The sessions of every hidden Claude Code started here (note_session(), adopt()), read by the panel and by
+# drive-pause.py: {"sessions": [{id, at, pid?, cwd?, kept?}], "cwds": [the folder as Claude Code wrote it]}
+RECORD = os.path.join(os.path.expanduser(r"~\.claude"), "state", "agent-panel", "voice-host.json")
+RECORD_KEEP = 200      # sessions kept in RECORD besides those with a transcript ("kept"), newest first
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 COLS, ROWS = 120, 40
 VOICE_WORDS = ("keep holding", "listening", "transcribing", "speech", "audio", "voice", "microphone",
                "sign in", "log in", "/login", "not available", "unavailable", "failed", "error")
@@ -111,6 +121,7 @@ class VoiceHost:
         self.changed = threading.Event()
         self.raw = []          # (t, chunk) of everything read, for the log
         self.t0 = time.monotonic()
+        self.sid = None        # the session id it was started with (--session-id), recorded in RECORD
         self.trusted = False
         self.trust_seen = None  # when the unnumbered trust question was first seen
         self.trust_moved = 0.0  # when an arrow key last went to it
@@ -127,9 +138,15 @@ class VoiceHost:
             json.dump(SETTINGS, f)
         # No tools, no MCP servers, a small model: should a prompt ever be submitted by accident
         # (Claude Code's double tap after release), it can do nothing and costs little.
-        argv = [exe, "--tools", "", "--strict-mcp-config", "--model", "haiku", "--settings", settings]
+        # Its session id is chosen here and recorded before it starts, so the panel knows it for certain
+        # (it never takes a folder or a name for it: Claude Code writes a junction's target or an 8.3 name as given)
+        self.sid = str(uuid.uuid4())
+        note_session(self.sid)
+        argv = [exe, "--session-id", self.sid, "--tools", "", "--strict-mcp-config", "--model", "haiku",
+                "--settings", settings]
         self.proc = PtyProcess.spawn(argv, cwd=HOST_DIR, env=clean_env(), dimensions=(self.rows, self.cols))
-        self.log("spawned", exe, "pid", self.proc.pid, "in", HOST_DIR)
+        note_session(self.sid, pid=self.proc.pid)
+        self.log("spawned", exe, "pid", self.proc.pid, "session", self.sid, "in", HOST_DIR)
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
@@ -396,10 +413,130 @@ def same_dir(a, b):
     return os.path.normcase(os.path.normpath(a or "")) == os.path.normcase(os.path.normpath(b or ""))
 
 
-def host_pids(claude_dir=None):
-    """Live Claude Codes started in HOST_DIR (their ~/.claude/sessions/<pid>.json says so): a host left by a panel
-    that was stopped by force, or this one's own."""
+def slug(path):
+    """Claude Code's folder name under ~/.claude/projects for a working folder: every non-alphanumeric character -."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path or "")
+
+
+def long_path(p):
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        return buf.value if ctypes.windll.kernel32.GetLongPathNameW(p, buf, 1024) else p
+    except (AttributeError, OSError):
+        return p
+
+
+def read_record(path=None):
+    try:
+        with open(path or RECORD, encoding="utf-8") as f:
+            o = json.load(f)
+    except Exception:  # noqa: BLE001
+        o = {}
+    if not isinstance(o, dict):
+        o = {}
+    ses = [x for x in o.get("sessions") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
+    cwds = [c for c in o.get("cwds") or [] if isinstance(c, str)]
+    return {"sessions": ses, "cwds": cwds}
+
+
+_record_lock = threading.Lock()
+
+
+def note_session(sid, pid=None, cwd=None, kept=False, path=None, now=None):
+    """Records a session of a hidden Claude Code (written whole, then swapped in): its id before it starts, its
+    process once it runs, the folder as Claude Code wrote it, `kept` once a transcript of it was found. Sessions
+    with a transcript stay; of the rest the newest RECORD_KEEP do."""
+    path = path or RECORD
+    with _record_lock:
+        r = read_record(path)
+        e = next((x for x in r["sessions"] if x["id"] == sid), None)
+        if not e:
+            e = {"id": sid, "at": now or time.time()}
+            r["sessions"].insert(0, e)
+        if pid:
+            e["pid"] = int(pid)
+        if cwd:
+            e["cwd"] = cwd
+            if not any(same_dir(cwd, c) for c in r["cwds"]):
+                r["cwds"].append(cwd)
+        if kept:
+            e["kept"] = True
+        rest = [x for x in r["sessions"] if not x.get("kept")]
+        drop = {x["id"] for x in rest[RECORD_KEEP:]}
+        r["sessions"] = [x for x in r["sessions"] if x["id"] not in drop]
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(r, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
+def host_folders(record=None):
+    """Every way this PC's Claude Code may have written HOST_DIR: as made, in its long form, through a junction to
+    its target (realpath), and the forms its sessions really wrote (RECORD "cwds")."""
+    forms = [HOST_DIR, long_path(HOST_DIR)]
+    try:
+        forms.append(os.path.realpath(HOST_DIR))
+    except (OSError, ValueError):
+        pass
+    forms += (record or read_record())["cwds"]
+    out = []
+    for f in forms:
+        if f and not any(same_dir(f, o) for o in out):
+            out.append(f)
+    return out
+
+
+def own_cwd(sid, claude_dir=None):
+    """The folder Claude Code wrote for session `sid` in its ~/.claude/sessions/<pid>.json; None when not there."""
     folder = os.path.join(claude_dir or os.path.expanduser(r"~\.claude"), "sessions")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    for n in names:
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as f:
+                o = json.load(f)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(o, dict) and o.get("sessionId") == sid:
+            return o.get("cwd")
+    return None
+
+
+def adopt(claude_dir=None, path=None):
+    """Transcripts in the hidden Claude Code's own project folders (host_folders()) are its sessions: recorded as
+    kept, so the panel hides them too. A session listed before the record existed is hidden from the next start on.
+    Reads names only; nothing is moved or deleted. Answers the ids it recorded."""
+    projects = os.path.join(claude_dir or os.path.expanduser(r"~\.claude"), "projects")
+    r = read_record(path)
+    known = {x["id"] for x in r["sessions"] if x.get("kept")}
+    got = []
+    for f in host_folders(r):
+        try:
+            names = os.listdir(os.path.join(projects, slug(f)))
+        except OSError:
+            continue
+        for n in names:
+            if n.endswith(".jsonl") and UUID.match(n[:-6]) and n[:-6] not in known:
+                got.append(n[:-6])
+                known.add(n[:-6])
+    for sid in got:
+        note_session(sid, kept=True, path=path)
+    return got
+
+
+def host_pids(claude_dir=None, record=None):
+    """Live hidden Claude Codes (their ~/.claude/sessions/<pid>.json names a recorded session, or a folder of
+    host_folders()): a host left by a panel that was stopped by force, or this one's own."""
+    folder = os.path.join(claude_dir or os.path.expanduser(r"~\.claude"), "sessions")
+    r = record or read_record()
+    ids, dirs = {x["id"] for x in r["sessions"]}, host_folders(r)
     out = []
     try:
         names = os.listdir(folder)
@@ -413,7 +550,8 @@ def host_pids(claude_dir=None):
                 o = json.load(f)
         except Exception:  # noqa: BLE001
             continue
-        if isinstance(o, dict) and o.get("pid") and same_dir(o.get("cwd"), HOST_DIR) and alive(o["pid"]):
+        if isinstance(o, dict) and o.get("pid") and alive(o["pid"]) and (
+                o.get("sessionId") in ids or any(same_dir(o.get("cwd"), d) for d in dirs)):
             out.append(int(o["pid"]))
     return out
 
@@ -529,6 +667,20 @@ class Dictation:
                 return
             self.host, self.state, self.why, self.up_since = h, "ready", "", time.monotonic()
         self.log("ready in %.2f s (pid %s)" % (time.monotonic() - t0, h.proc.pid))
+        self.remember(h)
+
+    def remember(self, h):
+        """The folder this Claude Code wrote for its session goes into RECORD, then any transcript in it is adopted
+        (adopt()): a junction or an 8.3 name on this PC is then known as it is written."""
+        try:
+            cwd = getattr(h, "sid", None) and own_cwd(h.sid)
+            if cwd:
+                note_session(h.sid, cwd=cwd)
+            got = adopt()
+            if got:
+                self.log("recorded %d earlier session(s) of the hidden Claude Code, now kept out of the list" % len(got))
+        except Exception as e:  # noqa: BLE001
+            self.log("could not record the hidden Claude Code's folder: %r" % e)
 
     def _failed(self, h, why):
         with self.lock:

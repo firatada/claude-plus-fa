@@ -554,10 +554,12 @@ HOME_RGB = (0x1B, 0x4D, 0xF5)  # --blue: the outline of that place while a drag 
 REPLY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.py")
 REPLY_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.html")
 # dictation in an answer box through Claude Code's own hold-to-talk: a hidden Claude Code of the panel's own
-# (agent-voice-host.py), in VOICE_DIR; "dictation": "whisper" in claude-plus.local.json keeps Voice to Text instead
+# (agent-voice-host.py); "dictation": "whisper" in claude-plus.local.json keeps Voice to Text instead
 # (the server that file names; agent-reply.py server_set())
 VOICE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-voice-host.py")
-VOICE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "claude-plus", "voice-host")
+# the sessions of every hidden Claude Code that dictates, recorded by agent-voice-host.py (its RECORD) as it starts
+# them: never listed, never a tab (voice_record())
+VOICE_RECORD = os.path.join(STATE_DIR, "voice-host.json")
 REPLY_TITLE = "Field Agents Reply"
 REPLY_W = 820          # logical pixels: the reply window's width, flush with the screen's left edge, until the user sizes it
 REPLY_MIN = REPLY_W    # logical pixels the reply window keeps beside a one-column strip on a narrow screen
@@ -1238,12 +1240,41 @@ def alive(pid):
     return bool(ok) and code.value == 259  # STILL_ACTIVE
 
 
-def is_voice_dir(cwd):
-    """The hidden Claude Code that dictates (VOICE_DIR) is no session of the panel's: never listed, never a tab."""
+_voice_seen = {"key": None, "ids": frozenset(), "pids": {}}
+
+
+def voice_record(path=None):
+    """(ids, {pid: when started}) of the hidden Claude Codes that dictate, as agent-voice-host.py recorded them when
+    it started them (VOICE_RECORD); read again only when the file changed. No folder, name or version is looked at."""
+    path = path or VOICE_RECORD
     try:
-        return bool(cwd) and os.path.normcase(os.path.normpath(cwd)) == os.path.normcase(os.path.normpath(VOICE_DIR))
-    except (TypeError, ValueError):
-        return False
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return frozenset(), {}
+    if key != _voice_seen["key"]:
+        try:
+            got = json.load(open(path, encoding="utf-8"))
+            ses = [x for x in (got.get("sessions") or []) if isinstance(x, dict) and isinstance(x.get("id"), str)]
+        except Exception:
+            ses = []
+        _voice_seen.update(key=key, ids=frozenset(x["id"] for x in ses),
+                           pids={int(x["pid"]): float(x.get("at") or 0) for x in ses if isinstance(x.get("pid"), int)})
+    return _voice_seen["ids"], _voice_seen["pids"]
+
+
+def is_voice(o, record=None):
+    """A session file (~/.claude/sessions/<pid>.json) of a hidden Claude Code that dictates: its session id is one
+    agent-voice-host.py recorded, or its process is one it started (started within VOICE_PID_S of that record, so a
+    later process given the same number is not taken for it)."""
+    ids, pids = record or voice_record()
+    if o.get("sessionId") in ids:
+        return True
+    at, started = pids.get(o.get("pid")), o.get("startedAt")
+    return at is not None and isinstance(started, (int, float)) and abs(started / 1000.0 - at) < VOICE_PID_S
+
+
+VOICE_PID_S = 120      # seconds: a recorded voice host process and the session file it wrote start this close
 
 
 # Throwaway folders claude-plus's own tests and trials make under %TEMP% start with TEST_PREFIX (tempfile.mkdtemp's
@@ -1295,7 +1326,7 @@ def running():
             o = json.load(open(os.path.join(folder, n), encoding="utf-8"))
         except Exception:
             continue
-        if o.get("sessionId") and o.get("pid") and alive(o["pid"]) and not is_voice_dir(o.get("cwd")) and not is_test_dir(o.get("cwd"))                 and o["sessionId"] not in KEEPING:  # a keep-alive's fork is no session of the user's
+        if o.get("sessionId") and o.get("pid") and alive(o["pid"]) and not is_voice(o) and not is_test_dir(o.get("cwd"))                 and o["sessionId"] not in KEEPING:  # a keep-alive's fork is no session of the user's
             # waitingFor is set while a prompt in the session (a permission question, a dialog) waits
             # for an answer; the status then says "busy" (older versions) or "waiting" (2.1.319)
             out[o["sessionId"]] = {"status": o.get("status") or "idle", "name": o.get("name"), "pid": o["pid"],
@@ -1354,6 +1385,7 @@ def where_of(s):
 def scan(cache):
     roots = [(os.path.join(CLAUDE, "projects"), None)] + wsl_roots()
     live = running()
+    voice = voice_record()[0]  # the hidden Claude Code that dictates: a transcript of it is no card either
     sessions, seen = [], set()
     for root, distro in roots:
         try:
@@ -1392,6 +1424,8 @@ def scan(cache):
                     hit["looked"] = True
                 seen.add(path)
                 sid = f[:-6]
+                if sid in voice:
+                    continue
                 run = live.get(sid)
                 cwd = home_of(folder, hit.get("cwds") or [], hit.get("home"))
                 if is_test_dir(cwd):
@@ -1865,6 +1899,17 @@ def send_log(*a):
 
 def voice_log(*a):
     append_log(VOICE_LOG, *a)
+
+
+def adopt_voice(mod):
+    """At start: transcripts in the hidden Claude Code's own project folders are recorded as its sessions
+    (agent-voice-host.py adopt()), so one a panel before the record listed leaves the list from this start on."""
+    try:
+        got = mod.adopt()
+        if got:
+            voice_log("recorded %d earlier session(s) of the hidden Claude Code, now kept out of the list" % len(got))
+    except Exception as e:
+        voice_log("could not look for earlier sessions of the hidden Claude Code:", repr(e))
 
 
 def dictation_mode():
@@ -4693,6 +4738,7 @@ class Panel:
                 self.voice = voice_mod.Dictation(log=voice_log)
             except Exception as e:
                 voice_log("could not set up dictation through Claude Code:", repr(e))
+            adopt_voice(voice_mod)  # before the first scan, so an earlier one never shows (a few folder listings)
         self.dictation = None
         if self.reply_mod:
             try:

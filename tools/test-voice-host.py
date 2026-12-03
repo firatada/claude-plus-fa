@@ -19,6 +19,13 @@ spec = importlib.util.spec_from_file_location("agent_voice_host", os.path.join(R
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 m.MISSING = ""  # under -I pywinpty and pyte (user packages) are not importable; the fake host needs neither
+# the record of the hidden Claude Code's sessions, and its projects and sessions folders, on a temp home: the real
+# ~/.claude is never read or written by these tests
+HOME_T = tempfile.mkdtemp(prefix="claude-plus-test-voice-home-")
+m.RECORD = os.path.join(HOME_T, "state", "agent-panel", "voice-host.json")
+_real_adopt, _real_own_cwd = m.adopt, m.own_cwd
+m.adopt = lambda claude_dir=None, path=None: _real_adopt(claude_dir or HOME_T, path)
+m.own_cwd = lambda sid, claude_dir=None: _real_own_cwd(sid, claude_dir or HOME_T)
 # everything ten times faster or so
 m.RATE_S, m.GUARD_S, m.SETTLE_S, m.RELEASE_MIN_S = 0.01, 0.2, 0.08, 0.08
 m.FINAL_WAIT_S, m.LISTEN_WAIT_S, m.BEAT_S, m.SLOT_WAIT_S = 1.2, 0.5, 0.4, 0.6
@@ -338,28 +345,99 @@ a = d.hold()
 check("missing packages: whisper with the reason", "not installed" in a.get("whisper", ""), a)
 m.MISSING = ""
 
-# 15. host_pids(): a session file in HOST_DIR whose pid is alive
+# 15. host_pids(): a live session file naming a recorded session, or written in one of the host's folders
 tmp = tempfile.mkdtemp(prefix="claude-plus-test-voice-")
+rec = os.path.join(tmp, "voice-host.json")
 try:
     os.makedirs(os.path.join(tmp, "sessions"))
+    m.note_session("11111111-1111-4111-8111-111111111111", pid=777, path=rec, now=1000.0)
     for name, o in (("a.json", {"pid": os.getpid(), "cwd": m.HOST_DIR + "\\"}),
                     ("b.json", {"pid": os.getpid(), "cwd": r"C:\elsewhere"}),
-                    ("c.json", {"pid": 999999, "cwd": m.HOST_DIR})):
+                    ("c.json", {"pid": 999999, "cwd": m.HOST_DIR}),
+                    ("d.json", {"pid": os.getpid(), "cwd": r"D:\moved\voice-host",
+                                "sessionId": "11111111-1111-4111-8111-111111111111"})):
         with open(os.path.join(tmp, "sessions", name), "w") as fh:
             json.dump(o, fh)
-    check("host_pids finds the live one in HOST_DIR alone", m.host_pids(tmp) == [os.getpid()], m.host_pids(tmp))
+    got = m.host_pids(tmp, m.read_record(rec))
+    check("host_pids: the live one in HOST_DIR and the live recorded one, whatever its folder",
+          got == [os.getpid(), os.getpid()], got)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
-# 16. the panel: the hidden Claude Code is never one of its sessions; "dictation" read as claude unless whisper
+# 15b. the record: an id before the start, the process once it runs, the folder Claude Code wrote, older ones dropped
+tmp = tempfile.mkdtemp(prefix="claude-plus-test-voice-")
+rec = os.path.join(tmp, "voice-host.json")
+try:
+    m.note_session("aaaaaaaa-0000-4000-8000-000000000001", path=rec, now=1.0)
+    r = m.read_record(rec)
+    check("record: the id is there before the process", [x["id"] for x in r["sessions"]] ==
+          ["aaaaaaaa-0000-4000-8000-000000000001"] and "pid" not in r["sessions"][0], r)
+    m.note_session("aaaaaaaa-0000-4000-8000-000000000001", pid=55, cwd=r"C:\X\Voice-Host", path=rec)
+    r = m.read_record(rec)
+    check("record: pid and folder added to the same entry", r["sessions"][0].get("pid") == 55 and
+          r["cwds"] == [r"C:\X\Voice-Host"] and len(r["sessions"]) == 1, r)
+    m.note_session("aaaaaaaa-0000-4000-8000-000000000001", cwd="c:\\x\\voice-host\\", path=rec)
+    check("record: a folder written twice is kept once", len(m.read_record(rec)["cwds"]) == 1, m.read_record(rec))
+    keep = m.RECORD_KEEP
+    m.RECORD_KEEP = 3
+    m.note_session("bbbbbbbb-0000-4000-8000-000000000000", kept=True, path=rec)
+    for i in range(5):
+        m.note_session("cccccccc-0000-4000-8000-00000000000%d" % i, path=rec)
+    ids = [x["id"] for x in m.read_record(rec)["sessions"]]
+    m.RECORD_KEEP = keep
+    check("record: the newest RECORD_KEEP kept, and every session with a transcript",
+          ids[:3] == ["cccccccc-0000-4000-8000-00000000000%d" % i for i in (4, 3, 2)] and
+          "bbbbbbbb-0000-4000-8000-000000000000" in ids and len(ids) == 4, ids)
+    with open(rec, "w") as fh:
+        fh.write("not json")
+    check("record: an unreadable file reads as empty", m.read_record(rec) == {"sessions": [], "cwds": []})
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# 15c. adopt(): transcripts in the host's own project folders (as made, and as Claude Code wrote it on this PC)
+tmp = tempfile.mkdtemp(prefix="claude-plus-test-voice-")
+rec = os.path.join(tmp, "voice-host.json")
+try:
+    moved = r"D:\Profiles\someone\AppData\Local\claude-plus\voice-host"  # a junction's target, as written
+    m.note_session("dddddddd-0000-4000-8000-000000000000", cwd=moved, path=rec)
+    old = "eeeeeeee-0000-4000-8000-000000000000"  # a 2.1.334 transcript from before the record existed
+    for folder, files in ((m.slug(m.HOST_DIR), [old + ".jsonl", "notes.txt"]),
+                          (m.slug(moved), ["ffffffff-0000-4000-8000-000000000000.jsonl"]),
+                          (m.slug(r"C:\Users\x\apps\work"), ["99999999-0000-4000-8000-000000000000.jsonl"])):
+        os.makedirs(os.path.join(tmp, "projects", folder))
+        for f in files:
+            open(os.path.join(tmp, "projects", folder, f), "w").close()
+    got = _real_adopt(tmp, rec)
+    r = m.read_record(rec)
+    kept = {x["id"] for x in r["sessions"] if x.get("kept")}
+    check("adopt: the host's transcripts in both folders, nothing else",
+          sorted(got) == sorted([old, "ffffffff-0000-4000-8000-000000000000"]) and kept == set(got), (got, r))
+    check("adopt: a second run finds nothing new", _real_adopt(tmp, rec) == [])
+    check("adopt: nothing moved or deleted", os.path.exists(os.path.join(tmp, "projects", m.slug(m.HOST_DIR), old + ".jsonl")))
+    check("slug: as Claude Code names a project folder", m.slug(r"C:\Users\a b\AppData") == "C--Users-a-b-AppData")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# 16. the panel: a recorded session is never one of its sessions, whatever its folder or name; "dictation" read as
+# claude unless whisper
 src = open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8").read()
 tree = ast.parse(src)
-ns = {"os": os, "VOICE_DIR": m.HOST_DIR}
+ns = {"os": os, "json": json, "VOICE_PID_S": 120, "VOICE_RECORD": os.path.join(HOME_T, "panel-voice-host.json"),
+      "_voice_seen": {"key": None, "ids": frozenset(), "pids": {}}}
 for node in tree.body:
-    if isinstance(node, ast.FunctionDef) and node.name in ("is_voice_dir", "dictation_mode"):
+    if isinstance(node, ast.FunctionDef) and node.name in ("voice_record", "is_voice", "dictation_mode"):
         exec(compile(ast.Module([node], []), "agent-panel.pyw", "exec"), ns)
-check("is_voice_dir: the host's folder", ns["is_voice_dir"](m.HOST_DIR.lower() + "\\"))
-check("is_voice_dir: not another folder", not ns["is_voice_dir"](r"C:\Users\x\apps") and not ns["is_voice_dir"](None))
+check("is_voice: no record, nothing is the host", not ns["is_voice"]({"sessionId": "x", "pid": 1, "cwd": m.HOST_DIR}))
+m.note_session("12121212-0000-4000-8000-000000000000", path=ns["VOICE_RECORD"], now=5000.0)
+m.note_session("12121212-0000-4000-8000-000000000000", pid=4321, path=ns["VOICE_RECORD"])
+check("is_voice: a recorded id, in any folder, under any name",
+      ns["is_voice"]({"sessionId": "12121212-0000-4000-8000-000000000000", "cwd": r"D:\elsewhere", "name": "x"}))
+check("is_voice: its process, started with the record",
+      ns["is_voice"]({"sessionId": "other", "pid": 4321, "startedAt": 5001000}))
+check("is_voice: a later process given the same number is not",
+      not ns["is_voice"]({"sessionId": "other", "pid": 4321, "startedAt": 9000000}))
+check("is_voice: the host's folder alone is not enough (no folder test)",
+      not ns["is_voice"]({"sessionId": "other", "pid": 1, "cwd": m.HOST_DIR}))
 for value, want in ((None, "claude"), ("claude", "claude"), ("Whisper", "whisper"), (" whisper ", "whisper"),
                     ("other", "claude"), (1, "claude")):
     ns["local"] = lambda k, v=value: v
@@ -453,5 +531,6 @@ check("trust, unnumbered: Enter once the cursor shows on Yes",
 h = trust_host(" Some other screen\n")
 check("no trust question: nothing sent", not h.answer_trust() and h.sent == [], h.sent)
 
+shutil.rmtree(HOME_T, ignore_errors=True)
 print("%d checks, %d failed" % (count, fails))
 sys.exit(1 if fails else 0)

@@ -45,7 +45,7 @@ def panel(tmp):
           "CLAUDE_JSON": os.path.join(tmp, ".claude.json"),
           "KEEPALIVE_FILE": os.path.join(state, "keepalive.json"), "KEEPALIVE_LOG": os.path.join(state, "keepalive.log"),
           "KEEPING": set(), "clean_env": lambda: {"X": "1"}, "folder_exists": lambda s: True,
-          "alive": lambda pid: True, "is_voice_dir": lambda cwd: False, "is_test_dir": lambda cwd: False}
+          "alive": lambda pid: True, "is_voice": lambda o: False, "is_test_dir": lambda cwd: False}
     # the module-level constants first (their own assignments name STATE_DIR, which the test sets instead)
     body = [n for n in keep if not (isinstance(n, ast.Assign) and any(
         getattr(t, "id", None) in ("KEEPALIVE_FILE", "KEEPALIVE_LOG", "KEEPING") for t in n.targets))]

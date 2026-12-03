@@ -412,8 +412,10 @@ class LastActivity(unittest.TestCase):
                                 "CACHE_LOOK", "TEST_PREFIX", "OLD_TEST_PREFIXES", "is_test_dir", cls_methods=("update_live",))
         self.tmp = tempfile.mkdtemp(prefix="claude-plus-test-at-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.voice = set()
         self.ns.update(CLAUDE=self.tmp, wsl_roots=lambda: [], running=lambda: {}, read_ctx=lambda sid: None,
-                       TEMP_ROOTS={os.path.normcase(os.path.join(self.tmp, "temp"))})
+                       TEMP_ROOTS={os.path.normcase(os.path.join(self.tmp, "temp"))},
+                       voice_record=lambda: (frozenset(self.voice), {}))
         self.dir = os.path.join(self.tmp, "projects", "C--work")
         os.makedirs(self.dir)
 
@@ -453,6 +455,16 @@ class LastActivity(unittest.TestCase):
         self.assertEqual([s["path"] for s in out], [recent, idle])
         self.assertAlmostEqual(out[1]["at"], int(old) + 0.123, places=2)
         self.assertAlmostEqual(out[0]["at"], int(self.NOW - 1100) + 0.123, places=2)
+
+    def test_a_recorded_voice_host_transcript_is_no_card(self):
+        """A transcript of the hidden Claude Code that dictates (its id in agent-voice-host.py's record), as one
+        showed on a colleague's PC: left out whatever its folder or title; the session beside it stays."""
+        t = self.NOW - 600
+        mine = self.write(5, [self.turn("user", t), self.turn("assistant", t + 5)], mtime=self.NOW)
+        voice = self.write(6, [self.turn("user", t + 10, "merhaba"), self.turn("assistant", t + 20)], mtime=self.NOW)
+        self.assertEqual(len(self.ns["scan"]({})), 2)
+        self.voice.add(os.path.basename(voice)[:-6])
+        self.assertEqual([s["path"] for s in self.ns["scan"]({})], [mine])
 
     def test_tool_result_counts_as_activity(self):
         t = self.NOW - 500
