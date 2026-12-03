@@ -133,13 +133,23 @@ class Replies(Base):
         self.assertEqual(t.prompt["at"], ar.stamp(ts(3)))
 
     def test_a_pasted_prompt_under_the_new_heading_starts_afresh(self):
-        # the heading changed on 2026-11-29 (HEAD); a prompt sent under either one is the user's prompt
+        # the heading changed on 2026-11-29 and again on 2026-12-03 (HEAD); a prompt sent under any of them is the
+        # user's prompt
         pasted = '\n\n<pasted_content id="a1b2">\n%s\n\n> x\n</pasted_content id="a1b2">\n' % (ar.HEAD % "your reply of 22:39")
         self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user(pasted, 3))
         t = ar.Transcript(self.path, typed)
         self.assertEqual(self.replies(t), [])
         self.assertTrue(t.prompt["text"].startswith("I read your reply of 22:39 and wrote my answers inside it"))
-        self.assertTrue(t.prompt["text"].endswith("do not repeat your reply. > x"))
+        self.assertTrue(t.prompt["text"].endswith("ask me where a decision is still needed. > x"))
+
+    def test_a_pasted_prompt_under_the_2026_11_29_heading_starts_afresh(self):
+        old = ('I read your reply of 22:39 and wrote my answers inside it, each under the part it is about (your reply '
+               'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply.')
+        pasted = '\n\n<pasted_content id="a1b3">\n%s\n\n> x\n</pasted_content id="a1b3">\n' % old
+        self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user(pasted, 3))
+        t = ar.Transcript(self.path, typed)
+        self.assertEqual(self.replies(t), [])
+        self.assertEqual(t.prompt["text"], old + " > x")
 
     def test_no_reply_yet(self):
         self.add(user("one", 1), part("m1", text("Reply one."), "end_turn", 2), user("two", 3),
@@ -296,7 +306,8 @@ PLAN = ("Here is the plan for the release.\n\n1. **Pricing:** monthly or yearly?
 PLAN_ENDS = [0, 2, 4, 5, 10, 12]  # the last line of each block of PLAN, as the page's blocks() counts them (Markdown)
 PLAN_SENT = (
     'I read your reply of 17:42 and wrote my answers inside it, each under the part it is about (your reply is quoted '
-    'with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply.\n'
+    'with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply. What I left '
+    'unanswered is neither approved nor rejected: do not act on it, and ask me where a decision is still needed.\n'
     "\n"
     "> Here is the plan for the release.\n"
     "\n"
@@ -357,7 +368,9 @@ class Sent(unittest.TestCase):
                                ("Last one.", "09:20", [(0, "Last one.", "fine")])])
         self.assertEqual(text, 'I read your 3 replies of 09:05 to 09:20 and wrote my answers inside them, each under the '
                                'part it is about (each reply is quoted with "> " under its own heading, my answers start '
-                               'with "My answer"). Act on my answers; do not repeat your replies.\n\n'
+                               'with "My answer"). Act on my answers; do not repeat your replies. What I left '
+                               'unanswered is neither approved nor rejected: do not act on it, and ask me where '
+                               'decisions are still needed.\n\n'
                                'Your reply of 09:05, quoted with "> ":\n\n> First reply.\n>\n> Second paragraph.\n\n'
                                'My answer to "Second paragraph.": ok\n\n'
                                'Your reply of 09:10, quoted with "> ":\n\n> Not answered.\n\n'
@@ -2065,7 +2078,8 @@ class AreaAnswerPage(unittest.TestCase):
         self.assertEqual(p.reply_text("s1", self.o["sent"]),
                          'I read your reply and wrote my answers inside it, each under the part it is about (your reply '
                          'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your '
-                         'reply.\n\n'
+                         'reply. What I left unanswered is neither approved nor rejected: do not act on it, and ask '
+                         'me where a decision is still needed.\n\n'
                          "> Intro.\n>\n> ## 1. İki bölümü kaldırmak\n>\n> 1. Birinci madde\n> 2. İkinci madde\n> 3. Üçüncü madde\n\n"
                          'My answer to "3. Üçüncü madde": Only this one needs a test.\n\n'
                          'My answer to all 4 blocks from "## 1. İki bölümü kaldırmak" down to here, as a whole: Onaylıyorum\n\n'

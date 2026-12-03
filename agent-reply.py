@@ -31,9 +31,12 @@ PIECE = re.compile("\ue002([^\ue002\ue003]+)\ue003")
 PIN_MAX = 8            # pinned replies per session
 MARKER = re.compile(r"(?<!\S):(\d+)(?!\S)")  # a ":N" as quote-reply.py reads it
 # HEAD asks Claude to act (asked 2026-11-29: a heading that only explained the format sometimes drew a reply close
-# to its own quoted one); %s is "your reply of HH:MM", or "your reply" without a time.
+# to its own quoted one), and says that what was left unanswered is neither approved nor rejected (asked
+# 2026-12-03, answer-in-place.md); %s is "your reply of HH:MM", or "your reply" without a time.
 HEAD = ('I read %s and wrote my answers inside it, each under the part it is about (your reply is quoted with "> ", '
-        'my answers start with "My answer"). Act on my answers; do not repeat your reply.')
+        'my answers start with "My answer"). Act on my answers; do not repeat your reply. '
+        'What I left unanswered is neither approved nor rejected: do not act on it, and ask me where a decision '
+        'is still needed.')
 ANSWER = 'My answer to "%s":'  # leads a block's own answer inside the quoted reply, naming the block's first line
 ANSWER_BARE = "My answer:"  # leads an answer whose passage has no text to name
 PLAIN = '%s, quoted with "> ":'  # leads a reply sent with no answer in it, and each reply sent under TOGETHER
@@ -41,7 +44,9 @@ PLAIN = '%s, quoted with "> ":'  # leads a reply sent with no answer in it, and 
 # under one TOGETHER line, each under its own PLAIN heading; %s is "your 3 replies of 21:57 to 22:20" (no times when
 # one is unknown), as the whole answer's WHOLE_LEAD names them too.
 TOGETHER = ('I read %s and wrote my answers inside them, each under the part it is about (each reply is quoted with '
-            '"> " under its own heading, my answers start with "My answer"). Act on my answers; do not repeat your replies.')
+            '"> " under its own heading, my answers start with "My answer"). Act on my answers; do not repeat your replies. '
+            'What I left unanswered is neither approved nor rejected: do not act on it, and ask me where decisions '
+            'are still needed.')
 AREA = 'My answer to all %d blocks from "%s" down to here, as a whole:'  # leads an area's answer, after its last line
 # The whole reply answered (the footer's box, "Answer the whole reply"; asked 2026-11-29): its key's block part is WHOLE
 # ("<message id>#whole"), and its answer goes last of all, after the reply's last quoted line, led by WHOLE_LEAD with

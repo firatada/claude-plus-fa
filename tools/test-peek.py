@@ -547,6 +547,11 @@ class Pasted(unittest.TestCase):
                'is quoted with "> ", my answers start with "My answer"). Act on my answers; do not repeat your reply.')
         self.assertEqual(self.typed(PASTE_THEN_TYPED.replace("My answers inside your reply of 21:06:", new)),
                          new + " > a quoted line Buradan hareketle ne yazabiliriz?")
+        # the heading since 2026-12-03: what was left unanswered is neither approved nor rejected
+        newer = new + (" What I left unanswered is neither approved nor rejected: do not act on it, and ask me where "
+                       "a decision is still needed.")
+        self.assertEqual(self.typed(PASTE_THEN_TYPED.replace("My answers inside your reply of 21:06:", newer)),
+                         newer + " > a quoted line Buradan hareketle ne yazabiliriz?")
 
     def test_system_lines_are_still_no_prompt(self):
         for t in ("<command-name>/model</command-name>\n<command-message>model</command-message>",
