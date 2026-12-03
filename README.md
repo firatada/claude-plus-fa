@@ -97,7 +97,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - Rename a session from its card's right-click menu: we type `/rename` for you, or write the name into a closed session.
 - Drag the screenshot strip or the reply window back near its first place and we snap it home; close either with its ×, and bring it back with its button at the top of Field Agents.
 - A session terminal you minimise leaves the taskbar and comes back from its card. **Show All Terminals** in the tray menu brings every one back.
-- The tray icon shows your 5-hour usage: a filled tile while a session works, a hollow one once every session has stopped.
+- The tray icon shows your 5-hour usage: a filled tile while a session works, a white one once every session has stopped.
 - Windows only. We do not show Codex sessions in the reply window.
 
 ## License

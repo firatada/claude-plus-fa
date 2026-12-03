@@ -3593,8 +3593,9 @@ def tray_font(px):
         return ImageFont.load_default(px)
 
 
-TASKBAR = {False: (0x20, 0x20, 0x20), True: (0xee, 0xee, 0xee)}  # dark and light taskbar, for the hollow digits
-HALO_BELOW = 3.0  # a hollow figure's digits get a halo when their colour's contrast with the taskbar is under this
+TASKBAR = {False: (0x20, 0x20, 0x20), True: (0xee, 0xee, 0xee)}  # dark and light taskbar, for the resting tile
+WHITE = (0xff, 0xff, 0xff)
+FAINT_BELOW = 3.0  # on the resting tile: digits darkened, and the tile given a border, where contrast is under this
 
 
 def light_taskbar():
@@ -3608,12 +3609,14 @@ def light_taskbar():
         return False
 
 
-def usage_image(pct, n, hollow=False, light=False):
+def usage_image(pct, n, rest=False, light=False):
     """The 5h figure drawn at n px: a rounded tile in the level's colour (so it shows on light and dark taskbars),
-    the number on it, '!' once the limit is reached (three digits do not fit). Hollow (no session working): the
-    same colour as a ring round a clear tile and as the digits; where that colour is faint on the taskbar (green
-    and gold on a light one) the digits carry a 1 px halo in the ink the filled tile would use. On a dark taskbar
-    every level colour reads, and a halo there only muddied the thin 16 px digits (rendered 2026-11-30)."""
+    the number on it, '!' once the limit is reached (three digits do not fit). Resting (no session working): a
+    white tile of the same size and rounding, the digits in the level colour; a colour under 3:1 on white (gold)
+    is darkened in its own hue until it reaches it, since a halo muddied the thin 16 px digits (rendered
+    2026-12-03); where white is faint on the taskbar (a light one) the tile gets a 1 px border in the level
+    colour."""
+    import colorsys
     from PIL import Image, ImageDraw
     pct = int(round(max(0, min(100, pct))))
     bg = next(c for top, c in LEVELS if pct < top)
@@ -3621,25 +3624,25 @@ def usage_image(pct, n, hollow=False, light=False):
     text = "!" if pct >= 100 else str(pct)
     im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    box, halo = (0, 0, n - 1, n - 1), 0
-    if hollow:
-        ring = max(2, round(n / 8))  # 2 px at 16 and 20, 3 at 24
-        d.rounded_rectangle(box, radius=max(2, n // 7), outline=bg, width=ring)
-        halo = 1 if contrast(bg, TASKBAR[light]) < HALO_BELOW else 0
-        room = n - 2 * ring - 2 * (1 - halo)  # 1 px clear inside the ring, or the halo touching it: either parts them
+    box, radius = (0, 0, n - 1, n - 1), max(2, n // 7)  # the whole slot, corners barely round
+    if rest:
+        border = 1 if contrast(WHITE, TASKBAR[light]) < FAINT_BELOW else 0
+        d.rounded_rectangle(box, radius=radius, fill=WHITE, outline=bg if border else None, width=border)
+        h, l, s = colorsys.rgb_to_hls(*(v / 255.0 for v in bg))
+        ink, k = bg, 0
+        while contrast(ink, WHITE) < FAINT_BELOW:
+            k += 1
+            ink = tuple(int(round(v * 255)) for v in colorsys.hls_to_rgb(h, l * (1 - k / 100.0), s))
+        room = n - 2 - 2 * border  # 1 px of white round the text, inside the border
     else:
-        d.rounded_rectangle(box, radius=max(2, n // 7), fill=bg)  # the whole slot, corners barely round
+        d.rounded_rectangle(box, radius=radius, fill=bg)
         room = n - 2  # 1 px of tile round the text
     for px in range(n * 2, 4, -1):  # the largest size that fits the room
         f = tray_font(px)
-        l, t, r, b = d.textbbox((0, 0), text, font=f, stroke_width=halo)
+        l, t, r, b = d.textbbox((0, 0), text, font=f)
         if r - l <= room and b - t <= room:
             break
-    at = ((n - (r - l)) / 2 - l, (n - (b - t)) / 2 - t)
-    if hollow:
-        d.text(at, text, font=f, fill=bg, stroke_width=halo, stroke_fill=ink)
-    else:
-        d.text(at, text, font=f, fill=ink)
+    d.text(((n - (r - l)) / 2 - l, (n - (b - t)) / 2 - t), text, font=f, fill=ink)
     return im
 
 
@@ -3677,12 +3680,12 @@ def tray_key(busy=None):
 
 
 def tray_image(key):
-    """The picture for a tray_key(): the 5h figure, or the hero's head while there is none; hollow, or the head
-    greyed, while no session works."""
+    """The picture for a tray_key(): the 5h figure, or the hero's head while there is none; on a white tile, or the
+    head greyed, while no session works."""
     n, busy, light, pct, _ = key
     if pct is None:
         return resting(logo_image(n)) if busy is False else logo_image(n)
-    return usage_image(pct, n, hollow=busy is False, light=light)
+    return usage_image(pct, n, rest=busy is False, light=light)
 
 
 def tray_tip(key, count=None):

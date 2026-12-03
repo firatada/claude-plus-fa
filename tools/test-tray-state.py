@@ -1,5 +1,5 @@
 """The tray icon tells at a glance whether any session works: which sessions count as working (working(), the
-card's own test), the filled tile against the hollow one, the hero's head greyed, the tooltip with the count, and
+card's own test), the filled tile against the white resting one, the hero's head greyed, the tooltip with the count, and
 tray_update() redrawing the picture only when what it shows changes. Run: python -I tools/test-tray-state.py"""
 import ast
 import os
@@ -23,9 +23,10 @@ def take(names, ns, methods=()):
 
 
 NAMES = {"working", "tray_key", "tray_image", "tray_tip", "usage_image", "resting", "logo_image", "LEVELS", "INK",
-         "contrast", "tray_font", "TASKBAR", "HALO_BELOW", "five_hour"}
+         "contrast", "tray_font", "TASKBAR", "WHITE", "FAINT_BELOW", "five_hour"}
 GREEN, GOLD, RED = (0x16, 0xa3, 0x4a), (0xf5, 0xa6, 0x23), (0xe1, 0x1d, 0x48)
 NAVY = (0x0a, 0x1a, 0x40)
+WHITE = (0xff, 0xff, 0xff)
 
 
 def pixels(im):
@@ -95,28 +96,42 @@ class Picture(unittest.TestCase):
             self.assertEqual(self.px(im, 8, 1)[:3], GREEN)
             self.assertEqual(self.px(im, 1, 8)[3], 255)
 
-    def test_none_working_is_hollow_ring_and_digits_in_the_level_colour(self):
+    def test_none_working_is_a_white_tile_with_digits_in_the_level_colour(self):
         for size in (16, 20, 24):
             ns = panel_ns(limits(93), size=size)
             im = ns["tray_image"](ns["tray_key"](False))
             self.assertEqual(im.size, (size, size))
-            self.assertEqual(self.px(im, size // 2, 0)[:3], RED)  # the ring, top edge
-            self.assertEqual(self.px(im, size // 2, 1)[:3], RED)  # 2 px thick
-            inside = self.px(im, 2 if size < 24 else 3, size // 2)
-            self.assertEqual(inside[3], 0)  # clear inside the ring, left of the digits
+            self.assertEqual(self.px(im, size // 2, 0)[:3], WHITE)  # the tile fills the slot: no border on dark
+            self.assertEqual(self.px(im, 0, size // 2), WHITE + (255,))  # filled to the slot's edge
+            self.assertEqual(self.px(im, 0, 0)[3], 0)  # the same rounded corners as the working tile
             opaque = {p[:3] for p in pixels(im) if p[3] == 255}
-            self.assertNotIn((255, 255, 255), opaque)  # the digits are red, no white ink and no halo on dark
+            self.assertIn(RED, opaque)  # the digits in the level colour
+            self.assertNotIn(NAVY, opaque)  # no navy ink and no halo
 
-    def test_halo_only_where_the_colour_is_faint_on_the_taskbar(self):
-        def navy(im):
-            return sum(1 for p in pixels(im) if p[3] > 200 and p[:3] == NAVY)
-        for pct, colour in ((30, GREEN), (69, GOLD)):
+    def test_digits_reach_3_to_1_on_white(self):
+        con = panel_ns()["contrast"]
+        for pct, colour in ((30, GREEN), (69, GOLD), (93, RED)):
+            ns = panel_ns(limits(pct))
+            im = ns["tray_image"](ns["tray_key"](False))
+            inks = {p[:3] for p in pixels(im) if p[3] == 255} - {WHITE}
+            darkest = min(inks, key=sum)
+            self.assertGreaterEqual(con(darkest, WHITE), 3.0, colour)
+            if colour == GOLD:
+                self.assertNotIn(GOLD, inks)  # gold is 2:1 on white: a darker gold instead
+                self.assertGreater(darkest[0], darkest[1])  # still gold: red over green over blue
+                self.assertGreater(darkest[1], darkest[2])
+            else:
+                self.assertIn(colour, inks)  # green and red read as they are
+
+    def test_border_only_on_a_light_taskbar(self):
+        for pct, colour in ((30, GREEN), (69, GOLD), (93, RED)):
             light = panel_ns(limits(pct), light=True)
             dark = panel_ns(limits(pct), light=False)
-            self.assertGreater(navy(light["tray_image"](light["tray_key"](False))), 0, colour)
-            self.assertEqual(navy(dark["tray_image"](dark["tray_key"](False))), 0, colour)
-        red = panel_ns(limits(93), light=True)  # red reads on a light taskbar: no halo
-        self.assertFalse({p[:3] for p in pixels(red["tray_image"](red["tray_key"](False))) if p[3] > 200} - {RED})
+            on_light = light["tray_image"](light["tray_key"](False))
+            on_dark = dark["tray_image"](dark["tray_key"](False))
+            self.assertEqual(on_light.getpixel((8, 0))[:3], colour)  # 1 px border in the level colour
+            self.assertEqual(on_light.getpixel((8, 1))[:3], WHITE)  # 1 px thick
+            self.assertEqual(on_dark.getpixel((8, 0))[:3], WHITE)
 
     def test_head_greyed_and_faded_without_a_figure(self):
         ns = panel_ns({})
@@ -156,7 +171,7 @@ class Update(unittest.TestCase):
         self.update(busy, bg)  # nothing changed
         self.assertEqual(len(self.drawn), 1)
         self.update(idle, {"status": None, "waiting": None, "bg": []})
-        self.assertEqual(len(self.drawn), 2)  # every session stopped: hollow
+        self.assertEqual(len(self.drawn), 2)  # every session stopped: the white tile
         self.assertIs(self.icon.key[1], False)
         self.assertIn("all idle", self.icon.title)
         self.update(busy)
