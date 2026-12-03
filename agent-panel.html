@@ -426,6 +426,16 @@ body.prefs #prefs {
 .pclr:hover { color: var(--blue); background: var(--surface2); }
 #pmsg { font-size: 11px; color: var(--text); min-height: 16px; animation: rise .16s var(--ease); }
 #pmsg.err { color: var(--red); }
+/* About, at the bottom of the settings view: quiet, under a hairline, its text on the rows' text edge (their 12 px
+   padding and 1 px border); the links open outside the panel (agent-panel.pyw open_credit()) */
+#about { margin-top: auto; padding: 10px 13px 2px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+#about h3 { font-size: 11px; font-weight: 600; margin-bottom: 2px; }
+#about p { line-height: 18px; }
+.alink { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); cursor: pointer; }
+.alink:hover { text-decoration: underline; }
+.alink:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+#amsg { color: var(--red); }
+#amsg:not(:empty) { margin-top: 4px; }
 #usage { margin: 0 var(--edge); padding: 8px 0 10px; border-top: 1px solid var(--line); }
 .u { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; height: 22px;
      font-size: 11px; color: var(--muted); }
@@ -657,6 +667,17 @@ body.top #drop.open {
   </div>
   <div id="prows"></div>
   <div id="pmsg" role="status"></div>
+  <!--about-->
+  <section id="about" aria-labelledby="about-h">
+    <h3 id="about-h">About</h3>
+    <p>claude-plus-fa<span id="aver"></span></p>
+    <p>Made by Fırat Ada · <button type="button" class="alink" data-a="mail" data-tip
+      data-full="Opens your mail app">firatada@gmail.com</button></p>
+    <p>© 2026 Fırat Ada. <button type="button" class="alink" data-a="license" data-tip
+      data-full="Opens the license on GitHub">MIT License</button></p>
+    <div id="amsg" role="alert"></div>
+  </section>
+  <!--/about-->
 </section>
 <div id="bottom">
   <div id="upd" hidden></div>
@@ -2129,6 +2150,17 @@ list.addEventListener("click", e => { if (e.target.closest('[data-a="aside"]')) 
 $("hide").onclick = () => window.pywebview && api().hide();
 $("gear").onclick = () => prefsOpen() ? closePrefs(true) : openPrefs();
 $("pback").onclick = () => closePrefs(true);
+// About: this copy's version (window.VERSION, from its installed VERSION) and its two links, each opened by
+// agent-panel.pyw (open_credit(): the mail app, the license on GitHub), never inside the WebView; a refusal stays
+// under them until the next click on one
+$("aver").textContent = window.VERSION ? " v" + window.VERSION : "";
+$("about").addEventListener("click", e => {
+  const b = e.target.closest(".alink");
+  if (!b || !bridged) return;
+  tipHide();
+  $("amsg").textContent = "";
+  api().about_link(b.dataset.a).then(r => { if (r && r.err) $("amsg").textContent = r.t; });
+});
 
 // ----- the settings view: the gear right of Status opens it in the panel; its back arrow, the gear again or Esc
 // closes it (on top a click outside too, as for the set-aside list). The rows come from agent-panel.pyw

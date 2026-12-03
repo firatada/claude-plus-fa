@@ -103,4 +103,4 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 
 ## License
 
-[MIT](./LICENSE)
+© 2026 Fırat Ada. [MIT License](./LICENSE).

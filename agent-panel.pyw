@@ -317,6 +317,85 @@ def set_setting(key, value):
     return out
 
 
+# ----- the credit: the About section at the bottom of the settings view. Its words live here and nowhere else in the
+# code; agent-panel.html carries a copy between ABOUT_START and ABOUT_END, which keep_credit() checks at every start
+# and writes back from CREDIT when it was removed or altered. A guard against accidental loss, not against anyone
+# who means to take it out: the license allows that, as long as LICENSE's notice stays with the copies. -----
+CREDIT = {"name": "claude-plus-fa", "author": "Fırat Ada", "email": "firatada@gmail.com", "year": 2026,
+          "license": "MIT License", "license_url": "https://github.com/firatada/claude-plus-fa/blob/main/LICENSE"}
+ABOUT_START, ABOUT_END = "<!--about-->", "<!--/about-->"
+ABOUT_AFTER = re.compile(r'<div id="pmsg"[^>]*></div>')  # where a removed copy goes back: under the settings' line
+PANEL_LOG = os.path.join(STATE_DIR, "panel.log")  # the panel's own events (the credit written back); nothing of the user's
+
+
+def about_block():
+    """The About section exactly as agent-panel.html must carry it. The version is not in it: the page fills
+    #aver from window.VERSION, this copy's installed VERSION."""
+    c = {k: str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") for k, v in CREDIT.items()}
+    return (ABOUT_START + '\n'
+            '  <section id="about" aria-labelledby="about-h">\n'
+            '    <h3 id="about-h">About</h3>\n'
+            '    <p>%(name)s<span id="aver"></span></p>\n'
+            '    <p>Made by %(author)s · <button type="button" class="alink" data-a="mail" data-tip\n'
+            '      data-full="Opens your mail app">%(email)s</button></p>\n'
+            '    <p>© %(year)s %(author)s. <button type="button" class="alink" data-a="license" data-tip\n'
+            '      data-full="Opens the license on GitHub">%(license)s</button></p>\n'
+            '    <div id="amsg" role="alert"></div>\n'
+            '  </section>\n'
+            '  ' % c + ABOUT_END)
+
+
+def keep_credit(path, log=None):
+    """The page at `path` with the About section as about_block() has it: a copy removed or altered is written back
+    into the file (one line in the panel's log), no prompt. Returns the page's text (restored even when the file
+    cannot be written, so the window shows it), or None when the file cannot be read."""
+    log = log or (lambda *a: append_log(PANEL_LOG, *a))
+    try:
+        with open(path, encoding="utf-8", newline="") as f:  # read and written as it is, line ends included
+            text = f.read()
+    except OSError:
+        return None
+    nl = "\r\n" if "\r\n" in text else "\n"
+    want, name = about_block().replace("\n", nl), os.path.basename(path)
+    s = text.find(ABOUT_START)
+    e = text.find(ABOUT_END, s + 1) if s >= 0 else -1
+    if s >= 0 and e > s:
+        if text[s:e + len(ABOUT_END)] == want:
+            return text
+        new, how = text[:s] + want + text[e + len(ABOUT_END):], "altered"
+    else:
+        m = ABOUT_AFTER.search(text)
+        if not m:
+            log("the About credit is missing from %s and has no place to go back to" % name)
+            return text
+        new, how = text[:m.end()] + nl + "  " + want + text[m.end():], "missing"
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+        os.replace(tmp, path)
+        log("the About credit in %s was %s; written back from CREDIT" % (name, how))
+    except OSError as x:
+        log("the About credit in %s was %s; could not write it back (%s)" % (name, how, x))
+    return new
+
+
+def open_credit(which, startfile=None):
+    """A link in the About section: "mail" opens the user's mail app on a new message to the author, "license" the
+    repository's LICENSE on GitHub in the default browser. None when handed on, else err() for the line under it."""
+    startfile = startfile or os.startfile
+    url = {"mail": "mailto:" + CREDIT["email"], "license": CREDIT["license_url"]}.get(which)
+    if not url:
+        return err("Only the About section's links open here.")
+    try:
+        ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)  # ASFW_ANY: the page was clicked, what opens comes up
+        startfile(url)
+    except OSError:
+        return err("No mail app is set up on this PC. The address is " + CREDIT["email"] + "." if which == "mail"
+                   else "Could not open the browser. The license is at " + CREDIT["license_url"])
+    return None
+
+
 def full_src(path, cache={}):
     """A strip picture at full size, as a data URL of the file itself, and its size in pixels; cached by path, size
     and time (the strip's three, and a few that just left it)."""
@@ -4358,6 +4437,13 @@ class Api:
             return err("Could not open the browser. The page is " + STATUS_PAGE)
         return None
 
+    def about_link(self, which):
+        # a link in the settings view's About section: the mail app or the license on GitHub (open_credit())
+        try:
+            return open_credit(str(which))
+        except Exception:
+            return err("Could not open this.")
+
     def settings(self):
         try:
             return settings_rows()
@@ -4944,8 +5030,14 @@ class Panel:
         self.live = {}  # the session files of the last live pass, for peek()
         self.cmds = {}  # (pid, parent, exe) -> outside agent it is, or None; see outside_agents()
         self.peeks = {}  # what peek() read so far, by transcript: last prompts, first prompts, background commands
-        with open(HTML, encoding="utf-8") as f:
-            html = f.read().replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s;" % json.dumps(self.opts["dock"]), 1)
+        # claude-plus-fa's own update (agent-panel-update.py): the module and this copy's version (About shows it)
+        self.upd_mod = load_updates()
+        self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
+        html = keep_credit(HTML)  # the About credit checked, and written back when a copy lost it
+        if html is None:
+            with open(HTML, encoding="utf-8") as f:
+                html = f.read()
+        html = html.replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s; window.VERSION = %s;" % (json.dumps(self.opts["dock"]), json.dumps(self.version)), 1)
         # min_size=(0, 0) on every window: a minimum set as the form is made activates it (see quiet_forms())
         self.window = webview.create_window(TITLE, html=html, js_api=Api(self), width=WIDTH, height=600,
                                             min_size=(0, 0), frameless=True, easy_drag=False, background_color=BG)
@@ -5061,12 +5153,10 @@ class Panel:
         self.col = webview.create_window(COL_TITLE, html=chtml, js_api=ColumnApi(self), width=COL_W, height=200,
                                          min_size=(0, 0), frameless=True, easy_drag=False, on_top=True, hidden=True,
                                          focus=False, shadow=False, background_color="#FFFFFF")
-        # claude-plus-fa's own update (agent-panel-update.py): the module and this copy's version; an update under way
+        # the update (self.upd_mod and self.version are set before the page is read): an update under way
         # ({phase, version, notes, got}); the last one that failed ({version, error, from}); "Updated to" shown since
         # (version, when); whether this panel is handing over to the updater (it then quits keeping what is open);
         # the preview last closed (picture, when); what the panel an update replaced had open (restore.json)
-        self.upd_mod = load_updates()
-        self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
         self.upd_job, self.upd_failed, self.upd_done, self.updating, self.view_closed = None, None, None, False, None
         self.upd_failed = self.failed_before()
         self.restoring = load_restore()
