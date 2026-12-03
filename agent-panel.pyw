@@ -489,7 +489,7 @@ def load_reply():
 # restores what was saved. "updates": false in claude-plus.local.json turns the check off.
 UPDATE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-update.py")
 UPD_DIR = os.path.join(STATE_DIR, "updates")             # the download, the unpacked release, the copies, progress.json
-UPD_STATE = os.path.join(STATE_DIR, "updates.json")      # {checked, latest: {version, notes, url} or null, later}
+UPD_STATE = os.path.join(STATE_DIR, "updates.json")      # {checked, latest: {version, notes, url} or null, later, seen}
 UPD_LOG = os.path.join(STATE_DIR, "updates.log")         # each check, step and failure; never anything of the user's
 RESTORE_FILE = os.path.join(STATE_DIR, "restore.json")   # what the user had open, saved before the restart
 RESTORE_MAX = 900      # seconds: a restore.json older than this is not applied (a restart long after a failed update)
@@ -513,6 +513,13 @@ def load_updates():
 def updates_on():
     """The check for a newer release: on unless claude-plus.local.json says "updates": false (read at every look)."""
     return local("updates") is not False
+
+
+def own_releases():
+    """"show_own_releases": true in claude-plus.local.json (the maintainer's, off unless set): the line offers every
+    published release newer than the last one dismissed, even when this copy already is that version (read at every
+    look)."""
+    return local("show_own_releases") is True
 
 
 def upd_log(*a):
@@ -5158,6 +5165,7 @@ class Panel:
         # (version, when); whether this panel is handing over to the updater (it then quits keeping what is open);
         # the preview last closed (picture, when); what the panel an update replaced had open (restore.json)
         self.upd_job, self.upd_failed, self.upd_done, self.updating, self.view_closed = None, None, None, False, None
+        self.upd_current = None  # (version, when): Update on a release this copy already is ("Already on v<x>.")
         self.upd_failed = self.failed_before()
         self.restoring = load_restore()
         if self.restoring:
@@ -5309,6 +5317,9 @@ class Panel:
             self.restore_parts()  # after an update: the reply window's page and the preview, once each is up
             if self.upd_done and now - self.upd_done[1] >= self.upd_mod.DONE_SHOWN:
                 self.upd_done = None  # "Updated to v<x>." has been shown long enough
+                self.push()
+            if self.upd_current and now - self.upd_current[1] >= self.upd_mod.CURRENT_SHOWN:
+                self.upd_current = None  # "Already on v<x>." has been shown long enough
                 self.push()
             # the window in front, read once a turn: the reply window follows a session's terminal coming to the
             # front, and a copy is tied to the tab it was made in
@@ -6706,12 +6717,17 @@ class Panel:
         if self.upd_done and now - self.upd_done[1] < mod.DONE_SHOWN:
             v = self.upd_done[0]
             return {"phase": "done", "version": v, "notes": notes if rel and rel.get("version") == v else ""}
+        if self.upd_current and now - self.upd_current[1] < mod.CURRENT_SHOWN:
+            return {"phase": "current", "version": self.upd_current[0]}
         if mod.later_on(st, now):
             return None
         if self.upd_failed:
             return dict(self.upd_failed, phase="failed")
-        if rel and updates_on() and mod.newer(rel.get("version"), self.version):
-            return {"phase": "ready", "version": rel["version"], "notes": notes}
+        if rel and updates_on() and mod.offered(rel.get("version"), self.version, st, own_releases()):
+            view = {"phase": "ready", "version": rel["version"], "notes": notes}
+            if not mod.newer(rel["version"], self.version):
+                view["current"] = True  # show_own_releases: this copy already is that version; Update only closes it
+            return view
         return None
 
     def update_later(self):
@@ -6741,13 +6757,26 @@ class Panel:
 
     def update_now(self):
         """Update (or Try Again): the newer release known from the check, downloaded and installed on a thread of
-        its own (update_run()); nothing when one runs already or none is newer."""
+        its own (update_run()); nothing when one runs already or none is newer. With show_own_releases, Update on a
+        release this copy already is (or is past) downloads nothing: the release is marked seen and the line says
+        "Already on v<x>." for CURRENT_SHOWN."""
         mod = self.upd_mod
         if not mod or not self.version or self.upd_job:
             return
-        rel = mod.load_json(UPD_STATE).get("latest") or {}
+        st = mod.load_json(UPD_STATE)
+        rel = st.get("latest") if isinstance(st.get("latest"), dict) else {}
         version = rel.get("version") or (self.upd_failed or {}).get("version")
         if not mod.newer(version, self.version):
+            if rel.get("version") and own_releases() and mod.offered(rel["version"], self.version, st, True):
+                st["seen"] = rel["version"]
+                try:
+                    mod.save_json(UPD_STATE, st)
+                except OSError as e:
+                    upd_log("could not save updates.json:", repr(e))
+                self.upd_current = (rel["version"], time.time())
+                upd_log("update to v%s asked; this is v%s already, nothing installed, marked seen" % (
+                    rel["version"], self.version))
+                self.push()
             return
         self.dismiss_failure()
         self.upd_job = {"phase": "download", "version": version, "notes": rel.get("notes", ""), "got": 0}

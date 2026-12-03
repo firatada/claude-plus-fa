@@ -141,6 +141,16 @@ class Check(unittest.TestCase):
         self.assertTrue(U.check_due(now, now - 24 * 3600, True))
         self.assertFalse(U.check_due(now, now - 59, True))
 
+    def test_offered(self):
+        self.assertTrue(U.offered("1.1.0", "1.0.0", {}))
+        self.assertFalse(U.offered("1.0.0", "1.0.0", {}))
+        self.assertFalse(U.offered("1.0.0", "1.0.0", {"seen": None}, False))
+        self.assertTrue(U.offered("1.0.0", "1.0.0", {}, True))
+        self.assertTrue(U.offered("1.0.0", "1.1.0", {}, True))
+        self.assertFalse(U.offered("1.0.1", "1.0.1", {"seen": "1.0.1"}, True))
+        self.assertTrue(U.offered("1.0.2", "1.0.2", {"seen": "1.0.1"}, True))
+        self.assertFalse(U.offered(None, "1.0.0", {}, True))
+
     def test_later_lasts_24_hours(self):
         now = 1_000_000
         st = {"later": now + U.LATER}
@@ -462,7 +472,8 @@ def panel_parts(state_dir, logs):
     ns = {"os": os, "json": json, "time": time, "threading": threading, "UPD_DIR": os.path.join(state_dir, "updates"),
           "UPD_STATE": os.path.join(state_dir, "updates.json"), "RESTORE_FILE": os.path.join(state_dir, "restore.json"),
           "RESTORE_WAIT": 60, "upd_log": lambda *a: logs.append(" ".join(map(str, a))),
-          "updates_on": lambda: local.get("updates") is not False}
+          "updates_on": lambda: local.get("updates") is not False,
+          "own_releases": lambda: local.get("show_own_releases") is True}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     cls = type("P", (), {n: ns[n] for n in METHODS})
     return ns, cls, local
@@ -489,7 +500,7 @@ class PanelSide(unittest.TestCase):
         self.ns, cls, self.local = panel_parts(self.d, self.logs)
         p = self.p = cls()
         p.upd_mod, p.version = U, "1.0.0"
-        p.upd_job = p.upd_failed = p.upd_done = p.view_closed = p.restoring = None
+        p.upd_job = p.upd_failed = p.upd_done = p.upd_current = p.view_closed = p.restoring = None
         p.updating, p.visible, p.page_ready, p.reply_ready, p.view_ready = False, True, True, True, True
         p.view_at, p.reply_pick, p.strip_now, p.strip_items = None, None, None, []
         p.window, p.reply = Win({"app.snapshot()": '{"q": "loan"}'}), Win()
@@ -537,7 +548,8 @@ class PanelSide(unittest.TestCase):
 
     def fake_mod(self, zip_body=None, dictating=None):
         mod = type("M", (), {})()
-        for k in ("Failed", "load_json", "save_json", "newer", "plain", "verify", "LATER", "DONE_SHOWN", "later_on"):
+        for k in ("Failed", "load_json", "save_json", "newer", "plain", "verify", "LATER", "DONE_SHOWN", "later_on",
+                  "offered", "CURRENT_SHOWN"):
             setattr(mod, k, getattr(U, k))
 
         def download(version, dest, progress, opener=None):
@@ -558,6 +570,51 @@ class PanelSide(unittest.TestCase):
         self.ns["threading"] = type("T", (), {"Thread": lambda target, args, daemon: type("t", (), {"start": lambda s: target(*args)})()})
         p.update_now()
         return launched
+
+    def test_own_releases_off_installed_equal_shows_nothing(self):
+        self.latest("1.0.0")
+        self.assertIsNone(self.p.update_view())
+        self.p.update_now()
+        self.assertIsNone(self.p.upd_job)
+        self.assertIsNone(self.p.upd_current)
+        self.assertNotIn("seen", U.load_json(self.ns["UPD_STATE"]))
+
+    def test_own_releases_installed_equal_offered_then_already_on_and_seen(self):
+        self.local["show_own_releases"] = True
+        self.latest("1.0.0")
+        self.assertEqual(self.p.update_view(), {"phase": "ready", "version": "1.0.0", "notes": "- New", "current": True})
+        started = []
+        self.ns["threading"] = type("T", (), {"Thread": lambda **k: started.append(k)})
+        self.p.update_now()
+        self.assertEqual(started, [])  # nothing downloaded, nothing installed
+        self.assertIsNone(self.p.upd_job)
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["seen"], "1.0.0")
+        self.assertEqual(self.p.update_view(), {"phase": "current", "version": "1.0.0"})
+        self.assertIsNone(self.p.update_view(time.time() + U.CURRENT_SHOWN + 1))  # closed, and stays closed
+        self.p.upd_current = None
+        self.assertIsNone(self.p.update_view())
+        self.latest("1.1.0", seen="1.0.0")  # the next release shows again, even once this copy is it
+        self.p.version = "1.1.0"
+        self.assertEqual(self.p.update_view()["phase"], "ready")
+        self.p.version = "1.2.0"  # installed already past it
+        self.assertTrue(self.p.update_view()["current"])
+
+    def test_own_releases_later_works_as_before(self):
+        self.local["show_own_releases"] = True
+        self.latest("1.0.0")
+        self.p.update_later()
+        self.assertIsNone(self.p.update_view())
+        self.assertEqual(self.p.update_view(time.time() + U.LATER + 5)["phase"], "ready")
+        self.assertNotIn("seen", U.load_json(self.ns["UPD_STATE"]))
+
+    def test_own_releases_installed_older_updates_as_usual(self):
+        self.local["show_own_releases"] = True
+        self.latest()
+        self.assertNotIn("current", self.p.update_view())
+        self.run_update(self.fake_mod(b"<html>not a zip</html>"))
+        self.assertEqual(self.p.upd_failed["error"], "the download is not a zip file")  # the download was tried
+        self.assertIsNone(self.p.upd_current)
+        self.assertNotIn("seen", U.load_json(self.ns["UPD_STATE"]))
 
     def test_update_with_a_bad_download_keeps_this_version(self):
         launched = self.run_update(self.fake_mod(b"<html>not a zip</html>"))

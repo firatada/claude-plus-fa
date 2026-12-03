@@ -1292,11 +1292,13 @@ const UPD_TEXT = {
   save: () => "Saving what you have open…",
   install: u => `Installing v${u.version}… Field Agents closes and opens again as you left it.`,
   done: u => `Updated to v${u.version}.`,
+  current: u => `Already on v${u.version}.`,
   failed: u => `Update to v${u.version} failed: ${u.error}. You still have v${u.from}.`,
 };
 const UPD_ACTS = {  // [label, what it does (its tooltip), the api call]
   notes: u => [updOpen ? "Hide Notes" : "What's New", updOpen ? "Hides the notes of v" + u.version : "Shows what changed in v" + u.version, null],
-  update: u => ["Update", `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it; your sessions keep running`, "update_now"],
+  update: u => ["Update", u.current ? `You already have v${u.version}; nothing is downloaded, and this line closes`
+    : `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it; your sessions keep running`, "update_now"],
   retry: u => ["Try Again", `Downloads v${u.version} again and installs it`, "update_now"],
   later: () => ["Later", "Hides this for 24 hours", "update_later"],
 };
