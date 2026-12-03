@@ -138,23 +138,61 @@ class Picture(unittest.TestCase):
         return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
 
     def test_pixel_digits_fill_the_tile_crisply(self):
-        # (slot, light taskbar resting) -> the two digits' width and height: 1 px of tile round them, 1 or 2 px between
-        for (size, light), box in {(16, False): (13, 14), (16, True): (11, 12), (20, False): (17, 18),
-                                   (24, False): (22, 22), (32, False): (30, 30)}.items():
+        # (slot, light taskbar resting) -> the two digits' width and height: 1 px of tile round them (2 from 24 px,
+        # where the corners are rounder), 2 px between them
+        for (size, light), box in {(16, False): (14, 12), (16, True): (12, 10), (20, False): (18, 16),
+                                   (20, True): (14, 12), (24, False): (20, 18), (24, True): (18, 16),
+                                   (28, False): (24, 22), (32, False): (28, 26), (32, True): (24, 22)}.items():
             ns = panel_ns(limits(88), light=light, size=size)
             im = ns["tray_image"](ns["tray_key"](not light))
             colours = {p[:3] for p in pixels(im) if p[3] == 255}
             ink = WHITE if not light else RED
-            inside = im.crop((1, 1, size - 1, size - 1)) if light else im  # the border is in the level colour too
+            inside = im.crop((2, 2, size - 2, size - 2)) if light else im  # the border is in the level colour too
             self.assertEqual(self.ink_box(inside, ink), box, (size, light))
             self.assertEqual(colours, {RED, WHITE}, (size, light))  # no blur: tile and ink only
+
+    def test_nothing_touches_the_edge_or_the_border(self):
+        # every figure at every slot, dark and light, working and resting: each ink pixel has only plain tile round it
+        for size in (16, 20, 24, 28, 32):
+            for light, rest in ((False, False), (False, True), (True, False), (True, True)):
+                ns = panel_ns(light=light, size=size)
+                draw = ns["usage_image"]
+                digits = ns["tray_digits"]
+                for pct in range(101):
+                    ns["tray_digits"] = lambda room: ({c: ["." * 6] * 12 for c in "0123456789!"}, 1, 2)
+                    blank = draw(pct, size, rest, light).load()
+                    ns["tray_digits"] = digits
+                    im = draw(pct, size, rest, light).load()
+                    tile = blank[size // 2, size // 2]
+                    for y in range(size):
+                        for x in range(size):
+                            if im[x, y] != blank[x, y]:
+                                for yy in (y - 1, y, y + 1):
+                                    for xx in (x - 1, x, x + 1):
+                                        inside = 0 <= xx < size and 0 <= yy < size
+                                        self.assertTrue(inside and blank[xx, yy] == tile, (size, light, rest, pct, x, y))
+
+    def test_the_16_px_set_is_the_chosen_one(self):
+        # the maintainer's pick (2026-12-03): 6 x 12, 2 px strokes, outer corners cut, 2 px gap; 7 and 1, 3 and 8, 5 and
+        # 6, 0 and 8 apart by a whole stroke
+        g, k, gap = panel_ns()["tray_digits"](14)
+        self.assertEqual((k, gap, len(g["0"][0]), len(g["0"])), (1, 2, 6, 12))
+        self.assertEqual(g["8"], [".####.", "######", "##..##", "##..##", "##..##", ".####.", ".####.", "##..##",
+                                  "##..##", "##..##", "######", ".####."])
+        self.assertEqual(g["7"], ["######", "######", "....##", "....##", "...##.", "...##.", "..##..", "..##..",
+                                  "..##..", "..##..", "..##..", "..##.."])
+        for room in (12, 14, 18, 20, 24, 28):
+            g = panel_ns()["tray_digits"](room)[0]
+            for a, b in ("17", "38", "56", "08"):
+                differ = sum(p != q for ra, rb in zip(g[a], g[b]) for p, q in zip(ra, rb))
+                self.assertGreaterEqual(differ, 6, (room, a, b))
 
     def test_one_digit_and_the_bang_keep_the_height(self):
         for pct, text in ((7, "7"), (100, "!")):
             ns = panel_ns(limits(pct))
             im = ns["tray_image"](ns["tray_key"](True))
             ink = WHITE if pct == 100 else NAVY
-            self.assertEqual(self.ink_box(im, ink)[1], 14, text)
+            self.assertEqual(self.ink_box(im, ink)[1], 12, text)
 
     def test_every_set_is_whole_and_distinct(self):
         ns = panel_ns()
