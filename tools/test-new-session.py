@@ -16,20 +16,27 @@
 #     most recent folders, else home), Change… (the panel's pick_parent()), the folder made and a session started in
 #     it the same way (make_folder(): cmd, PowerShell for a UNC folder, inside the distro for a WSL folder), nothing
 #     made on a refused name, nothing deleted when the start fails, and the folder first in the menu next time
-#     (remember_made(), made_folders(), recent_folders()).
+#     (remember_made(), made_folders(), recent_folders());
+#   - a new session's card at once (start_new()'s --session-id and fresh(), the panel's add_fresh(), merge_fresh(),
+#     fresh_view(), unpin(), drop_fresh(), fresh_ready()): shown before Claude Code writes anything, the same card once
+#     it runs and once its transcript is listed, pinned on top until another session starts a turn or another card is
+#     clicked, marked as starting until Claude Code shows it, gone when its console ends with nothing written, a
+#     failed start said and taken out, Rename waiting for its prompt.
 # Run: python -I tools/test-new-session.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. subprocess.Popen is a fake that records, so no console is ever opened; folders are made on a temp folder with
 # the claude-plus-test- prefix and removed after.
-import ast, atexit, json, os, re, shutil, tempfile, threading, time, unittest
+import ast, atexit, json, os, re, shutil, tempfile, threading, time, unittest, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
+# the command a new session starts with: its id chosen by the panel
+NEW_RX = r"claude --dangerously-skip-permissions --session-id [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}"
 NAMES = ("RESUME", "NEW", "NEW_MAX", "WSL_UNC", "KEEP_OPEN", "PROBE_WAIT", "QUICK_EXIT", "LAUNCH_WAIT",
          "CREATE_NEW_CONSOLE", "CREATE_NO_WINDOW", "clean", "folder_exists", "open_session", "where_of", "folder_name",
          "wsl_folder", "claude_in", "new_way", "ended_quickly", "quick_exit_note", "recent_folders", "start_new", "ok",
          "err", "opening", "NEW_FILE", "BAD_CHARS", "RESERVED", "name_problem", "default_parent", "made_folders",
-         "remember_made", "make_folder")
+         "remember_made", "make_folder", "slug", "FRESH_RENAME_WAIT", "FRESH_FAILED_KEEP")
 STATE = tempfile.mkdtemp(prefix="claude-plus-test-newstate-")  # the panel's state folder: new-folders.json
 atexit.register(shutil.rmtree, STATE, True)
 
@@ -88,11 +95,13 @@ def panel():
         return got
     sub = type("S", (), {"Popen": Popen, "run": Run(), "TimeoutExpired": TimeoutExpired, "DEVNULL": -3,
                          "SubprocessError": Exception})
-    ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub,
+    ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
-          "short": lambda t, end="": t + end, "STATE_DIR": STATE}
+          "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE}
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
-                     + method("open", 2, "self.launched"),
+                     + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
+                     + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
+                     + method("fresh_ready", 3) + method("click", 2, "put_away"),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
     ns["panel_open"] = ns.pop("open")  # the panel's method, out of the way of the builtin open() the functions use
@@ -100,6 +109,9 @@ def panel():
 
 
 P = panel()
+
+
+SID = "0a0b0c0d-1111-4222-8333-444455556666"
 
 
 def sess(cwd, at, distro=None, headless=False):
@@ -178,7 +190,7 @@ class Start(Base):
         self.assertEqual(len(Popen.starts), 1)
         args, kw = Popen.starts[0]
         self.assertEqual(args[:2], ["cmd.exe", "/k"])
-        self.assertTrue(args[2].endswith("& claude --dangerously-skip-permissions"), args[2])
+        self.assertRegex(args[2], "& " + NEW_RX + "$")
         self.assertIn("title claude: with space", args[2])
         self.assertNotIn("--resume", args[2])
         self.assertEqual(kw["cwd"], self.dirs["with space"])
@@ -205,16 +217,16 @@ class Start(Base):
 
     def test_same_launcher_unc_and_wsl(self):
         # the kinds start_new() hands on, through open_session() as a resumed session uses it
-        P["open_session"]({"id": None, "cwd": "\\\\host\\share\\proj", "distro": None, "title": "proj"}, P["NEW"])
-        P["open_session"]({"id": None, "cwd": "/home/u/proj", "distro": "Ubuntu", "title": "proj"}, P["NEW"])
+        P["open_session"]({"id": None, "cwd": "\\\\host\\share\\proj", "distro": None, "title": "proj"}, P["NEW"] % SID)
+        P["open_session"]({"id": None, "cwd": "/home/u/proj", "distro": "Ubuntu", "title": "proj"}, P["NEW"] % SID)
         (a1, k1), (a2, k2) = Popen.starts
         self.assertEqual(a1[0], "powershell.exe")
-        self.assertTrue(a1[-1].endswith("; claude --dangerously-skip-permissions"))
+        self.assertTrue(a1[-1].endswith("; " + P["NEW"] % SID))
         self.assertEqual(k1["cwd"], "\\\\host\\share\\proj")
         self.assertIn("-NoExit", a1)
         # --exec, not --: wsl.exe runs what follows -- through a shell of its own, which would expand $? and $ec
         self.assertEqual(a2, ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/u/proj", "--exec", "bash", "-lic",
-                              "claude --dangerously-skip-permissions; " + P["KEEP_OPEN"]])
+                              P["NEW"] % SID + "; " + P["KEEP_OPEN"]])
         self.assertEqual(k2["creationflags"], P["CREATE_NEW_CONSOLE"])
 
     def test_keep_open_words(self):
@@ -235,15 +247,16 @@ class Start(Base):
         self.assertFalse(r["err"])
         args, kw = Popen.starts[0]
         self.assertEqual(args[:4], ["powershell.exe", "-NoLogo", "-NoExit", "-Command"])
-        self.assertTrue(args[4].endswith("; claude --dangerously-skip-permissions"))
+        self.assertRegex(args[4], "; " + NEW_RX + "$")
         self.assertEqual(kw["cwd"], "\\\\host\\share\\proj")
 
     def test_watch_told_of_the_console(self):
         told = []
         proc = Proc()
-        r = P["start_new"](self.dirs["alpha"], launch=lambda s, c: proc, watch=lambda p, n: told.append((p, n)))
+        r = P["start_new"](self.dirs["alpha"], launch=lambda s, c: proc,
+                           watch=lambda p, n, sid=None: told.append((p, n, sid)))
         self.assertFalse(r["err"])
-        self.assertEqual(told, [(proc, "alpha")])
+        self.assertEqual(told, [(proc, "alpha", None)])  # no card of its own (no fresh): said above the bottom link
 
 
 class WslWay(Base):
@@ -267,7 +280,7 @@ class WslWay(Base):
         (args, kw), asked = self.start(LOAN, ss, found=True)
         self.assertEqual(asked, [])  # the folder's own sessions decide; WSL is not asked
         self.assertEqual(args[:4], ["powershell.exe", "-NoLogo", "-NoExit", "-Command"])
-        self.assertTrue(args[4].endswith("; claude --dangerously-skip-permissions"))
+        self.assertRegex(args[4], "; " + NEW_RX + "$")
         self.assertIn("claude: my-project", args[4])
         self.assertEqual(kw["cwd"], LOAN)
 
@@ -281,7 +294,8 @@ class WslWay(Base):
         (args, kw), asked = self.start(LOAN, ss, found=False)
         self.assertEqual(asked, [])
         self.assertEqual(args[:6], ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/firat/my-project", "--exec"])
-        self.assertEqual(args[-1], "claude --dangerously-skip-permissions; " + P["KEEP_OPEN"])
+        self.assertRegex(args[-1], "^" + NEW_RX + "; ")
+        self.assertTrue(args[-1].endswith("; " + P["KEEP_OPEN"]))
 
     def test_latest_session_wins(self):
         ss = [sess("/home/firat/my-project", 10, distro="Ubuntu"), sess(LOAN, 60)]
@@ -323,7 +337,8 @@ class QuickExit(Base):
         said = []
         win = type("W", (), {"evaluate_js": lambda self, js: said.append(js)})()
         me = type("Panel", (), {"window": win, "returns": {}, "used": 0})()
-        me.launched, me.opening = {}, threading.Lock()
+        me.launched, me.opening, me.fresh = {}, threading.Lock(), {}
+        me.unpin, me.push = (lambda sid: None), (lambda: None)
         me.watch_launch = lambda proc, name, sid=None: P["watch_launch"](me, proc, name, sid)
         return me, said
 
@@ -541,7 +556,7 @@ class Make(Base):
         self.assertEqual(r["t"], "Starting a new session in fresh one…")
         args, kw = Popen.starts[0]
         self.assertEqual(args[:2], ["cmd.exe", "/k"])
-        self.assertTrue(args[2].endswith("& " + P["NEW"]))
+        self.assertRegex(args[2], "& " + NEW_RX + "$")
         self.assertEqual(kw["cwd"], path)
         self.assertEqual(self.kept, [path])
 
@@ -589,8 +604,8 @@ class Make(Base):
 
     def test_watched(self):
         seen = []
-        self.make(self.tmp, "watched", launch=lambda s, cmd: "proc", watch=lambda p, n: seen.append((p, n)))
-        self.assertEqual(seen, [("proc", "watched")])
+        self.make(self.tmp, "watched", launch=lambda s, cmd: "proc", watch=lambda p, n, sid=None: seen.append((p, n, sid)))
+        self.assertEqual(seen, [("proc", "watched", None)])
 
     def unc(self, parent, name, found):
         made, real_mkdir, real_isdir, real_lexists = [], os.mkdir, os.path.isdir, os.path.lexists
@@ -618,7 +633,7 @@ class Make(Base):
         self.assertEqual(made, ["\\\\wsl.localhost\\Ubuntu\\home\\u\\proj"])
         args, kw = Popen.starts[0]
         self.assertEqual(args[:6], ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/u/proj", "--exec"])
-        self.assertTrue(args[-1].startswith(P["NEW"] + "; "))
+        self.assertRegex(args[-1], "^" + NEW_RX + "; ")
 
     def test_wsl_folder_without_claude_inside(self):
         r, made = self.unc("\\\\wsl.localhost\\Ubuntu\\home\\u", "proj", False)
@@ -664,6 +679,172 @@ class MadeFirst(Base):
         with open(P["NEW_FILE"], "w") as f:
             f.write("{not json")
         self.assertEqual(P["made_folders"](), [])
+
+
+class Fresh(Base):
+    """A session the "+" menu starts: its card at once, the same card all along, on top until the user works elsewhere."""
+
+    class Proc:
+        def __init__(self):
+            self.code = None
+
+        def poll(self):
+            return self.code
+
+    def panel(self, live=None):
+        me = type("Panel", (), {})()
+        me.fresh, me.launched, me.sessions, me.pushed = {}, {}, [], []
+        me.events = type("Q", (), {"put": lambda q, ev: me.pushed.append(ev)})()
+        me.push = lambda: me.pushed.append("push")
+        me.find = lambda i: next((x for x in me.sessions if x["id"] == i), None)
+        self.live = live if live is not None else {}
+        P["running"] = lambda: self.live
+        for name in ("add_fresh", "merge_fresh", "fresh_view", "unpin", "drop_fresh", "fresh_ready"):
+            setattr(me, name, P[name].__get__(me))
+        return me
+
+    def tearDown(self):
+        P["running"] = lambda: {}
+        super().tearDown()
+
+    def start(self, me, folder="alpha"):
+        proc = self.Proc()
+        got = []
+        r = P["start_new"](self.dirs[folder], launch=lambda s, cmd: got.append(cmd) or proc, fresh=me.add_fresh,
+                           watch=lambda p, n, sid=None: got.append(("watch", n, sid)))
+        return r, proc, got
+
+    def test_start_names_its_id_and_shows_a_card_at_once(self):
+        me = self.panel()
+        r, proc, got = self.start(me)
+        sid = r["fresh"]
+        self.assertRegex(got[0], NEW_RX + "$")
+        self.assertTrue(got[0].endswith(sid))
+        self.assertEqual(got[1], ("watch", "alpha", sid))  # a quick exit is said under its card
+        self.assertIn("refresh", me.pushed)  # the poll loop scans now, not in up to 15 s
+        me.merge_fresh()
+        self.assertEqual([s["id"] for s in me.sessions], [sid])
+        s = me.sessions[0]
+        self.assertEqual((s["title"], s["cwd"], s["status"]), ("alpha", self.dirs["alpha"], None))
+        v = me.fresh_view(s)
+        self.assertTrue(v["pin"] and v["starting"] and v["noFile"])
+        self.assertLessEqual(abs(v["born"] / 1000 - time.time()), 2)
+
+    def test_the_same_card_once_running_and_once_listed(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        me.merge_fresh()
+        self.live[sid] = {"status": "idle", "pid": 77, "name": "alpha-3f", "waiting": None, "since": None}
+        me.merge_fresh()
+        self.assertEqual(len(me.sessions), 1)
+        s = me.sessions[0]
+        self.assertEqual((s["status"], s["pid"], s["title"]), ("idle", 77, "alpha-3f"))
+        self.assertNotIn("starting", me.fresh_view(s))  # Claude Code shows it: open, no longer starting
+        # its first prompt: scan() lists its transcript under the same id; the placeholder goes, the pin stays
+        me.sessions = [{"id": sid, "cwd": self.dirs["alpha"], "title": "alpha-3f", "status": "idle", "at": time.time()}]
+        me.merge_fresh()
+        self.assertEqual([x["id"] for x in me.sessions], [sid])
+        self.assertNotIn("placeholder", me.sessions[0])
+        v = me.fresh_view(me.sessions[0])
+        self.assertTrue(v["pin"])
+        self.assertNotIn("noFile", v)
+
+    def test_pin_ends_when_another_session_starts_a_turn(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        born = me.fresh[sid]["born"]
+        self.live["other"] = {"status": "busy", "since": (born - 60) * 1000}  # working since before: not the user here
+        me.merge_fresh()
+        self.assertTrue(me.fresh[sid]["pin"])
+        self.live["other"] = {"status": "busy", "since": (born + 5) * 1000}  # a prompt typed there after the start
+        me.merge_fresh()
+        self.assertFalse(me.fresh[sid]["pin"])
+        self.assertFalse(me.fresh_view(me.sessions[0])["pin"])
+
+    def test_pin_ends_on_a_click_on_another_card_and_on_a_newer_start(self):
+        me = self.panel()
+        a = self.start(me, "alpha")[0]["fresh"]
+        me.unpin(a)  # its own card clicked: it keeps the top
+        self.assertTrue(me.fresh[a]["pin"])
+        me.unpin("someone-else")
+        self.assertFalse(me.fresh[a]["pin"])
+        me.fresh[a]["pin"] = True
+        b = self.start(me, "beta")[0]["fresh"]
+        self.assertEqual((me.fresh[a]["pin"], me.fresh[b]["pin"]), (False, True))
+
+    def test_click_on_a_starting_card_does_nothing(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        me.merge_fresh()
+        me.used = 0
+        self.assertIsNone(P["click"](me, sid))
+
+    def test_console_ended_with_nothing_written_leaves(self):
+        me = self.panel()
+        r, proc, _ = self.start(me)
+        me.merge_fresh()
+        proc.code = 0
+        me.merge_fresh()  # within QUICK_EXIT: watch_launch() is to say it failed, the card stays meanwhile
+        self.assertEqual(len(me.sessions), 1)
+        me.fresh[r["fresh"]]["born"] -= P["QUICK_EXIT"] + 2
+        me.merge_fresh()
+        self.assertEqual((me.sessions, me.fresh), ([], {}))
+
+    def test_closed_before_its_first_prompt_leaves(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        self.live[sid] = {"status": "idle", "pid": 5}
+        me.merge_fresh()
+        del self.live[sid]
+        me.merge_fresh()
+        self.assertEqual(me.sessions, [])
+
+    def test_failed_start_said_then_taken_out(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        me.merge_fresh()
+        me.fresh[sid]["failed"] = time.time()  # watch_launch(): the console ended within QUICK_EXIT
+        me.fresh[sid]["proc"].code = 1
+        me.merge_fresh()
+        v = me.fresh_view(me.sessions[0])
+        self.assertTrue(v["failed"])
+        self.assertNotIn("starting", v)
+        me.drop_fresh(sid)  # the page has shown it and taken the card out
+        self.assertEqual((me.sessions, me.fresh), ([], {}))
+        self.assertIn("push", me.pushed)
+
+    def test_watch_launch_marks_the_card_failed(self):
+        said = []
+        me = self.panel()
+        me.window = type("W", (), {"evaluate_js": lambda w, js: said.append(js)})()
+        sid = self.start(me)[0]["fresh"]
+        me.merge_fresh()  # its card is there: the line goes under it at once
+        P["watch_launch"](me, Proc(1), "alpha", sid)
+        for _ in range(100):
+            if said:
+                break
+            time.sleep(0.02)
+        self.assertTrue(me.fresh[sid]["failed"])
+        self.assertTrue(me.fresh[sid]["pin"])  # it says so on top, where it was
+        self.assertTrue(said[0].endswith(", %s)" % json.dumps(sid)))  # under its card
+
+    def test_rename_waits_for_its_prompt(self):
+        me = self.panel()
+        sid = self.start(me)[0]["fresh"]
+        me.merge_fresh()
+        s = me.sessions[0]
+        P["console_rows"] = lambda pid: ["x"]
+        P["prompt_text"] = lambda rows: ""
+        self.assertIn("has not shown its prompt", me.fresh_ready(s, wait=0.3) or "")
+        later = threading.Timer(0.4, lambda: self.live.update({sid: {"status": "idle", "pid": 9}}))
+        later.start()
+        t = time.time()
+        self.assertIsNone(me.fresh_ready(s, wait=3))
+        self.assertGreater(time.time() - t, 0.3)
+        me.fresh[sid]["proc"].code = 1
+        del self.live[sid]
+        self.assertEqual(me.fresh_ready(s, wait=1), "It closed before it could be renamed.")
+        self.assertIn("WSL", me.fresh_ready(dict(s, distro="Ubuntu"), wait=0))
 
 
 if __name__ == "__main__":

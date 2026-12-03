@@ -215,7 +215,7 @@ class TrayThenCard(unittest.TestCase):
     def test_card_click_marks_the_panel_used(self):
         """Panel.click() (and open()) note the time first, so a tray click taken after it is stale."""
         c = take(set(), {"time": types.SimpleNamespace(time=lambda: 100.5)}, ("click", "open"))
-        p = types.SimpleNamespace(used=0.0, find=lambda sid: None)
+        p = types.SimpleNamespace(used=0.0, find=lambda sid: None, unpin=lambda sid: None)
         c["click"](p, "x")
         self.assertEqual(p.used, 100.5)
         p.used = 0.0
@@ -279,6 +279,7 @@ class CardAfterTray(unittest.TestCase):
         p = types.SimpleNamespace(visible=True, dragging=False, shots=None, wins={h: h for h in self.SID}, terminals=[],
                                   used=0.0, raised=None, front=CHROME, returns={})
         p.find = sessions.get
+        p.unpin = lambda sid: None  # a new session's pin: tools/test-new-session.py
         p.window_for = lambda s: s["pid"]
         p.other_names = lambda s: set()
         p.lift = p.stay_over = lambda h: None

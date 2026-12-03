@@ -181,6 +181,13 @@ body.top #find { display: contents; }
    the session busy or background work it started (subagents, Workflow agents, claude -p runs) still runs; a prompt in it waiting for an answer pulses red, the family's "this needs you", and
    is the only thing that pulses. Background and ring only, so the hover's blue border still shows. */
 .card.busy { background: var(--green-tint); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--green); }
+/* a session the "+" menu just started: its card comes in on top (glide()'s fade from above) with a still blue tint
+   and a thin blue ring for FRESH_MS, so it is not missed; the mark then fades away in 300 ms, ease-out (design.md:
+   no UI motion over 300 ms). Nothing pulses; under reduced motion the mark simply goes. A working or asking card's
+   own colours win (their rules come later). */
+.card.fresh { background: var(--hit); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--blue); }
+.card.marked { transition: transform .16s ease-out, background-color .3s var(--ease), box-shadow .3s var(--ease); }
+@media (prefers-reduced-motion: reduce) { .card.marked { transition: none; } }
 .card.ask { animation: alarm 1.2s ease-in-out infinite; }
 @keyframes alarm { 50% { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); } }
 /* the cache mark (agent-panel.pyw cache_view()): an open session left idle is warned before its prompt cache
@@ -785,7 +792,9 @@ const STATUS = {ask: "A prompt in it waits for your answer", busy: "Working", id
 // an open session with child runs or subagents running: the badge on the right of its card
 const delegated = s => !!s.status && !!(s.bg || []).length;
 // the session's own state, which its dot shows: the turning arc means it works itself
-const stateOf = s => !s.status ? "" : s.waiting ? "ask" : s.status === "busy" ? "busy" : "idle";
+// a session the "+" menu just started (agent-panel.pyw fresh_view()) counts as open from its first moment: its
+// console is coming up, and Claude Code has not shown it yet ("starting")
+const stateOf = s => s.starting ? "idle" : !s.status ? "" : s.waiting ? "ask" : s.status === "busy" ? "busy" : "idle";
 // its group in the list and its card's frame: background work puts an open session with the working ones, green
 // tint and ring included; asking beats it, closed never counts
 const groupOf = s => stateOf(s) === "idle" && delegated(s) ? "busy" : stateOf(s);
@@ -798,7 +807,9 @@ const runSince = s => groupOf(s) !== "busy" ? null : own(s) ? s.turn : s.bgSince
 // the order agent-panel.pyw sends stays, newest transcript first, so the session that last moved leads its
 // group. The sort is stable, so equal states never trade places.
 const RANK = {ask: 0, busy: 1, idle: 2, "": 3};
-const byState = list => [...list].sort((a, b) => RANK[groupOf(a)] - RANK[groupOf(b)]);
+// a session the "+" menu just started stays first until the user works in another session (agent-panel.pyw
+// merge_fresh(), unpin(): "pin"), whatever the groups
+const byState = list => [...list].sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || RANK[groupOf(a)] - RANK[groupOf(b)]);
 // how long a turn has run: 0:42, 12:05, 1:02:10
 function clock(ms) {
   const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
@@ -807,7 +818,8 @@ function clock(ms) {
 }
 // the session's own state in words; a working session's carries how long its turn has run ("Working, 0:42").
 // Background work never makes it say working: that is the badge's ("2 background runs, 3:10")
-const said = (s, st) => st === "busy" && own(s) ? "Working, " + clock(Date.now() - s.turn) : STATUS[st];
+const said = (s, st) => s.starting ? "Starting" : st === "busy" && own(s) ? "Working, " + clock(Date.now() - s.turn)
+                       : STATUS[st];
 function bgSaid(s) {
   const n = (s.bg || []).length;
   return n + (n === 1 ? " background run" : " background runs") + (s.bgSince ? ", " + clock(Date.now() - s.bgSince) : "");
@@ -837,13 +849,19 @@ function hit(t, q) {
 
 // "on GLM" / "on Codex": the limit fallback moved it there and it is not back on Claude yet (Back to Claude in its menu)
 const flagsOf = s => (s.via ? ["on " + s.via] : []).concat(s.hidden ? ["hidden"] : [], s.headless ? ["headless"] : [],
-                                                         s.here ? [] : ["folder deleted"]).join(" · ");
+                                                         s.here ? [] : ["folder deleted"],
+                                                         s.failed ? ["did not start"] : []).join(" · ");
+// how long a new session's card stays marked, and how long a failed one stays before it goes (it says why under it)
+const FRESH_MS = 6000, FAILED_MS = 6000;
+const fresh = s => !!s.born && Date.now() - s.born < FRESH_MS;
 // Cards are kept and patched, never redrawn wholesale: open sessions change every 2 s, and a
 // redrawn card would drop the pointer's hover and the tooltip on its title.
 function fill(el, s, q) {
   const st = stateOf(s), fr = groupOf(s);
+  const marked = s.born ? " marked" + (fresh(s) ? " fresh" : "") : "";
   el.className = "card" + (fr === "busy" || fr === "ask" ? " " + fr : "") + (s.here ? " here" : "") +
-                 (menuFor === s.id ? " target" : "");
+                 (menuFor === s.id ? " target" : "") + marked;
+  if (s.failed && !el.dataset.leaving) leaveLater(el, s.id);
   const av = el.querySelector(".av");
   sprite(av, FIGURE[figureOf(s)]);
   av.classList.toggle("gone", st === "");
@@ -864,7 +882,7 @@ function fill(el, s, q) {
     delete a.dataset.k;
   } else {
     delete a.dataset.turn;
-    a.textContent = s.age;
+    a.textContent = s.starting ? "starting…" : s.age;
     a.dataset.k = "age:" + s.id;
   }
   const flags = flagsOf(s);
@@ -934,6 +952,10 @@ function cardLabel(s, st) {
 // has the keyboard, so a screen reader does not re-read it every second; it is at most a second old when the
 // card gets the keyboard.
 function ticking() {
+  for (const el of document.querySelectorAll(".card.fresh")) {
+    const s = find(el.dataset.id);
+    if (!s || !fresh(s)) el.classList.remove("fresh");
+  }
   for (const el of document.querySelectorAll(".card[data-id]")) {
     const a = el.querySelector(".age[data-turn]"), w = el.querySelector(".bgw:not([hidden])");
     const cw = el.querySelector(".cw:not([hidden])");
@@ -966,6 +988,20 @@ function cardEl(s, old, q) {
   }
   fill(el, s, q);
   return el;
+}
+// A new session whose console closed at once: its card says so ("did not start", and the line under it from
+// agent-panel.pyw watch_launch()) for FAILED_MS, then leaves (design.md: fades while its height shrinks, 150 ms,
+// quicker than it came in; at once under reduced motion) and the panel forgets it (drop_new()).
+function leaveLater(el, id) {
+  el.dataset.leaving = "1";
+  setTimeout(() => {
+    const done = () => { el.style.visibility = "hidden"; api().drop_new(id); };
+    if (still.matches || !document.body.contains(el)) return done();
+    const h = el.getBoundingClientRect().height;
+    el.animate([{opacity: 1, height: h + "px", marginBottom: "8px"},
+                {opacity: 0, height: "0px", marginBottom: "0px", paddingTop: "0px", paddingBottom: "0px", borderWidth: "0px"}],
+               {duration: 150, easing: "ease-out", fill: "forwards"}).onfinish = done;
+  }, FAILED_MS);
 }
 function note(cls, text, id, tag) {
   const el = document.createElement(tag || "div");
@@ -1103,6 +1139,9 @@ function render() {
       }
       if (revealing) els.forEach(e => { if (!before.has(e)) { e.classList.remove("enter"); void e.offsetWidth; e.classList.add("enter"); } });
       glide(els, was);
+      // a new session's card comes in on top: the list goes up to it, so it is seen and can be renamed at once
+      const arrived = els.find(e => !before.has(e) && e.dataset && e.dataset.id && (find(e.dataset.id) || {}).pin);
+      if (arrived && !top && list.scrollTop) list.scrollTo({top: 0, behavior: still.matches ? "auto" : "smooth"});
     }
     revealing = false;
     if (tip && !document.body.contains(tipTarget)) tipHide();
@@ -1661,9 +1700,12 @@ function openMenu(s, card, x, y) {
       ? `Continues it with Claude in a new window once ${s.via} is idle, then closes the ${s.via} window`
       : `Continues it with Claude in a new window, from where ${s.via} stopped`,
     () => { closeMenu(); say(card, "Going back to Claude…", false, true); api().back(s.id).then(reply(card)); }]);
-  items.push(["Rename", s.status ? "Types /rename with the new name into its prompt, once Claude is idle there"
-                                 : "Gives it a new name, as /rename does; it keeps the name when resumed",
+  items.push(["Rename", s.starting ? "Types /rename with the new name into its prompt, once Claude Code has started there"
+                     : s.status ? "Types /rename with the new name into its prompt, once Claude is idle there"
+                     : "Gives it a new name, as /rename does; it keeps the name when resumed",
     () => { closeMenu(); startRename(card, s); }]);
+  // a session still starting has nothing else to act on yet; one with no conversation yet has nothing to delete
+  if (!s.starting) {
   // a headless run is set aside already, so Hide would change nothing
   if (!(s.headless && !s.hidden)) items.push(s.hidden
     ? ["Unhide", "Moves it back to the main list", () => { closeMenu(); api().set_hidden(s.id, false); announce("Moved back to the main list."); }]
@@ -1672,6 +1714,7 @@ function openMenu(s, card, x, y) {
     `Close “${s.title}”?`,
     "Its window closes and anything Claude is doing in it stops; the conversation is kept and can be resumed.",
     "Yes, Close", false, () => { say(card, "Closing…", false, true); api().close(s.id).then(reply(card)); })]);
+  if (!s.noFile) {
   if (items.length) items.push(null);
   if (s.distro) items.push(["Delete", "", null, true, "Stored inside WSL, so it cannot go to the Recycle Bin."]);
   else if (s.status) items.push(["Delete", "Closes it, then moves its conversation to the Recycle Bin", () => confirmIn(m, card,
@@ -1682,6 +1725,8 @@ function openMenu(s, card, x, y) {
     `Delete “${s.title}”?`,
     "Its conversation moves to the Recycle Bin; files in the project folder are not touched.",
     "Yes, Delete", true, () => { say(card, "Deleting…", false, true); api().delete(s.id).then(reply(card)); }), true]);
+  }
+  }
   for (const it of items) {
     if (!it) { m.insertAdjacentHTML("beforeend", '<div class="sep" role="separator"></div>'); continue; }
     const [label, outcome, act, danger, blocked] = it;
@@ -1801,7 +1846,8 @@ function openNewMenu(folders, atNew) {
   byKey = false;
   m.setAttribute("role", "menu");
   m.setAttribute("aria-label", "New session");
-  const start = r => r && say(null, r.t, r.err);
+  // a session started: its card shows at once on top (agent-panel.pyw add_fresh()), so the words go to a screen reader
+  const start = r => r && (r.fresh ? announce(r.t) : say(null, r.t, r.err));
   const item = (label, tip, act, stay) => {
     const b = document.createElement("button");
     b.className = "item";
@@ -1891,7 +1937,7 @@ function newFolderForm(m, folders, p) {
       st.busy = false; inp.readOnly = false;
       if (r && r.field && menu === m) { show(r.t); shake(); inp.focus({preventScroll: true}); return; }
       if (menu === m) closeMenu();
-      if (r) say(null, r.t, r.err);
+      if (r) r.fresh ? announce(r.t) : say(null, r.t, r.err);
     });
   };
   setParent(p);

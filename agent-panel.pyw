@@ -588,7 +588,7 @@ VIEW_MIN_W = 480       # logical pixels: the preview is never narrower (its head
 VIEW_MARGIN = 24       # logical pixels the preview keeps from the screen's edges and from the strip
 SESSION_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$")
 RESUME = "claude --resume %s --dangerously-skip-permissions"
-NEW = "claude --dangerously-skip-permissions"  # a new session from the header's "+" (start_new())
+NEW = "claude --dangerously-skip-permissions --session-id %s"  # a new session from the header's "+" (start_new())
 NEW_MAX = 10           # recent folders the "+" menu lists
 NEW_FILE = os.path.join(STATE_DIR, "new-folders.json")  # [{path, at}] made by New Folder…, newest first (made_folders())
 BAD_CHARS = '\\/:*?"<>|'  # what Windows does not allow in a folder's name (name_problem()), control characters too
@@ -638,6 +638,8 @@ STATUS_PAGE = "https://status.claude.com/"
 STATUS_API = "https://status.claude.com/api/v2/summary.json"  # Statuspage's public API: status and unresolved incidents
 STATUS_EVERY = 180     # seconds between reads of STATUS_API
 LAUNCH_WAIT = 8        # seconds a session opened from the panel is not opened again while Claude Code starts
+FRESH_RENAME_WAIT = 20  # seconds Rename on a session the "+" menu just started waits for Claude Code to show it idle
+FRESH_FAILED_KEEP = 30  # seconds a failed new session's card stays at most (the page takes it out after reading time)
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
 TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
@@ -1580,11 +1582,13 @@ def recent_folders(sessions, exists=folder_exists, n=NEW_MAX, made=()):
     return out
 
 
-def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=None):
+def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=None, fresh=None):
     """A new Claude Code session (NEW) in a new console in `path`, started as a closed session is resumed
     (open_session(): cmd, PowerShell for a UNC folder, wsl.exe --cd inside a distro); a folder inside a WSL distro
-    the way its own sessions run (new_way()). A folder gone since the menu listed it, or the picker showed it, is said
-    so and nothing starts. watch(process, name): told of every console started, to say so when it ends at once."""
+    the way its own sessions run (new_way()). Its session id is chosen here (--session-id), so the card that shows at
+    once (fresh(sid, name, cwd, distro, process)) is that session's from the start: never a second card. A folder gone
+    since the menu listed it, or the picker showed it, is said so and nothing starts. watch(process, name, sid): told of
+    every console started, to say so when it ends at once."""
     path = (path or "").strip()
     if not path:
         return None
@@ -1592,13 +1596,16 @@ def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=Non
     if not os.path.isdir(path):
         return err("%s is not there any more. Pick another folder." % path)
     distro, cwd = new_way(path, sessions, probe)
+    sid = str(uuid.uuid4())
     try:
-        proc = launch({"id": None, "cwd": cwd, "distro": distro, "title": name}, NEW)
+        proc = launch({"id": None, "cwd": cwd, "distro": distro, "title": name}, NEW % sid)
     except OSError as e:
         return err("Claude Code could not start in %s: %s" % (name, e.strerror or e))
+    if fresh:
+        fresh(sid, name, cwd, distro, proc)
     if watch and proc is not None:
-        watch(proc, name)
-    return ok("Starting a new session in %s…" % name)
+        watch(proc, name, sid if fresh else None)
+    return dict(ok("Starting a new session in %s…" % name), fresh=sid)
 
 
 # ---------- New Folder…: a new folder, and a new session in it ----------
@@ -1659,7 +1666,7 @@ def remember_made(path, now=None):
         pass
 
 
-def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in, watch=None, remember=None):
+def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in, watch=None, remember=None, fresh=None):
     """New Folder…: makes `name` inside `parent` (one level, never the folders above it) and starts a new session in
     it as a picked folder does (start_new()). What stops the folder being made answers with "field": the page keeps
     the form open and says it under the name. Nothing is ever deleted: a folder whose session then fails to start
@@ -1677,7 +1684,7 @@ def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in,
         return dict(err("Windows could not make the folder: %s" % (e.strerror or e)), field=True)
     if remember:
         remember(path)
-    return start_new(path, launch=launch, sessions=sessions, probe=probe, watch=watch)
+    return start_new(path, launch=launch, sessions=sessions, probe=probe, watch=watch, fresh=fresh)
 
 
 # ---------- bringing an open session's window forward ----------
@@ -4013,7 +4020,7 @@ class Api:
     def make_folder(self, parent, name):
         self._p.used = time.time()
         return make_folder(str(parent), str(name), sessions=list(self._p.sessions), watch=self._p.watch_launch,
-                           remember=remember_made)
+                           remember=remember_made, fresh=self._p.add_fresh)
 
     def pick_parent(self, start):
         self._p.used = time.time()
@@ -4021,7 +4028,12 @@ class Api:
 
     def new_session(self, path):
         self._p.used = time.time()
-        return start_new(str(path), sessions=list(self._p.sessions), watch=self._p.watch_launch)
+        return start_new(str(path), sessions=list(self._p.sessions), watch=self._p.watch_launch,
+                         fresh=self._p.add_fresh)
+
+    def drop_new(self, sid):
+        # the page has shown a new session's failure long enough and taken its card out
+        self._p.drop_fresh(str(sid))
 
     def pick_folder(self):
         self._p.used = time.time()
@@ -4657,6 +4669,7 @@ class Panel:
         self.paste_proc, self.paste_windows = None, None  # the paste key's process; the windows last written for it
         self.opening = threading.Lock()  # open() calls arrive on threads of their own, at once
         self.launched = {}  # session id -> when open() started it; cleared once ~/.claude/sessions shows it
+        self.fresh = {}  # session id -> a session the "+" menu started (add_fresh()): its card at once, pinned on top
         self.repairing, self.update_note = False, None  # a failed Claude Code update: being repaired; what is left
         self.claude_status = False  # status.claude.com, read every STATUS_EVERY by watch_status(); False: not read yet, None: unreadable
         self.turns = {}  # session id -> its current turn, for the working card's timer; see turn_start()
@@ -4910,6 +4923,7 @@ class Panel:
                 self.last_scan = self.last_live = now
                 try:
                     self.sessions = scan(self.cache)
+                    self.merge_fresh()
                     save_cache(self.cache)
                     self.scanned, self.error = True, None
                 except Exception as e:
@@ -5229,6 +5243,7 @@ class Panel:
         session's transcript time is read again too, so a session that just started working moves to
         the top within LIVE_EVERY, not at the next full scan (up to SCAN_EVERY later)."""
         live = running()
+        self.merge_fresh(live)
         known = {s["id"] for s in self.sessions}
         if any(sid not in known for sid in live):
             self.last_scan = 0  # a session the list does not have yet: scan now, not in up to 15 s
@@ -7819,7 +7834,8 @@ class Panel:
                              if warn or keep else None,
                              "via": (self.returns.get(s["id"]) or {}).get("via"),
                              "viaOpen": bool((self.returns.get(s["id"]) or {}).get("open")),
-                             "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])]}
+                             "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])],
+                             **self.fresh_view(s)}
                             for s in self.sessions if shown(s, now, hours)],
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
                           "seven_day": usage(lim.get("seven_day"), "%a %H:%M")},
@@ -7868,11 +7884,111 @@ class Panel:
     def find(self, sid):
         return next((s for s in self.sessions if s["id"] == sid), None)
 
+    # ----- a session the "+" menu started: its card at once, on top -----
+    def add_fresh(self, sid, name, cwd, distro, proc):
+        """start_new() started a session with this id: its card shows now (merge_fresh() after the scan this asks
+        for), marked and pinned on top until the user works in another session; any earlier one loses its pin."""
+        for f in self.fresh.values():
+            f["pin"] = False
+        self.launched[sid] = time.time()
+        self.fresh[sid] = {"id": sid, "title": name, "cwd": cwd, "distro": distro, "proc": proc, "born": time.time(),
+                           "pin": True, "seen": False, "failed": None}
+        self.events.put("refresh")
+
+    def merge_fresh(self, live=None):
+        """Puts the sessions the "+" menu started into self.sessions: a card of their own (placeholder) until Claude
+        Code writes a transcript, which scan() then lists under the same id. One whose console ended (or that closed)
+        before it wrote any leaves; a failed one stays for the page to say so (drop_fresh()). The pin ends once
+        another session starts a turn after it was started."""
+        if not self.fresh:
+            return
+        live = running() if live is None else live
+        have = {s["id"]: s for s in self.sessions}
+        now = time.time()
+        for sid, f in list(self.fresh.items()):
+            run = live.get(sid)
+            f["seen"] = f["seen"] or bool(run)
+            if f["pin"] and any(o.get("status") == "busy" and isinstance(o.get("since"), (int, float))
+                                and o["since"] / 1000.0 > f["born"] for k, o in live.items() if k != sid):
+                f["pin"] = False
+            s = have.get(sid)
+            if s and not s.get("placeholder"):  # its transcript is listed: the real card from here on
+                if not f["pin"]:
+                    del self.fresh[sid]
+                continue
+            ended = f["proc"] is not None and f["proc"].poll() is not None
+            if f["failed"] and now - f["failed"] < FRESH_FAILED_KEEP:
+                pass
+            # a console that ended within QUICK_EXIT is watch_launch()'s to say (failed); after that, it just leaves
+            elif f["failed"] or (f["seen"] and not run) or (ended and not run and now - f["born"] > QUICK_EXIT + 1):
+                del self.fresh[sid]
+                if s:
+                    self.sessions.remove(s)
+                continue
+            if not s:
+                s = {"id": sid, "cwd": f["cwd"], "distro": f["distro"], "title": f["title"], "folder": f["title"],
+                     "path": "" if f["distro"] else os.path.join(CLAUDE, "projects", slug(f["cwd"]), sid + ".jsonl"),
+                     "at": f["born"], "key": None, "headless": False, "cache": None, "ctx": None, "placeholder": True}
+                self.sessions.insert(0, s)
+            s["status"], s["pid"] = (run or {}).get("status"), (run or {}).get("pid")
+            s["waiting"], s["since"] = (run or {}).get("waiting"), (run or {}).get("since")
+            if (run or {}).get("name") and run["name"] != s.get("name"):
+                s["name"] = s["title"] = run["name"]
+
+    def fresh_view(self, s):
+        """What the page needs of a session the "+" menu started: born (marked a short while), pin (kept on top),
+        starting (Claude Code has not shown it yet), failed, noFile (no transcript yet: nothing to delete)."""
+        f = self.fresh.get(s["id"])
+        out = {}
+        if f:
+            out.update(born=int(f["born"] * 1000), pin=bool(f["pin"]))
+            if f["failed"]:
+                out["failed"] = True
+        if s.get("placeholder"):
+            out["noFile"] = True
+            if f and not f["failed"] and not s["status"] and not f["seen"] and \
+                    not (f["distro"] and time.time() - f["born"] > QUICK_EXIT):
+                out["starting"] = True
+        return out
+
+    def unpin(self, sid):
+        """The user works in another session (a click or a resume from its card): a new session leaves the top."""
+        for k, f in self.fresh.items():
+            if k != sid:
+                f["pin"] = False
+
+    def drop_fresh(self, sid):
+        f = self.fresh.pop(sid, None)
+        if f:
+            self.sessions = [s for s in self.sessions if not (s["id"] == sid and s.get("placeholder"))]
+            self.push()
+
+    def fresh_ready(self, s, wait=None):
+        """Rename on a session the "+" menu just started: waits (up to FRESH_RENAME_WAIT) until Claude Code shows it
+        idle with its prompt drawn, since a name typed before that would be lost. None when ready, else why not."""
+        if s["distro"]:
+            return "It runs inside WSL. Rename it once its first prompt is sent, or type /rename there."
+        end = time.time() + (FRESH_RENAME_WAIT if wait is None else wait)
+        while True:
+            run = running().get(s["id"])
+            if run and run.get("status") == "idle" and not run.get("waiting"):
+                rows = console_rows(run["pid"])
+                if rows and prompt_text(rows) is not None:
+                    return None
+            f = self.fresh.get(s["id"])
+            if not f or f["failed"] or (f["proc"] is not None and f["proc"].poll() is not None and not run):
+                return "It closed before it could be renamed."
+            if time.time() > end:
+                return ("Claude Code has not shown its prompt in %s yet. Look at its window (a question may be open "
+                        "there), then rename it." % s["folder"])
+            time.sleep(0.2)
+
     # ----- what the page asks for -----
     def click(self, sid):
         self.used = time.time()
+        self.unpin(sid)
         s = self.find(sid)
-        if not s:
+        if not s or (s.get("placeholder") and not s["status"]):  # still starting: its own console is coming up
             return None
         if not folder_exists(s):
             return err("Its folder was deleted. Hide or delete it from its menu.")
@@ -7907,7 +8023,7 @@ class Panel:
         if not got:
             return None
         return start_new(got[0] if isinstance(got, (list, tuple)) else got, sessions=list(self.sessions),
-                         watch=getattr(self, "watch_launch", None))
+                         watch=getattr(self, "watch_launch", None), fresh=getattr(self, "add_fresh", None))
 
     def pick_parent(self, start, dialog=None):
         """New Folder…'s Change…: Windows' folder picker, owned by the panel, opening in the folder shown now; answers
@@ -7929,8 +8045,9 @@ class Panel:
         session until Claude Code registers it in ~/.claude/sessions (read here afresh, not the list's status, which
         can be LIVE_EVERY old) or LAUNCH_WAIT passes."""
         self.used = time.time()
+        self.unpin(sid)
         s = self.find(sid)
-        if not s or not folder_exists(s):
+        if not s or not folder_exists(s) or s.get("placeholder"):  # a new session has nothing to resume yet
             return None
         if sid in self.returns:
             # on GLM or Codex: its window is raised while it still runs there, otherwise it comes back to Claude
@@ -7962,6 +8079,15 @@ class Panel:
                 return
             if sid:
                 self.launched.pop(sid, None)
+            f = self.fresh.get(sid)
+            if f:  # a new session's card says it did not start, on top, then goes (the page takes it out: drop_new())
+                f["failed"] = time.time()
+                for _ in range(40):  # a console that ended at once may come before its card: the line goes under it
+                    if self.find(sid):
+                        break
+                    time.sleep(0.05)
+                self.push()
+                time.sleep(0.15)
             try:
                 self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(quick_exit_note(name, code)), json.dumps(sid)))
             except Exception:
@@ -8004,8 +8130,14 @@ class Panel:
             return err("That session is gone.")
         if sid in self.returns and self.returns[sid].get("open"):
             return err("It is running on %s. Rename it once it is back on Claude." % self.returns[sid]["via"])
+        if s.get("placeholder"):
+            why = self.fresh_ready(s)
+            if why:
+                return err(why)
         with self.opening:
             live = running().get(sid)
+            if not live and s.get("placeholder"):
+                return err("It closed before it could be renamed.")
             if not live and time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT:
                 return err("It is starting. Rename it in a moment.")
             if live:
@@ -8037,7 +8169,7 @@ class Panel:
         if hit:
             hit["title"] = name
         self.push()
-        r = ok("Renamed to %s." % short(name, end="."))
+        r = ok("Renamed to %s" % short(name, end="."))
         r["title"] = name
         return r
 

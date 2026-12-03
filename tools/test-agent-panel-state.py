@@ -363,6 +363,7 @@ class HeadlessShown(unittest.TestCase):
             bg_start = lambda self, s, seen: None
             keeping = lambda self: False
             update_view = lambda self, now=None: None  # the update line: tools/test-updates.py
+            fresh_view = lambda self, s: {}  # a new session's card: tools/test-new-session.py
         self.p = P()
         self.p.sessions, self.p.kept = self.sessions, {}
 
@@ -515,7 +516,7 @@ class LastActivity(unittest.TestCase):
 
         class P:
             update_live = self.ns["update_live"]
-            find_windows = background = feed_shots = push = check_alerts = check_cache = check_keepalive = watch_return = keep_voice = noop
+            find_windows = background = feed_shots = push = check_alerts = check_cache = check_keepalive = watch_return = keep_voice = merge_fresh = noop
         p = P()
         p.sessions, p.launched, p.last_scan = sessions, {}, 1
         p.update_live()
