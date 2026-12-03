@@ -119,6 +119,27 @@ body.top #find { display: contents; }
 @media (prefers-reduced-motion: reduce) { #new:active { transform: none; } }
 /* its menu: a folder's name on one line, cut with "…" (the full path is the item's tooltip) */
 .pop.newm .item { max-width: 248px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* New Folder…: the menu's bottom as a name field, the line saying what is wrong with the name, and where it goes */
+/* the box's edge on the items' hover edge, its text, the line and "In" on the items' text edge */
+.nf { width: 236px; padding: 4px 0 2px; animation: drop .16s var(--ease); }
+.nf .pbox { width: auto; height: 30px; padding: 0 4px 0 9px; border-radius: var(--r-ctl); }
+.nf .pbox input { font-size: inherit; }
+.nf .pbox.bad { border-color: var(--red); box-shadow: 0 0 0 3px rgba(225, 29, 72, .16); }
+.nfe { padding: 4px 10px 0; font-size: 11px; line-height: 14px; color: var(--red); overflow-wrap: anywhere;
+       animation: drop .16s var(--ease); }
+.nfe[hidden] { display: none; }
+.nfin { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 6px 0 10px; font-size: 11px;
+        color: var(--muted); white-space: nowrap; }
+.nfp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nfp b { font-weight: 600; color: var(--text); }
+.nlink { flex: none; margin-left: -4px; padding: 2px 4px; border: 0; border-radius: var(--r-small); background: none; color: var(--blue);
+         font: inherit; font-weight: 600; }
+.nlink:hover { text-decoration: underline; }
+.nlink:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--blue); }
+/* the hint gives way first when the folder's name is long (mindmap inline-editing.md) */
+.nfh { flex: 0 1000 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: clip; }
+.shake { animation: shake .4s ease-in-out; }
+@keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
 #q { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; color: var(--text); }
 #q::placeholder { color: var(--faint); }
 #q::-webkit-search-cancel-button, #q::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
@@ -1767,10 +1788,10 @@ function endRename(ed) {
   render();
 }
 // "+" right of the search: the folders of recent sessions (agent-panel.pyw recent_folders(), newest first, each once, only
-// those still there), then Choose folder…, Windows' folder picker; a pick starts claude --dangerously-skip-permissions
-// in a new console there (start_new()). It is the card menu's element, so Esc, a click outside, Tab, scroll, focus
-// loss and the arrow keys treat it alike, and the focus goes back to "+".
-function openNewMenu(folders) {
+// those still there), then New Folder… (newFolder() below) and Choose Folder…, Windows' folder picker; a pick starts
+// claude --dangerously-skip-permissions in a new console there (start_new()). It is the card menu's element, so Esc,
+// a click outside, Tab, scroll, focus loss and the arrow keys treat it alike, and the focus goes back to "+".
+function openNewMenu(folders, atNew) {
   tipHide(); closeMenu(); sayGone();
   const btn = $("new");
   menuCard = btn;
@@ -1781,22 +1802,130 @@ function openNewMenu(folders) {
   m.setAttribute("role", "menu");
   m.setAttribute("aria-label", "New session");
   const start = r => r && say(null, r.t, r.err);
-  const item = (label, tip, act) => {
+  const item = (label, tip, act, stay) => {
     const b = document.createElement("button");
     b.className = "item";
     b.setAttribute("role", "menuitem");
     b.textContent = label;
     b.dataset.tip = ""; b.dataset.full = tip;
-    b.onclick = () => { closeMenu(); act(); };
+    b.onclick = () => { if (!stay) closeMenu(); act(); };
     m.append(b);
+    return b;
   };
   for (const f of folders) item(f.name, f.path, () => api().new_session(f.path).then(start));
   if (folders.length) m.insertAdjacentHTML("beforeend", '<div class="sep" role="separator"></div>');
-  item("Choose folder…", "Picks any folder for the new session", () => api().pick_folder().then(start));
+  const nb = item("New Folder…", "Makes a new folder and starts a session in it",
+                  () => newFolder(m, folders), true);
+  item("Choose Folder…", "Picks any folder for the new session", () => api().pick_folder().then(start));
   document.body.append(m);
-  const r = btn.getBoundingClientRect();
+  placeNew(m);
+  (atNew ? nb : m.querySelector(".item")).focus({preventScroll: true});
+}
+function placeNew(m) {
+  const r = $("new").getBoundingClientRect();
   placePop(m, r.right - m.offsetWidth, r.bottom + 4);
-  m.querySelector(".item").focus({preventScroll: true});
+}
+// New Folder…: the menu's bottom (New Folder… and Choose Folder…) turns into a name field, focused, and under it where
+// the folder goes: "In <folder>" (agent-panel.pyw default_parent(): the folder holding most of the recent ones, else
+// home) and Change…, Windows' folder picker for it. The name is checked as it is typed (name_problem(): characters
+// and names Windows does not allow, a trailing dot or space, a folder already there), an empty one only on Enter;
+// the line under the field says what is wrong, and every Enter refused shakes the field (mindmap
+// design-form-validation.md). Enter makes the folder and starts a session in it (make_folder()), as a picked folder
+// does. Esc puts back what the field held when the keyboard came into it; unchanged, it goes back to the menu's list
+// (mindmap design-forms.md, as the settings view's minutes box). Nothing is ever deleted.
+let picking = false;  // the folder picker is open: the panel losing focus to it keeps the form
+function newFolder(m, folders) {
+  if (m.querySelector(".nf")) return;
+  api().new_parent().then(p => { if (menu === m && p) newFolderForm(m, folders, p); });
+}
+function newFolderForm(m, folders, p) {
+  tipHide();
+  const tail = m.querySelectorAll(".item");
+  tail[tail.length - 1].remove(); tail[tail.length - 2].remove();
+  m.setAttribute("aria-label", "New session or folder");
+  const f = document.createElement("div");
+  f.className = "nf";
+  f.setAttribute("role", "group");
+  f.setAttribute("aria-label", "New Folder");
+  f.innerHTML = `<label class="pbox"><input type="text" name="cpfa-folder-entry" placeholder="Folder name"
+    spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-1p-ignore data-lpignore="true"
+    data-form-type="other" aria-label="Name of the new folder" aria-describedby="nfe nfin"><button type="button"
+    class="pclr" tabindex="-1" aria-label="Clear" data-tip data-full="Clears the name" hidden><svg width="8" height="8"
+    viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6"
+    stroke-linecap="round"/></svg></button></label><div class="nfe" id="nfe" hidden></div><div class="nfin" id="nfin"
+    ><span class="nfp" data-tip>In <b></b></span><button type="button" class="nlink" data-tip
+    data-full="Picks the folder it goes in">Change…</button><span class="nfh" aria-hidden="true">Enter · Esc</span></div>`;
+  m.append(f);
+  const inp = f.querySelector("input"), clr = f.querySelector(".pclr"), box = f.querySelector(".pbox");
+  const line = f.querySelector(".nfe"), where = f.querySelector(".nfp"), change = f.querySelector(".nlink");
+  const st = {parent: "", tried: false, seq: 0, busy: false, atFocus: ""};
+  const setParent = q => {
+    st.parent = q.path;
+    where.querySelector("b").textContent = q.name;
+    where.dataset.full = q.path;
+  };
+  const show = why => {
+    box.classList.toggle("bad", !!why);
+    inp.setAttribute("aria-invalid", why ? "true" : "false");
+    if ((line.textContent || null) !== (why || null)) {
+      line.textContent = why || "";
+      line.hidden = !why;
+      if (why) announce(why);
+      placeNew(m);
+    }
+  };
+  const shake = () => { box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); };
+  box.addEventListener("animationend", () => box.classList.remove("shake"));
+  const check = () => {
+    const v = inp.value, n = ++st.seq;
+    clr.hidden = !v;
+    if (!v) return show(st.tried ? "Type a name first." : null);
+    api().check_folder(st.parent, v).then(why => { if (n === st.seq && menu === m) show(why || null); });
+  };
+  const go = () => {
+    if (st.busy) return;
+    st.tried = true;
+    if (!inp.value) { show("Type a name first."); shake(); return; }
+    st.busy = true; inp.readOnly = true; ++st.seq;
+    api().make_folder(st.parent, inp.value).then(r => {
+      st.busy = false; inp.readOnly = false;
+      if (r && r.field && menu === m) { show(r.t); shake(); inp.focus({preventScroll: true}); return; }
+      if (menu === m) closeMenu();
+      if (r) say(null, r.t, r.err);
+    });
+  };
+  setParent(p);
+  inp.addEventListener("focus", () => { st.atFocus = inp.value; });
+  inp.addEventListener("input", check);
+  clr.addEventListener("mousedown", e => e.preventDefault());
+  clr.onclick = () => { inp.value = ""; check(); inp.focus(); };
+  change.onclick = () => {
+    if (st.busy) return;
+    tipHide();
+    picking = true;
+    api().pick_parent(st.parent).then(q => {
+      picking = false;
+      if (menu !== m) return;
+      if (q && q.path) setParent(q);
+      if (q && q.err) show(q.t);
+      else check();
+      inp.focus({preventScroll: true});
+    });
+  };
+  // the form keeps its own keys: Enter makes the folder, Esc as above, Tab goes between the field and Change… (the
+  // × inside the field is not a stop), and the arrows, Home and End stay with the caret instead of walking the menu
+  f.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target === inp) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
+    else if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation(); tipHide();
+      if (e.target === inp && inp.value !== st.atFocus) { inp.value = st.atFocus; st.tried = false; check(); }
+      else if (!st.busy) { byKey = true; openNewMenu(folders, true); }
+    }
+    else if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); (e.target === inp ? change : inp).focus(); }
+    else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) e.stopPropagation();
+  });
+  placeNew(m);
+  inp.focus({preventScroll: true});
 }
 $("new").onclick = e => {
   byKey = e.detail === 0;
@@ -1889,7 +2018,7 @@ $("drop").addEventListener("scroll", () => { tipHide(); peekHide(); sayGone(); c
 // a window raised over the panel sends no pointerleave, so losing focus ends the hold as well;
 // on top it also closes the list under the strip, as a dropdown does
 addEventListener("blur", () => {
-  tipHide(); closeMenu(); hovering = false;
+  tipHide(); if (!picking) closeMenu(); hovering = false;
   if (onTop()) { showHidden = false; closePrefs(false); }
   lastKey = null; render();
 });

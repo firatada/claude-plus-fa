@@ -93,6 +93,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`, `"updates": false`.
 - Open or hide Field Agents with `Ctrl+Alt+C`, its tray icon or its desktop icon.
 - A window covering part of Field Agents, the screenshot strip or the Reply window? Rest the pointer on the part you can see and we bring all three to the front, while your typing stays in the window you were in; move away without clicking and we put them back under that window.
+- Starting something new? Click **+** beside the search, then **New Folder…**, and type a name: we make the folder and start a session in it.
 - Rename a session from its card's right-click menu: we type `/rename` for you, or write the name into a closed session.
 - Drag the screenshot strip or the reply window back near its first place and we snap it home; close either with its ×, and bring it back with its button at the top of Field Agents.
 - A session terminal you minimise leaves the taskbar and comes back from its card. **Show All Terminals** in the tray menu brings every one back.

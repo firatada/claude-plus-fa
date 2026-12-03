@@ -9,20 +9,29 @@
 #     folder gone at launch is said so and nothing starts;
 #   - a console that ends at once (ended_quickly(), the panel's watch_launch()): said so with its exit code, under the
 #     card for a resume (which may then be tried again at once), above the bottom link for a new session;
-#   - Choose folder… (the panel's pick_folder()): the picker opens in the latest session's folder, Cancel does nothing,
-#     a picked folder starts a session, a picker that fails is said so.
+#   - Choose Folder… (the panel's pick_folder()): the picker opens in the latest session's folder, Cancel does nothing,
+#     a picked folder starts a session, a picker that fails is said so;
+#   - New Folder…: the name's checks (name_problem(): empty, characters and names Windows does not allow, a trailing
+#     dot or space, a folder or file already there), where it goes unless changed (default_parent(): the folder holding
+#     most recent folders, else home), Change… (the panel's pick_parent()), the folder made and a session started in
+#     it the same way (make_folder(): cmd, PowerShell for a UNC folder, inside the distro for a WSL folder), nothing
+#     made on a refused name, nothing deleted when the start fails, and the folder first in the menu next time
+#     (remember_made(), made_folders(), recent_folders()).
 # Run: python -I tools/test-new-session.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. subprocess.Popen is a fake that records, so no console is ever opened; folders are made on a temp folder with
 # the claude-plus-test- prefix and removed after.
-import ast, json, os, re, shutil, tempfile, threading, time, unittest
+import ast, atexit, json, os, re, shutil, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("RESUME", "NEW", "NEW_MAX", "WSL_UNC", "KEEP_OPEN", "PROBE_WAIT", "QUICK_EXIT", "LAUNCH_WAIT",
          "CREATE_NEW_CONSOLE", "CREATE_NO_WINDOW", "clean", "folder_exists", "open_session", "where_of", "folder_name",
          "wsl_folder", "claude_in", "new_way", "ended_quickly", "quick_exit_note", "recent_folders", "start_new", "ok",
-         "err", "opening")
+         "err", "opening", "NEW_FILE", "BAD_CHARS", "RESERVED", "name_problem", "default_parent", "made_folders",
+         "remember_made", "make_folder")
+STATE = tempfile.mkdtemp(prefix="claude-plus-test-newstate-")  # the panel's state folder: new-folders.json
+atexit.register(shutil.rmtree, STATE, True)
 
 
 class Popen:
@@ -81,10 +90,12 @@ def panel():
                          "SubprocessError": Exception})
     ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
-          "short": lambda t, end="": t + end}
-    mod = ast.Module(body=keep + method("pick_folder", 2) + method("watch_launch", 4) + method("open", 2, "self.launched"),
+          "short": lambda t, end="": t + end, "STATE_DIR": STATE}
+    mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
+                     + method("open", 2, "self.launched"),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
+    ns["panel_open"] = ns.pop("open")  # the panel's method, out of the way of the builtin open() the functions use
     return ns
 
 
@@ -364,7 +375,7 @@ class QuickExit(Base):
             return dead
         P["open_session"] = launch
         try:
-            r = P["open"](me, "sid1")
+            r = P["panel_open"](me, "sid1")
         finally:
             P["open_session"] = real
         self.assertEqual(r["opening"], "Opening…")
@@ -382,7 +393,7 @@ class QuickExit(Base):
         s = {"id": "sid2", "cwd": LOAN, "distro": None, "title": "Loan", "folder": "my-project", "status": None}
         me.find = lambda sid: s
         with WslIsDir():
-            P["open"](me, "sid2")
+            P["panel_open"](me, "sid2")
         args, kw = Popen.starts[0]
         self.assertEqual(args[:3], ["powershell.exe", "-NoLogo", "-NoExit"])
         self.assertTrue(args[-1].endswith("; claude --resume sid2 --dangerously-skip-permissions"))
@@ -426,6 +437,233 @@ class Pick(Base):
         r = P["pick_folder"](self.me(), lambda kind, directory: (shutil.rmtree(p), (p,))[1])
         self.assertTrue(r["err"])
         self.assertEqual(Popen.starts, [])
+
+
+class Names(Base):
+    def why(self, name):
+        return P["name_problem"](self.tmp, name)
+
+    def test_empty(self):
+        self.assertEqual(self.why(""), "Type a name first.")
+
+    def test_characters_windows_does_not_allow(self):
+        for c in '\\/:*?"<>|':
+            got = self.why("a%sb" % c)
+            self.assertEqual(got, "Windows does not allow %s in a folder name." % c, c)
+        self.assertEqual(self.why("a:b*c:"), "Windows does not allow : * in a folder name.")
+        self.assertEqual(self.why("a\tb"), "Windows does not allow control characters in a folder name.")
+
+    def test_reserved_names(self):
+        for n in ("CON", "con", "Nul", "PRN", "aux", "COM1", "com9", "LPT1", "lpt9", "con.txt", "NUL.tar.gz"):
+            self.assertEqual(self.why(n), "Windows keeps %s for itself. Choose another name." % n.split(".")[0].upper(), n)
+        for n in ("console", "com10", "com0", "lpt", "nul-x", "icon", "aux2"):
+            self.assertIsNone(self.why(n), n)
+
+    def test_trailing_dot_or_space(self):
+        self.assertEqual(self.why("notes."), "A folder name cannot end with a dot.")
+        self.assertEqual(self.why("notes "), "A folder name cannot end with a space.")
+        self.assertEqual(self.why("   "), "A folder name cannot end with a space.")
+
+    def test_already_there(self):
+        name = os.path.basename(self.tmp)
+        self.assertEqual(self.why("alpha"), "%s already has a folder called alpha." % name)
+        self.assertEqual(self.why("ALPHA"), "%s already has a folder called ALPHA." % name)  # Windows ignores case
+        open(os.path.join(self.tmp, "notes.txt"), "w").close()
+        self.assertEqual(self.why("notes.txt"), "%s already has a file called notes.txt." % name)
+
+    def test_good_names(self):
+        for n in ("new-project", "çalışma ğüşiöç", ".config", " leading", "a.b", "my project (2)", "x" * 100):
+            self.assertIsNone(self.why(n), n)
+
+
+class Parent(Base):
+    def test_folder_holding_most(self):
+        d, apps, other = self.dirs, os.path.join(self.tmp, "apps"), os.path.join(self.tmp, "other")
+        for p in (apps, other):
+            os.mkdir(p)
+        fs = [{"path": os.path.join(other, "x")}, {"path": os.path.join(apps, "a")}, {"path": os.path.join(apps, "b")},
+              {"path": d["alpha"]}, {"path": os.path.join(other, "y")}, {"path": os.path.join(apps.upper(), "c")}]
+        self.assertEqual(P["default_parent"](fs).lower(), apps.lower())
+
+    def test_tie_goes_to_newest(self):
+        a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
+        for p in (a, b):
+            os.mkdir(p)
+        fs = [{"path": os.path.join(b, "1")}, {"path": os.path.join(a, "1")}, {"path": os.path.join(a, "2")},
+              {"path": os.path.join(b, "2")}]
+        self.assertEqual(P["default_parent"](fs), b)
+
+    def test_home_when_nothing_or_gone(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(P["default_parent"]([]), home)
+        self.assertEqual(P["default_parent"]([{"path": "C:\\"}]), home)  # a drive root has nothing above it
+        gone = os.path.join(self.tmp, "gone-parent", "x")
+        self.assertEqual(P["default_parent"]([{"path": gone}], home="H"), "H")
+
+    def test_unc_and_wsl(self):
+        fs = [{"path": "\\\\wsl.localhost\\Ubuntu\\home\\u\\p1"},
+              {"path": "\\\\wsl.localhost\\Ubuntu\\home\\u\\p2"}, {"path": "\\\\host\\share\\p3"}]
+        self.assertEqual(P["default_parent"](fs, isdir=lambda p: True), "\\\\wsl.localhost\\Ubuntu\\home\\u")
+
+    def test_pick_parent(self):
+        me, asked = type("Panel", (), {})(), []
+
+        def dialog(kind, directory):
+            asked.append((kind, directory))
+            return (self.dirs["beta"],)
+        self.assertEqual(P["pick_parent"](me, self.dirs["alpha"], dialog), {"path": self.dirs["beta"], "name": "beta"})
+        self.assertEqual(asked, [(20, self.dirs["alpha"])])
+        self.assertIsNone(P["pick_parent"](me, self.dirs["alpha"], lambda kind, directory: None))
+        asked.clear()
+        P["pick_parent"](me, os.path.join(self.tmp, "nowhere"), lambda kind, directory: asked.append(directory))
+        self.assertEqual(asked, [os.path.expanduser("~")])
+
+        def bad(kind, directory):
+            raise RuntimeError("no")
+        self.assertTrue(P["pick_parent"](me, self.dirs["alpha"], bad)["err"])
+        self.assertEqual(Popen.starts, [])
+
+
+class Make(Base):
+    def setUp(self):
+        super().setUp()
+        self.kept = []
+
+    def make(self, parent, name, **kw):
+        return P["make_folder"](parent, name, remember=self.kept.append, **kw)
+
+    def test_made_and_started_in_it(self):
+        r = self.make(self.tmp, "fresh one")
+        path = os.path.join(self.tmp, "fresh one")
+        self.assertTrue(os.path.isdir(path))
+        self.assertFalse(r["err"])
+        self.assertNotIn("field", r)
+        self.assertEqual(r["t"], "Starting a new session in fresh one…")
+        args, kw = Popen.starts[0]
+        self.assertEqual(args[:2], ["cmd.exe", "/k"])
+        self.assertTrue(args[2].endswith("& " + P["NEW"]))
+        self.assertEqual(kw["cwd"], path)
+        self.assertEqual(self.kept, [path])
+
+    def test_refused_names_make_nothing(self):
+        before = sorted(os.listdir(self.tmp))
+        for n in ("", "a:b", "CON", "x.", "x ", "alpha"):
+            r = self.make(self.tmp, n)
+            self.assertTrue(r["err"], n)
+            self.assertTrue(r["field"], n)
+        self.assertEqual(sorted(os.listdir(self.tmp)), before)
+        self.assertEqual(Popen.starts, [])
+        self.assertEqual(self.kept, [])
+
+    def test_parent_gone(self):
+        gone = self.dirs["gone"]
+        shutil.rmtree(gone)
+        r = self.make(gone, "x")
+        self.assertTrue(r["field"])
+        self.assertIn("not there any more", r["t"])
+        self.assertFalse(os.path.exists(gone))
+        self.assertEqual(Popen.starts, [])
+
+    def test_windows_refuses(self):
+        real = os.mkdir
+
+        def refuse(p, *a):
+            raise PermissionError(5, "Access is denied")
+        os.mkdir = refuse
+        try:
+            r = self.make(self.tmp, "locked")
+        finally:
+            os.mkdir = real
+        self.assertTrue(r["field"])
+        self.assertEqual(r["t"], "Windows could not make the folder: Access is denied")
+        self.assertEqual(Popen.starts, [])
+
+    def test_start_fails_folder_stays(self):
+        def bad(s, cmd):
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+        r = self.make(self.tmp, "kept", launch=bad)
+        self.assertTrue(r["err"])
+        self.assertNotIn("field", r)  # said above the bottom link, the form closed
+        self.assertIn("could not start", r["t"])
+        self.assertTrue(os.path.isdir(os.path.join(self.tmp, "kept")))  # never deleted
+
+    def test_watched(self):
+        seen = []
+        self.make(self.tmp, "watched", launch=lambda s, cmd: "proc", watch=lambda p, n: seen.append((p, n)))
+        self.assertEqual(seen, [("proc", "watched")])
+
+    def unc(self, parent, name, found):
+        made, real_mkdir, real_isdir, real_lexists = [], os.mkdir, os.path.isdir, os.path.lexists
+        os.mkdir = lambda p, *a: made.append(p)
+        os.path.isdir = lambda p: True if p.startswith("\\\\") else real_isdir(p)
+        P["name_problem"].__defaults__ = (lambda p: False,)
+        try:
+            r = self.make(parent, name, probe=lambda d: found)
+        finally:
+            os.mkdir, os.path.isdir = real_mkdir, real_isdir
+            P["name_problem"].__defaults__ = (real_lexists,)
+        return r, made
+
+    def test_unc_share_powershell(self):
+        r, made = self.unc("\\\\host\\share\\work", "proj", False)
+        self.assertFalse(r["err"])
+        self.assertEqual(made, ["\\\\host\\share\\work\\proj"])
+        args, kw = Popen.starts[0]
+        self.assertEqual(args[0], "powershell.exe")
+        self.assertEqual(kw["cwd"], "\\\\host\\share\\work\\proj")
+
+    def test_wsl_folder_inside_the_distro(self):
+        r, made = self.unc("\\\\wsl.localhost\\Ubuntu\\home\\u", "proj", True)
+        self.assertFalse(r["err"])
+        self.assertEqual(made, ["\\\\wsl.localhost\\Ubuntu\\home\\u\\proj"])
+        args, kw = Popen.starts[0]
+        self.assertEqual(args[:6], ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/u/proj", "--exec"])
+        self.assertTrue(args[-1].startswith(P["NEW"] + "; "))
+
+    def test_wsl_folder_without_claude_inside(self):
+        r, made = self.unc("\\\\wsl.localhost\\Ubuntu\\home\\u", "proj", False)
+        args, kw = Popen.starts[0]
+        self.assertEqual(args[0], "powershell.exe")
+        self.assertEqual(kw["cwd"], "\\\\wsl.localhost\\Ubuntu\\home\\u\\proj")
+
+
+class MadeFirst(Base):
+    def setUp(self):
+        super().setUp()
+        if os.path.exists(P["NEW_FILE"]):
+            os.remove(P["NEW_FILE"])
+        self.addCleanup(lambda: os.path.exists(P["NEW_FILE"]) and os.remove(P["NEW_FILE"]))
+
+    def test_remembered_first_next_time(self):
+        d = self.dirs
+        P["remember_made"](d["gamma"], now=100)
+        got = P["recent_folders"]([sess(d["alpha"], 50), sess(d["beta"], 200)], made=P["made_folders"]())
+        self.assertEqual([f["name"] for f in got], ["beta", "gamma", "alpha"])
+        P["remember_made"](d["with space"], now=300)
+        got = P["recent_folders"]([sess(d["alpha"], 50), sess(d["beta"], 200)], made=P["made_folders"]())
+        self.assertEqual(got[0], {"path": d["with space"], "name": "with space"})
+
+    def test_once_and_only_while_there(self):
+        d = self.dirs
+        P["remember_made"](d["alpha"], now=100)
+        P["remember_made"](d["gone"], now=150)
+        shutil.rmtree(d["gone"])
+        got = P["recent_folders"]([sess(d["alpha"].upper(), 120)], made=P["made_folders"]())
+        self.assertEqual([f["path"].lower() for f in got], [d["alpha"].lower()])
+
+    def test_kept_newest_first_at_most_ten(self):
+        for i in range(14):
+            P["remember_made"](os.path.join(self.tmp, "m%02d" % i), now=i)
+        P["remember_made"](os.path.join(self.tmp, "M03"), now=99)
+        got = P["made_folders"]()
+        self.assertEqual(len(got), P["NEW_MAX"])
+        self.assertEqual(os.path.basename(got[0]["path"]), "M03")
+        self.assertEqual([os.path.basename(m["path"]) for m in got].count("m03"), 0)
+
+    def test_unreadable_file(self):
+        with open(P["NEW_FILE"], "w") as f:
+            f.write("{not json")
+        self.assertEqual(P["made_folders"](), [])
 
 
 if __name__ == "__main__":

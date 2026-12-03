@@ -588,6 +588,9 @@ SESSION_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 RESUME = "claude --resume %s --dangerously-skip-permissions"
 NEW = "claude --dangerously-skip-permissions"  # a new session from the header's "+" (start_new())
 NEW_MAX = 10           # recent folders the "+" menu lists
+NEW_FILE = os.path.join(STATE_DIR, "new-folders.json")  # [{path, at}] made by New Folder…, newest first (made_folders())
+BAD_CHARS = '\\/:*?"<>|'  # what Windows does not allow in a folder's name (name_problem()), control characters too
+RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)  # names Windows keeps for devices
 # run after claude inside a distro: a claude that fails (not installed there: 127) leaves its console open on the error
 # instead of closing it at once; a clean exit closes it as before
 KEEP_OPEN = 'ec=$?; [ $ec -ne 0 ] && { echo; echo "Claude Code exited ($ec). Press Enter to close."; read; }'
@@ -1521,11 +1524,15 @@ def quick_exit_note(name, code):
     return err("Claude Code closed right after starting in %s (exit code %s)." % (name, code))
 
 
-def recent_folders(sessions, exists=folder_exists, n=NEW_MAX):
+def recent_folders(sessions, exists=folder_exists, n=NEW_MAX, made=()):
     """The folders the "+" menu offers: those of the sessions with the latest activity first, each once (Windows
-    ignores case), only folders still there, at most n; headless runs are left out. Each {"path": where_of(), "name"}."""
+    ignores case), only folders still there, at most n; headless runs are left out. Each {"path": where_of(), "name"}.
+    made: the folders New Folder… made ({path, at}), in by the time they were made, since a session started there
+    has no transcript, and so no place in the list, until its first prompt."""
     out, seen = [], set()
-    for s in sorted(sessions, key=lambda s: s.get("at") or 0, reverse=True):
+    made = [{"cwd": m["path"], "at": m.get("at") or 0, "distro": None, "folder": folder_name(m["path"])}
+            for m in made if isinstance(m, dict) and m.get("path")]
+    for s in sorted(list(sessions) + made, key=lambda s: s.get("at") or 0, reverse=True):
         if s.get("headless") or not s.get("cwd"):
             continue
         path = where_of(s)
@@ -1558,6 +1565,85 @@ def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=Non
     if watch and proc is not None:
         watch(proc, name)
     return ok("Starting a new session in %s…" % name)
+
+
+# ---------- New Folder…: a new folder, and a new session in it ----------
+def name_problem(parent, name, lexists=os.path.lexists):
+    """What stops `name` becoming a folder in `parent`, as the line under the field says it; None when it can be made.
+    The page asks as the name is typed, and marks an empty name only on Enter."""
+    if not name:
+        return "Type a name first."
+    bad = "".join(dict.fromkeys(c for c in name if c in BAD_CHARS))
+    if bad:
+        return "Windows does not allow %s in a folder name." % " ".join(bad)
+    if any(ord(c) < 32 for c in name):
+        return "Windows does not allow control characters in a folder name."
+    if RESERVED.match(name):
+        return "Windows keeps %s for itself. Choose another name." % name.split(".")[0].upper()
+    if name.endswith("."):
+        return "A folder name cannot end with a dot."
+    if name.endswith(" "):
+        return "A folder name cannot end with a space."
+    path = os.path.join(parent, name)
+    if lexists(path):
+        return "%s already has a %s called %s." % (folder_name(parent), "folder" if os.path.isdir(path) else "file", name)
+    return None
+
+
+def default_parent(folders, home=None, isdir=os.path.isdir):
+    """Where New Folder… puts the folder unless the user changes it: the folder holding most of the "+" menu's recent
+    folders (recent_folders(), newest first, so a tie goes to the one holding the newest), else the home folder."""
+    count, order = {}, []
+    for f in folders:
+        path = f["path"].rstrip("\\/")
+        up = os.path.dirname(path)
+        if not up or up.rstrip("\\/").lower() == path.lower():  # a drive root has no folder above it
+            continue
+        if up.lower() not in count:
+            order.append(up)
+            count[up.lower()] = 0
+        count[up.lower()] += 1
+    best = max(order, key=lambda p: count[p.lower()], default=None)
+    return best if best and isdir(best) else (home or os.path.expanduser("~"))
+
+
+def made_folders():
+    try:
+        got = json.load(open(NEW_FILE, encoding="utf-8"))
+        return [m for m in got if isinstance(m, dict) and isinstance(m.get("path"), str)] if isinstance(got, list) else []
+    except Exception:
+        return []
+
+
+def remember_made(path, now=None):
+    """A folder New Folder… made, kept so the "+" menu lists it first next time (recent_folders()); NEW_MAX at most."""
+    keep = [m for m in made_folders() if m["path"].lower() != path.lower()]
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        json.dump([{"path": path, "at": now or time.time()}] + keep[:NEW_MAX - 1], open(NEW_FILE, "w", encoding="utf-8"))
+    except Exception:
+        pass
+
+
+def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in, watch=None, remember=None):
+    """New Folder…: makes `name` inside `parent` (one level, never the folders above it) and starts a new session in
+    it as a picked folder does (start_new()). What stops the folder being made answers with "field": the page keeps
+    the form open and says it under the name. Nothing is ever deleted: a folder whose session then fails to start
+    stays, empty, and the failure is said above the bottom link."""
+    parent = (parent or "").strip()
+    if not parent or not os.path.isdir(parent):
+        return dict(err("%s is not there any more. Change… picks another folder." % (parent or "The folder")), field=True)
+    why = name_problem(parent, name or "")
+    if why:
+        return dict(err(why), field=True)
+    path = os.path.join(parent, name)
+    try:
+        os.mkdir(path)
+    except OSError as e:
+        return dict(err("Windows could not make the folder: %s" % (e.strerror or e)), field=True)
+    if remember:
+        remember(path)
+    return start_new(path, launch=launch, sessions=sessions, probe=probe, watch=watch)
 
 
 # ---------- bringing an open session's window forward ----------
@@ -3861,9 +3947,32 @@ class Api:
 
     def new_folders(self):
         try:
-            return recent_folders(list(self._p.sessions))
+            return recent_folders(list(self._p.sessions), made=made_folders())
         except Exception:
             return []
+
+    def new_parent(self):
+        """New Folder…'s place to start with (default_parent()): {path, name}."""
+        try:
+            path = default_parent(recent_folders(list(self._p.sessions), made=made_folders()))
+        except Exception:
+            path = os.path.expanduser("~")
+        return {"path": path, "name": folder_name(path)}
+
+    def check_folder(self, parent, name):
+        try:
+            return name_problem(str(parent), str(name)) if name else None
+        except Exception:
+            return None
+
+    def make_folder(self, parent, name):
+        self._p.used = time.time()
+        return make_folder(str(parent), str(name), sessions=list(self._p.sessions), watch=self._p.watch_launch,
+                           remember=remember_made)
+
+    def pick_parent(self, start):
+        self._p.used = time.time()
+        return self._p.pick_parent(str(start))
 
     def new_session(self, path):
         self._p.used = time.time()
@@ -7740,9 +7849,9 @@ class Panel:
         return ok("Double-click to open it.")
 
     def pick_folder(self, dialog=None):
-        """The "+" menu's Choose folder…: Windows' own folder picker, owned by the panel, opening in the folder of the
+        """The "+" menu's Choose Folder…: Windows' own folder picker, owned by the panel, opening in the folder of the
         latest session (recent_folders()); the folder picked gets a new session (start_new()), Cancel does nothing."""
-        recent = recent_folders(list(self.sessions), n=1)
+        recent = recent_folders(list(self.sessions), n=1, made=made_folders())
         start = recent[0]["path"] if recent else os.path.expanduser("~")
         kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or getattr(webview, "FOLDER_DIALOG", 20)
         try:
@@ -7753,6 +7862,20 @@ class Panel:
             return None
         return start_new(got[0] if isinstance(got, (list, tuple)) else got, sessions=list(self.sessions),
                          watch=getattr(self, "watch_launch", None))
+
+    def pick_parent(self, start, dialog=None):
+        """New Folder…'s Change…: Windows' folder picker, owned by the panel, opening in the folder shown now; answers
+        {path, name} of the folder picked, None on Cancel."""
+        kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or getattr(webview, "FOLDER_DIALOG", 20)
+        start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+        try:
+            got = (dialog or self.window.create_file_dialog)(kind, directory=start)
+        except Exception:
+            return err("The folder picker could not open.")
+        if not got:
+            return None
+        path = got[0] if isinstance(got, (list, tuple)) else got
+        return {"path": path, "name": folder_name(path)}
 
     def open(self, sid):
         """Start a closed session, once. Each call runs on its own thread, and a held Enter or Space on a card sends
