@@ -2285,8 +2285,9 @@ $("about").addEventListener("click", e => {
 // ----- the settings view: the gear right of Status opens it in the panel; its back arrow, the gear again or Esc
 // closes it (on top a click outside too, as for the set-aside list). The rows come from agent-panel.pyw
 // (settings_rows(): {key, kind, label, hint, value, blocked, why, tip, default, max}; a blocked row is dimmed, its
-// control unusable; "why" is the amber line under it), each drawn by its kind; a change
-// is saved at once (set_setting()), which answers with the rows as they now stand and a line for #pmsg -----
+// control unusable; "why" is the amber line under it), each drawn by its kind ("switch", "minutes", or "note": the
+// words and the reason only, no control); a change is saved at once (set_setting()), which answers with the rows as
+// they now stand and a line for #pmsg -----
 const prefsOpen = () => document.body.classList.contains("prefs");
 let pmsgJob = null;
 function openPrefs() {
@@ -2341,6 +2342,12 @@ function drawRows(rs) {
   const box = $("prows");
   for (const r of rs) {
     let el = box.querySelector(`.prow[data-key="${r.key}"]`);
+    if (el && el._row && el._row.kind !== r.kind) {  // a row that changed its kind (a switch or a line) is made again
+      const fresh = rowEl(r);
+      if (fresh) el.replaceWith(fresh); else el.remove();
+      el = fresh;
+      if (!el) continue;
+    }
     if (!el) { el = rowEl(r); if (!el) continue; box.append(el); }
     el._row = r;
     patchRow(el, r);
@@ -2412,6 +2419,9 @@ function rowEl(r) {
     });
     clr.addEventListener("mousedown", e => e.preventDefault());
     clr.onclick = () => { clearTimeout(job); inp.value = ""; clr.hidden = true; inp.focus(); };
+  } else if (r.kind === "note") {
+    // a setting that cannot be changed here now: its words and the reason, no control
+    el.querySelector(".pl").removeAttribute("for");
   } else return null;  // a kind this page cannot draw yet
   return el;
 }

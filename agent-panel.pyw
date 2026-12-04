@@ -223,6 +223,57 @@ def idle_minutes(default):
     return min(MINUTES_MAX, max(1, int(round(v))))
 
 
+PASTE_PY = (os.path.join(CLAUDE, "paste_warning.py"),                                    # installed
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "paste_warning.py"))  # run from the repo
+NO_WT = "Windows Terminal is not installed on this PC."
+
+
+def paste_warning_py():
+    """paste_warning.py loaded as a module (Windows Terminal's warning before a long paste); None when it is missing
+    or does not load."""
+    script = next((f for f in PASTE_PY if os.path.exists(f)), None)
+    if not script:
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("paste_warning", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def paste_default(log=None):
+    """At every start: the warning off once in each Windows Terminal settings file not set up before (an install that
+    came without the installer, or a Windows Terminal installed since). One line in the panel's log per file."""
+    log = log or (lambda *a: append_log(PANEL_LOG, *a))
+    mod = paste_warning_py()
+    try:
+        for line in mod.apply_default() if mod else ():
+            log(line.split(None, 1)[1] if line.startswith("ok") else line)
+    except Exception as x:
+        log("long-paste warning: %s" % x)
+
+
+def paste_row():
+    """The row for Windows Terminal's warning before a long paste: a switch showing the value its settings file
+    holds now, or a line without a switch when Windows Terminal is not installed or its file cannot be read."""
+    row = {"key": "paste_warning", "kind": "switch", "label": "Warn before a Long Paste in Windows Terminal",
+           "hint": "Windows Terminal asks before pasting more than 5 KiB, so a long answer from Send to Session waits "
+                   "for your click. It is Windows Terminal's own setting: a change here or there shows in both.",
+           "blocked": None, "why": None}
+    mod = paste_warning_py()
+    st = mod.status() if mod else {"files": 0, "on": None, "bad": []}
+    if not st["files"]:
+        return dict(row, kind="note", value=None, why=NO_WT)
+    if st["on"] is None:
+        return dict(row, kind="note", value=None, why="Windows Terminal's settings file cannot be read: %s. Fix it "
+                    "in Windows Terminal's Settings, then open this view again." % st["bad"][0][1])
+    on = st["on"]
+    return dict(row, value=on, tip="Turns it off. A long paste goes in without asking." if on else
+                "Turns it on. Windows Terminal asks before pasting more than 5 KiB.")
+
+
 def settings_rows():
     """The settings view's rows, in order, with the values in force now."""
     mod, _ = drive_pause_py()
@@ -254,6 +305,7 @@ def settings_rows():
         {"key": "drive_idle_minutes", "kind": "minutes", "label": "Idle Time Before Drive Opens",
          "hint": "Counted from your last prompt or Claude's last reply, in any session.",
          "value": minutes, "default": default, "max": MINUTES_MAX, "blocked": None if found else NO_DRIVE},
+        paste_row(),
     ]
 
 
@@ -311,6 +363,19 @@ def set_setting(key, value):
             out = err(unsaved)
         else:
             out = ok("Saved. Drive opens after %d min with Claude idle." % value)
+    elif key == "paste_warning":
+        mod = paste_warning_py()
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not mod or not mod.files():
+            out = err(NO_WT)
+        else:
+            failed = mod.choose(value)
+            if failed:
+                out = err("Not saved in %s: %s." % failed[0])
+            else:
+                out = ok("On. Windows Terminal asks before pasting more than 5 KiB." if value else
+                         "Off. A long paste goes in without asking.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -5313,6 +5378,7 @@ class Panel:
         self.upd_mod = load_updates()
         self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
         html = keep_credit(HTML)  # the About credit checked, and written back when a copy lost it
+        threading.Thread(target=paste_default, daemon=True).start()  # Windows Terminal's long-paste warning, once
         if html is None:
             with open(HTML, encoding="utf-8") as f:
                 html = f.read()

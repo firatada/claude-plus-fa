@@ -7,6 +7,8 @@
 #   ~/.local/bin     -> glm.cmd
 #   Windows Terminal -> copyOnSelect as it was before the install, where the install changed it and it is still
 #                       on (copy_on_select.py); where you changed it since, it stays as you set it
+#   Windows Terminal -> the warning before a long paste is left as it is now, on or off: that is your choice
+#                       (paste_warning.py; its record ~/.claude/state/large-paste.json stays, so a reinstall keeps it)
 # Kept on purpose: your z.ai key file and ~/.claude/claude-plus.local.json (yours,
 # not ours), the install backup, and ~/.local/bin on PATH (other tools live there).
 import ctypes, json, os, shutil, stat, subprocess, sys, time, winreg
@@ -32,6 +34,8 @@ FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(CLAUDE_DIR, "agent-panel-terminals.py"),
     os.path.join(CLAUDE_DIR, "agent-voice-host.py"),
     os.path.join(CLAUDE_DIR, "agent-panel-update.py"),
+    os.path.join(CLAUDE_DIR, "paste_warning.py"),
+    os.path.join(CLAUDE_DIR, "copy_on_select.py"),
     os.path.join(CLAUDE_DIR, "claude-plus-fa.version"),
     os.path.join(CLAUDE_DIR, "session-panel.pyw"),
     os.path.join(HOME, ".local", "bin", "glm.cmd"),

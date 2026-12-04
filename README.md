@@ -101,6 +101,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - A session kept on Google Drive, OneDrive, Dropbox, iCloud Drive or a drive that is not plugged in stays in the list while that drive is away: we flag the cause on its card ("Google Drive not running") and, if you open it, tell you what to start, with **How to avoid this** under it showing how to keep that project's folder on the disk (that folder only, never a whole drive); it works again by itself once the drive is back. For a project in OneDrive, Dropbox or iCloud Drive, right-click its card and choose **Keep on This Device**: its files then open even while that app is closed.
 - The tray icon shows your 5-hour usage: a filled tile while a session works, a white one once every session has stopped.
 - Your project's `memory.md` stays short enough for Claude to read whole: when it, or a file under `memory/`, passes 50,000 characters, we tell Claude to clear out the history and split the rest by topic.
+- Windows Terminal stops every paste over 5 KiB to ask first, which would hold up **Send to Session**'s long answers, so we turn that warning off once when you install. Want it back? Turn on **Warn before a Long Paste in Windows Terminal** in Field Agents' Settings, or in Windows Terminal itself: we never turn it off again.
 - Windows only. We do not show Codex sessions in the reply window.
 
 ## License

@@ -6,16 +6,21 @@
 #     by a fresh start; a file that is not valid JSON is left alone and the change is refused with what to do;
 #   - effect: turning the pause on or off runs drive-pause.py's `task` mode (the watcher task registered or removed),
 #     and drive-pause.py itself then reads the new choice; nothing is saved for a value out of range;
-#   - the installer never writes claude-plus.local.json, so a reinstall keeps the choice.
+#   - the installer never writes claude-plus.local.json, so a reinstall keeps the choice;
+#   - Windows Terminal's warning before a long paste: a switch showing the value its (fake) settings file holds, which
+#     writes that file and records the choice; a line without a switch when Windows Terminal is not installed or its
+#     file cannot be read (the module itself: test-paste-warning.py).
 # Run: python -I tools/test-settings.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every path is on a temp folder; subprocess is a fake, so no scheduled task is made and Drive is never touched.
 import ast, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
-         "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on")
+         "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
+         "NO_WT", "paste_warning_py", "paste_row")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -56,6 +61,7 @@ def panel(tmp, proc):
     fake_threading = type("T", (), {"Thread": Thread, "Lock": threading.Lock})
     ns = {"os": os, "json": json, "sys": sys, "importlib": importlib, "subprocess": proc, "threading": fake_threading,
           "LOCAL": os.path.join(tmp, "claude-plus.local.json"), "DRIVE_PY": (os.path.join(tmp, "drive-pause.py"),),
+          "PASTE_PY": (os.path.join(ROOT, "paste_warning.py"),),
           "CREATE_NO_WINDOW": 0x08000000, "task_lock": threading.Lock()}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     return ns
@@ -74,6 +80,12 @@ class Settings(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="claude-plus-test-settings-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # Windows Terminal's settings files and claude-plus's record looked for on the temp folder only
+        env = mock.patch.dict(os.environ, {"USERPROFILE": self.tmp, "HOME": self.tmp,
+                                           "SCOOP": os.path.join(self.tmp, "scoop"),
+                                           "LOCALAPPDATA": os.path.join(self.tmp, "local")})
+        env.start()
+        self.addCleanup(env.stop)
         with open(os.path.join(self.tmp, "drive-pause.py"), "w", encoding="utf-8") as f:
             f.write(FAKE_DRIVE)
         self.proc = Proc()
@@ -102,7 +114,7 @@ class Settings(unittest.TestCase):
     def test_default_is_off_with_30_minutes(self):
         self.installed()
         r = self.rows()
-        self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes"])
+        self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning"])
         self.assertIs(r["drive_pause"]["value"], False)
         self.assertEqual(r["drive_pause"]["kind"], "switch")
         self.assertIsNone(r["drive_pause"]["blocked"])
@@ -252,6 +264,52 @@ class Settings(unittest.TestCase):
         self.assertEqual(dp.settings(), (False, 12 * 60))
         dp.main(["drive-pause.py", "task"])
         self.assertEqual(did, ["register", "remove"])
+
+    # ----- Windows Terminal's warning before a long paste -----
+    def terminal(self, text):
+        d = os.path.join(self.tmp, "local", "Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "settings.json")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        return path
+
+    def test_paste_row_without_windows_terminal_is_a_line_not_a_switch(self):
+        r = self.rows()["paste_warning"]
+        self.assertEqual(r["kind"], "note")
+        self.assertEqual(r["why"], self.p["NO_WT"])
+        self.assertEqual(r["label"], "Warn before a Long Paste in Windows Terminal")
+        out = self.p["set_setting"]("paste_warning", False)
+        self.assertTrue(out["err"])
+        self.assertEqual(out["t"], self.p["NO_WT"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, ".claude", "state", "large-paste.json")))
+
+    def test_paste_row_shows_the_file_and_the_switch_writes_it(self):
+        text = '{\n    // mine\n    "warning.largePaste": true,\n    "copyOnSelect": true\n}\n'
+        path = self.terminal(text)
+        r = self.rows()["paste_warning"]
+        self.assertEqual(r["kind"], "switch")
+        self.assertIs(r["value"], True)
+        self.assertIn("Turns it off", r["tip"])
+        out = self.p["set_setting"]("paste_warning", False)
+        self.assertFalse(out["err"])
+        self.assertIs(self.rows()["paste_warning"]["value"], False)
+        with open(path, encoding="utf-8", newline="") as f:
+            self.assertEqual(f.read(), text.replace("true,", "false,", 1))
+        with open(os.path.join(self.tmp, ".claude", "state", "large-paste.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+        self.assertEqual([v["by"] for v in rec.values()], ["you"])
+        self.assertFalse(os.path.exists(self.local), "the choice lives in Windows Terminal's file, not ours")
+        out = self.p["set_setting"]("paste_warning", True)
+        self.assertFalse(out["err"])
+        self.assertIs(self.rows()["paste_warning"]["value"], True)
+        self.assertTrue(self.p["set_setting"]("paste_warning", "no")["err"])
+
+    def test_paste_row_with_an_unreadable_file_says_so(self):
+        self.terminal('{ "warning.largePaste": tru')
+        r = self.rows()["paste_warning"]
+        self.assertEqual(r["kind"], "note")
+        self.assertIn("cannot be read", r["why"])
 
     def test_installer_never_writes_the_local_settings(self):
         for name in ("install.py", "uninstall.py"):

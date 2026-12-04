@@ -28,6 +28,9 @@
 #   z.ai key file    -> ~/.claudex/profiles/glm/.env (created with a placeholder if missing)
 #   Windows Terminal -> "copyOnSelect": true in each settings file, once (copy_on_select.py; the record in
 #                       ~/.claude/state/copy-on-select.json keeps a later reinstall from undoing your choice)
+#   Windows Terminal -> the warning before a paste over 5 KiB off in each settings file, once (paste_warning.py,
+#                       installed with copy_on_select.py beside the panel, which offers the switch in its Settings;
+#                       the record in ~/.claude/state/large-paste.json keeps a later reinstall from undoing your choice)
 import ctypes, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -174,6 +177,16 @@ def terminal_copy():
         print("note    no Windows Terminal settings file found; in another terminal press Ctrl+C after selecting "
               "a passage to reply to")
     for line in copy_on_select.apply(found):
+        print(line)
+
+
+def terminal_paste():
+    """Windows Terminal's warning before a paste over 5 KiB off, so Send to Session's long answers go in at once.
+    Once per settings file: a file set up before is left as the user has it (paste_warning.py)."""
+    spec = importlib.util.spec_from_file_location("paste_warning", os.path.join(HERE, "paste_warning.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for line in mod.apply_default():
         print(line)
 
 
@@ -338,6 +351,7 @@ def main():
     ensure_on_path()
     register_hook()
     terminal_copy()
+    terminal_paste()
     install_panel()
     drive_pause()
     has_key = ensure_key()

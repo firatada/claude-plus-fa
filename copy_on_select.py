@@ -8,7 +8,8 @@
 # value is still the one it wrote.
 #
 # The settings file is JSON with comments and trailing commas. Only the one member is edited, as text: every other
-# byte stays as it was. Part of claude-plus; not installed, install.py and uninstall.py import it from this folder.
+# byte stays as it was. Part of claude-plus; install.py and uninstall.py import it from this folder, and it is also
+# installed beside the panel, where paste_warning.py loads it to edit Windows Terminal's paste warning the same way.
 import glob, json, os, shutil, time
 
 KEY = "copyOnSelect"
@@ -102,28 +103,35 @@ def members(text):
     return out, t[0][1], t[k][1]
 
 
-def value(text):
+def value(text, key=KEY):
     """The member's value as written ("true", "false", ...), or None when the file has no such member."""
-    ms = [m for m in members(text)[0] if m["key"] == KEY]
+    ms = [m for m in members(text)[0] if m["key"] == key]
     return text[ms[-1]["vs"]:ms[-1]["ve"]] if ms else None  # the last one counts, as in the terminal's own reader
 
 
-def turn_on(text):
-    """The text with the member set to true: its value replaced where it is (the last one), or a new first member
-    on its own line, indented like the others, with the file's own line ending."""
+def set_member(text, key, literal):
+    """The text with the root member `key` set to `literal` (written as given): its value replaced where it is (the
+    last one), or a new first member on its own line, indented like the others, with the file's own line ending.
+    paste_warning.py uses it for another member of the same file."""
     ms, open_, close = members(text)
-    last = [m for m in ms if m["key"] == KEY]
+    last = [m for m in ms if m["key"] == key]
     if last:
         m = last[-1]
-        return text[:m["vs"]] + "true" + text[m["ve"]:]
+        return text[:m["vs"]] + literal + text[m["ve"]:]
     nl = "\r\n" if "\r\n" in text else "\n"
     indent = "    "
+    member = "%s: %s" % (json.dumps(key), literal)
     if ms:
         line = text[text.rfind("\n", 0, ms[0]["start"]) + 1:ms[0]["start"]]
         if line.strip() == "":
             indent = line
-        return text[:open_ + 1] + nl + indent + '"%s": true,' % KEY + text[open_ + 1:]
-    return text[:open_ + 1] + nl + indent + '"%s": true' % KEY + nl + text[close:]
+        return text[:open_ + 1] + nl + indent + member + "," + text[open_ + 1:]
+    return text[:open_ + 1] + nl + indent + member + nl + text[close:]
+
+
+def turn_on(text):
+    """The text with copyOnSelect set to true (set_member())."""
+    return set_member(text, KEY, "true")
 
 
 def put_back(text, before):
