@@ -814,8 +814,11 @@ function headerMascot() {
 }
 
 // hidden by the user, its folder is gone, or a headless `claude -p` run another session started:
-// kept out of the main list
-const aside = s => s.hidden || !s.here || s.headless;
+// kept out of the main list. A folder only away (its drive or cloud app not there now, agent-panel.pyw away_cause())
+// keeps its card in the main list, flagged with the cause
+const aside = s => s.hidden || (!s.here && !s.away) || s.headless;
+// the card can be acted on as usual: its folder is there, or only away (opening it then says what to start)
+const usable = s => s.here || !!s.away;
 const STATUS = {ask: "A prompt in it waits for your answer", busy: "Working", idle: "Open, waiting for you", "": "Closed"};
 // an open session with child runs or subagents running (the badge on the right of its card), or waiting on an
 // outside agent it started (the violet dashes at its dot)
@@ -883,7 +886,7 @@ function hit(t, q) {
 
 // "on GLM" / "on Codex": the limit fallback moved it there and it is not back on Claude yet (Back to Claude in its menu)
 const flagsOf = s => (s.via ? ["on " + s.via] : []).concat(s.hidden ? ["hidden"] : [], s.headless ? ["headless"] : [],
-                                                         s.here ? [] : ["folder deleted"],
+                                                         s.here ? [] : [s.away ? s.away.flag : "folder deleted"],
                                                          s.failed ? ["did not start"] : []).join(" · ");
 // how long a new session's card stays marked, and how long a failed one stays before it goes (it says why under it)
 const FRESH_MS = 6000, FAILED_MS = 6000;
@@ -893,7 +896,7 @@ const fresh = s => !!s.born && Date.now() - s.born < FRESH_MS;
 function fill(el, s, q) {
   const st = stateOf(s), fr = groupOf(s);
   const marked = s.born ? " marked" + (fresh(s) ? " fresh" : "") : "";
-  el.className = "card" + (fr === "busy" || fr === "ask" ? " " + fr : "") + (s.here ? " here" : "") +
+  el.className = "card" + (fr === "busy" || fr === "ask" ? " " + fr : "") + (usable(s) ? " here" : "") +
                  (menuFor === s.id ? " target" : "") + marked;
   if (s.failed && !el.dataset.leaving) leaveLater(el, s.id);
   const av = el.querySelector(".av");
@@ -1740,7 +1743,7 @@ function openMenu(s, card, x, y) {
   m.setAttribute("aria-label", `Actions for “${s.title}”`);
   const items = [];
   // on GLM or Codex since the usage limit: the way back, by hand (glm-fallback.py, agent-panel.pyw back())
-  if (s.via && s.here) items.push(["Back to Claude", s.viaOpen
+  if (s.via && usable(s)) items.push(["Back to Claude", s.viaOpen
       ? `Continues it with Claude in a new window once ${s.via} is idle, then closes the ${s.via} window`
       : `Continues it with Claude in a new window, from where ${s.via} stopped`,
     () => { closeMenu(); say(card, "Going back to Claude…", false, true); api().back(s.id).then(reply(card)); }]);

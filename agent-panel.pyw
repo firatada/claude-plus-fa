@@ -1571,6 +1571,133 @@ def folder_exists(s):
     return bool(s["cwd"]) and os.path.isdir(s["cwd"])
 
 
+# ---------- a folder that is away, not deleted ----------
+# A session's folder can be missing only because what holds it is not there now: Google Drive for desktop mounts
+# its drive (G: by default) only while it runs; a network or removable drive is unplugged; a cloud app's own folder
+# (OneDrive, Dropbox, iCloud Drive, Google Drive's mirrored My Drive) is gone with the app. Such a card stays in the
+# main list, flagged with the cause, and opening it says what to start (memory.md § Field Agents: sessions). Only a
+# folder whose drive and cloud folder are both there while it is not counts as deleted. Measured 2026-12-04: Drive
+# for desktop's G: holds only its own top folders below; OneDrive's folder stays on C: while OneDrive is closed.
+GDRIVE_TOP = {"my drive", "shared drives", "other computers", ".shortcut-targets-by-id"}
+ONEDRIVE_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+AWAY_KEEP = 15  # s a folder's cause is reused (the full scan's period): the card follows the drive by the next scan
+_away = {}
+
+
+def cloud_app(name):
+    """The cloud app whose own folder is called this (Windows' default names), else None."""
+    n = name.lower()
+    if n in ("my drive", "shared drives"):
+        return "Google Drive"
+    if n == "onedrive" or n.startswith("onedrive - "):
+        return "OneDrive"
+    if n == "dropbox" or n.startswith("dropbox ("):
+        return "Dropbox"
+    if n in ("iclouddrive", "icloud drive"):
+        return "iCloud Drive"
+    return None
+
+
+def reg_value(path, name):
+    """A string value under HKCU, else HKLM; None when neither has it."""
+    import winreg
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, path) as k:
+                return str(winreg.QueryValueEx(k, name)[0])
+        except OSError:
+            pass
+    return None
+
+
+def mapped_letters():
+    """The letters Windows keeps as mapped network drives (HKCU\\Network\\<letter>), upper case."""
+    import winreg
+    out = set()
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Network") as k:
+            i = 0
+            while True:
+                try:
+                    out.add(winreg.EnumKey(k, i).upper())
+                except OSError:
+                    break
+                i += 1
+    except OSError:
+        pass
+    return out
+
+
+def drive_mount():
+    """The letter an administrator set for Google Drive for desktop (DefaultMountPoint), else None."""
+    v = reg_value(r"Software\Google\DriveFS", "DefaultMountPoint") or ""
+    return v[:1].upper() if v[:1].isalpha() else None
+
+
+def away_cause(path, isdir=os.path.isdir, env=None, mapped=None, mount=None):
+    """Why a missing folder is away rather than deleted: {"flag": the card's flag, "why": one short sentence (a link
+    that could not open), "say": the refusal when it is opened}; None when its drive and any cloud folder holding it
+    are there, so the folder itself is gone. Tried in order: the drive letter or network share itself is absent
+    (Google Drive's drive, a mapped network drive, any other drive), then the outermost cloud folder on the path,
+    by OneDrive's own variables or a cloud app's folder name: missing means away, present means deleted."""
+    p = str(path or "").replace("/", "\\").rstrip("\\")
+    if not p:
+        return None
+    env = os.environ if env is None else env
+    parts = p.split("\\")
+    if re.match(r"[A-Za-z]:$", parts[0]):
+        letter, rest = parts[0][0].upper(), [x for x in parts[1:] if x]
+        if not isdir(letter + ":\\"):
+            top = rest[0] if rest else ""
+            if top.lower() in GDRIVE_TOP or letter == (drive_mount() if mount is None else mount):
+                there = letter + ":\\" + top if top else letter + ":"
+                return {"flag": "Google Drive not running", "why": "Google Drive is not running",
+                        "say": "Google Drive is not running, so %s is not there. Start Google Drive, then open this "
+                               "again." % there}
+            if letter in (mapped_letters() if mapped is None else mapped):
+                d = "network drive %s:" % letter
+            else:
+                d = "drive %s:" % letter
+            first = d[0].upper() + d[1:]  # "Drive E:", "Network drive Z:"
+            return {"flag": d + " not connected", "why": first + " is not connected",
+                    "say": "%s is not connected. Connect it, then open this again." % first}
+        base = letter + ":"
+    elif p.startswith("\\\\") and len(parts) >= 4 and parts[2] and parts[3]:
+        share = "\\\\" + parts[2] + "\\" + parts[3]
+        if not isdir(share):
+            return {"flag": "network folder not reachable", "why": share + " is not reachable",
+                    "say": "%s is not reachable. Connect to its network, then open this again." % share}
+        base, rest = share, parts[4:]
+    else:
+        return None
+    roots = {os.path.normcase(str(env.get(v)).rstrip("\\/")): "OneDrive" for v in ONEDRIVE_VARS if env.get(v)}
+    at = base
+    for name in rest:
+        at += "\\" + name
+        app = roots.get(os.path.normcase(at)) or cloud_app(name)
+        if app:
+            if isdir(at):
+                return None
+            return {"flag": app + " folder missing", "why": "%s's folder is not there" % app,
+                    "say": "%s's folder, %s, is not there. Start %s and sign in, then open this again."
+                           % (app, at, app)}
+    return None
+
+
+def away_of(s, now=None):
+    """away_cause() of a session whose folder is missing, kept AWAY_KEEP seconds per folder: the panel asks every
+    LIVE_EVERY, and a network share can take seconds to answer."""
+    if s["distro"] or not s["cwd"]:
+        return None
+    now = time.time() if now is None else now
+    hit = _away.get(s["cwd"])
+    if hit and now - hit[0] < AWAY_KEEP:
+        return hit[1]
+    got = away_cause(s["cwd"])
+    _away[s["cwd"]] = (now, got)
+    return got
+
+
 def open_session(s, cmd=None):
     """Resume a session in a new console in its folder; returns the console's process."""
     cmd = cmd or RESUME % s["id"]
@@ -4553,7 +4680,11 @@ class ReplyApi:
         # {ok} or {note} (agent-reply.py open_link: "File not found" and the like, shown at the link)
         m = self._p.reply_mod
         try:
-            return m.open_link(str(url)) if m else {"note": "Links cannot open here"}
+            r = m.open_link(str(url)) if m else {"note": "Links cannot open here"}
+            if m and r.get("note") == m.LINK_MISSING:  # on a drive or in a cloud folder not there now: say which
+                away = away_cause(m.link_path(str(url)))
+                r = {"note": away["why"]} if away else r
+            return r
         except Exception:
             return {"note": "Could not open this"}
 
@@ -6611,7 +6742,7 @@ class Panel:
                     return ok("%s is in the middle of a turn; it goes back to Claude as soon as that turn ends." % name)
                 return ok("Going back to Claude…")
             if s and not folder_exists(s):
-                return err("Its folder was deleted.")
+                return err((away_of(s) or {}).get("say") or "Its folder was deleted.")
             try:
                 self.launch_back(rec, title, fb, rec.get("transcript") or (s or {}).get("path"))
             except Exception as e:
@@ -8217,7 +8348,8 @@ class Panel:
                              "status": s["status"], "waiting": bool(s["status"] and s.get("waiting")),
                              "ctx": s.get("ctx"), "hidden": s["id"] in self.hidden, "turn": self.turn_start(s, turns),
                              "bgSince": self.bg_start(s, seen),
-                             "here": folder_exists(s), "distro": s["distro"], "age": ago(s["at"]),
+                             "here": folder_exists(s), "away": None if folder_exists(s) else away_of(s),
+                             "distro": s["distro"], "age": ago(s["at"]),
                              "headless": s.get("headless", False),
                              "cache": cache_view(s, now, self.kept.get(s["id"]), keep, warn, s["id"] in self.returns)
                              if warn or keep else None,
@@ -8382,7 +8514,11 @@ class Panel:
         if not s or (s.get("placeholder") and not s["status"]):  # still starting: its own console is coming up
             return None
         if not folder_exists(s):
-            return err("Its folder was deleted. Hide or delete it from its menu.")
+            away = away_of(s)
+            if not away:
+                return err("Its folder was deleted. Hide or delete it from its menu.")
+            if not s["status"] and not (sid in self.returns and self.returns[sid]["open"]):
+                return err(away["say"])  # its drive or cloud app is not there: nothing is started
         if sid in self.returns and self.returns[sid]["open"]:
             return self.raise_return(sid)
         if s["status"]:
@@ -8438,6 +8574,8 @@ class Panel:
         self.used = time.time()
         self.unpin(sid)
         s = self.find(sid)
+        if s and not s.get("placeholder") and not s["status"] and not folder_exists(s) and away_of(s):
+            return err(away_of(s)["say"])  # its drive or cloud app is not there: nothing is started
         if not s or not folder_exists(s) or s.get("placeholder"):  # a new session has nothing to resume yet
             return None
         if sid in self.returns:
