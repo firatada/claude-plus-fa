@@ -805,6 +805,11 @@ out.sendUnordered = sendList(ans, src, []).length;
 // (candidates until agent-panel.pyw says they exist), and what is not a path
 out.links = inline("See [the shot](file:///C:/Users/x/a%20b/shot.png), file:///C:/Users/x/a%20b/shot.png. Also " +
   "C:\\Users\\x\\plain.txt and (C:/Users/x/notes.md). Code `C:\\Users\\x\\a b\\shot.png` and `npm run C:` and https://ex.com/q");
+// a bare web address is a link wherever it stands (bold, italics, strikethrough, a markdown link's own text, brackets,
+// quotation marks), its trailing punctuation left out; never inside inline code; a markdown link is never linked twice
+out.bare = inline("Taslak: **http://127.0.0.1:5199/d6-screen.html**. Dil *https://ex.com/i*, ~~https://ex.com/s~~; " +
+  "(**https://ex.com/p?a=1&b=2**), [https://ex.com/k] \u201chttps://ex.com/q\u201d http://localhost:3000/x!) " +
+  "[**https://ex.com/t**](https://ex.com/t) `https://ex.com/code` **C:\\Users\\x\\b.txt**");
 // the area: what a press starts, the rectangle after a drag, and what its Copy takes
 const AP = (o) => areaPress(Object.assign({button: 0, ctl: false, scrollbar: false, code: false, detail: 1}, o));
 out.areaPress = [AP({}), AP({detail: 0}), AP({ctl: true}), AP({scrollbar: true}), AP({button: 2}), AP({detail: 2}), AP({detail: 3}), AP({code: true})];
@@ -945,6 +950,20 @@ class Markdown(unittest.TestCase):
                      '<a class="lnk" data-url="https://ex.com/q" data-tip="https://ex.com/q">https://ex.com/q</a>'):
             self.assertIn(part, h)
         self.assertEqual(h.count('class="cand"'), 3)  # nothing inside a link's address became a path
+
+    def test_a_bare_web_address_is_a_link_wherever_it_stands(self):
+        h = self.md["bare"]
+        a = lambda u: f'<a class="lnk" data-url="{u}" data-tip="{u}">{u}</a>'
+        for part in ("<b>" + a("http://127.0.0.1:5199/d6-screen.html") + "</b>.",  # bold, the full stop left out
+                     "<i>" + a("https://ex.com/i") + "</i>,", "<s>" + a("https://ex.com/s") + "</s>;",
+                     "(<b>" + a("https://ex.com/p?a=1&amp;b=2") + "</b>),", "[" + a("https://ex.com/k") + "]",
+                     "“" + a("https://ex.com/q") + "”", " " + a("http://localhost:3000/x") + "!)",
+                     '<a class="lnk" data-url="https://ex.com/t" data-tip="https://ex.com/t"><b>https://ex.com/t</b></a>',
+                     "<code>https://ex.com/code</code>",  # inline code stays text
+                     '<b><span class="cand" data-path="C:\\Users\\x\\b.txt">C:\\Users\\x\\b.txt</span></b>'):
+            self.assertIn(part, h)
+        self.assertEqual(h.count("<a "), 8)  # the markdown link to t once, never a link inside a link
+        self.assertNotIn(chr(0), h)  # every held link put back
 
     def test_lists_quotes_headings(self):
         self.assertEqual(self.md["lists"], [["li", "1.", 0, "one"], ["li", "2.", 0, "two more"], ["li", "•", 0, "dot"],
@@ -1744,6 +1763,64 @@ class Page(unittest.TestCase):
 
     def test_links_work_in_a_pinned_reply(self):
         self.assertEqual(self.o["pinned"], [["old", "file:///C:/x/shot-old.png", ""], ["C:\\x\\plain.txt", "C:\\x\\plain.txt", ""]])
+
+
+# A bare web address in the real page (headless Edge): a link in bold, italics, a list item, a table cell, a heading,
+# a quote and a pinned reply, its trailing punctuation left out, localhost with a port; none in inline code or a code
+# block; a click on each goes through the panel's link() as every other link does, and opens no answer box.
+AUTOLINK_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const R = "Taslak: **http://127.0.0.1:5199/d6-screen.html**. Dil *https://ex.com/it*.\n\n" +
+    "- item (https://ex.com/li),\n\n| site |\n|---|\n| **http://localhost:8080/t** |\n\n## See https://ex.com/h\n\n" +
+    "> quoted https://ex.com/qt.\n\nCode `https://ex.com/code` here.\n\n```\nhttps://ex.com/block\n```";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "",
+    pins: [{id: "p1", label: "pinned", when: "09:00", text: "Pinned **https://ex.com/pin**."}]});
+  await later(50);
+  const o = {};
+  const all = () => [...document.querySelectorAll("a.lnk")].filter(a => !a.closest("#meta"));
+  o.links = all().map(a => [a.textContent, a.dataset.url, a.parentElement.tagName]);
+  o.inCode = document.querySelectorAll("code a, pre a").length;
+  const boxes = () => document.querySelectorAll("#replies .ansrow").length;
+  for (const a of all()) a.click();
+  await later(50);
+  o.opened = T.links.slice();
+  o.boxes = boxes();
+  o.cursor = [...new Set(all().map(a => getComputedStyle(a).cursor))];
+  document.activeElement.blur();
+  showView("p1");
+  await later(50);
+  o.pinned = all().map(a => [a.textContent, a.dataset.url, a.parentElement.tagName]);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class PageBareLinks(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(AUTOLINK_TEST)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_every_bare_web_address_outside_code_is_a_link(self):
+        urls = [l[1] for l in self.o["links"]]
+        self.assertEqual(sorted(urls), sorted(["http://127.0.0.1:5199/d6-screen.html", "https://ex.com/it", "https://ex.com/li",
+                                               "http://localhost:8080/t", "https://ex.com/h", "https://ex.com/qt"]))
+        self.assertTrue(all(l[0] == l[1] for l in self.o["links"]))  # the address shown whole, no punctuation in it
+        self.assertIn(["http://127.0.0.1:5199/d6-screen.html", "http://127.0.0.1:5199/d6-screen.html", "B"], self.o["links"])
+        self.assertEqual(self.o["inCode"], 0)
+        self.assertEqual(self.o["pinned"], [["https://ex.com/pin", "https://ex.com/pin", "B"]])  # a pinned reply too
+
+    def test_a_click_opens_through_the_panel_and_never_opens_an_answer_box(self):
+        self.assertEqual(sorted(self.o["opened"]), sorted(l[1] for l in self.o["links"]))
+        self.assertEqual(self.o["boxes"], 0)
+        self.assertEqual(self.o["cursor"], ["pointer"])
 
 
 # The area in the real page (headless Edge, events dispatched to the page, never to a window): a drag from the margin
