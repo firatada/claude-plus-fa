@@ -1702,6 +1702,127 @@ def away_of(s, now=None):
     return got
 
 
+# ---------- keeping a project folder on this device ----------
+# In OneDrive, Dropbox and iCloud Drive a folder and its file names are always on the disk, but by default many
+# files' contents are only in the cloud until opened, and cannot be opened while the app is closed. "Always keep on
+# this device" is the folder's pinned attribute (FILE_ATTRIBUTE_PINNED), which new files and folders in it inherit
+# (measured 2026-12-04). keep_folder() sets it on the session's own folder and everything in it, with the same
+# call attrib +P -U makes (attrib.exe -> ulib.dll SetFileAttributesW), but also on the hidden and system items attrib
+# skips ("Not resetting hidden file", .git among them); never past a link or junction, never on the app's own top
+# folder (that would be all of it). Google Drive is not offered: streamed, its whole drive is there only while it runs.
+PINNED = 0x80000  # FILE_ATTRIBUTE_PINNED: "Always keep on this device"
+UNPINNED = 0x100000  # FILE_ATTRIBUTE_UNPINNED: online-only
+SETTABLE = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000 | PINNED | UNPINNED  # what SetFileAttributesW takes
+LINK_TAGS = (0xA0000003, 0xA000000C)  # IO_REPARSE_TAG_MOUNT_POINT (a junction), IO_REPARSE_TAG_SYMLINK
+KEEP_LABEL = {"OneDrive": "Always keep on this device", "Dropbox": "Make available offline",
+              "iCloud Drive": "Always keep on this device"}  # each app's own label for it, as its help names it
+KEEP_APPS = tuple(KEEP_LABEL)
+_keep = {}
+kernel32.GetFileAttributesW.restype = wt.DWORD
+kernel32.GetFileAttributesW.argtypes = [wt.LPCWSTR]
+kernel32.SetFileAttributesW.argtypes = [wt.LPCWSTR, wt.DWORD]
+kernel32.SetFileAttributesW.restype = wt.BOOL
+
+
+def keep_app(path, env=None):
+    """The cloud app (OneDrive, Dropbox, iCloud Drive) whose folder holds this one, below its own top folder; None
+    for any other folder, Google Drive's, or the app's top folder itself."""
+    p = str(path or "").replace("/", "\\").rstrip("\\")
+    parts = p.split("\\")
+    if not re.match(r"[A-Za-z]:$", parts[0]):
+        return None
+    env = os.environ if env is None else env
+    roots = {os.path.normcase(str(env.get(v)).rstrip("\\/")): "OneDrive" for v in ONEDRIVE_VARS if env.get(v)}
+    at = parts[0]
+    for i, name in enumerate(parts[1:], 2):
+        at += "\\" + name
+        app = roots.get(os.path.normcase(at)) or cloud_app(name)
+        if app:
+            return app if app in KEEP_APPS and i < len(parts) else None
+    return None
+
+
+def file_attrs(p):
+    a = kernel32.GetFileAttributesW(str(p))
+    return None if a == 0xFFFFFFFF else a
+
+
+def set_attrs(p, a):
+    return bool(kernel32.SetFileAttributesW(str(p), a))
+
+
+def keep_offer(s, now=None, attrs=file_attrs):
+    """The app whose folder holds this session's folder when that folder is there and not yet kept on this device
+    (no pinned attribute), else None; kept AWAY_KEEP seconds per folder, one attribute read each."""
+    if s["distro"] or not s["cwd"]:
+        return None
+    now = time.time() if now is None else now
+    hit = _keep.get(s["cwd"])
+    if hit and now - hit[0] < AWAY_KEEP:
+        return hit[1]
+    app = keep_app(s["cwd"])
+    a = attrs(s["cwd"]) if app else None
+    got = app if a is not None and a & 0x10 and not a & PINNED else None
+    _keep[s["cwd"]] = (now, got)
+    return got
+
+
+def keep_folder(root, attrs=file_attrs, put=set_attrs, scan=os.scandir):
+    """Pins the folder and everything in it (pinned on, unpinned off), not following links; returns the items it could
+    not change (a failure on the folder itself first)."""
+    failed = []
+
+    def pin(p):
+        a = attrs(p)
+        if a is None or not put(p, (a & SETTABLE | PINNED) & ~UNPINNED):
+            failed.append(p)
+    pin(root)
+    todo = [root]
+    while todo:
+        try:
+            with scan(todo.pop()) as it:
+                items = list(it)
+        except OSError as e:
+            failed.append(getattr(e, "filename", None) or root)
+            continue
+        for e in items:
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                failed.append(e.path)
+                continue
+            if getattr(st, "st_reparse_tag", 0) in LINK_TAGS:
+                continue  # it points elsewhere: only the session's own folder is kept
+            pin(e.path)
+            if st.st_mode & 0o170000 == 0o040000:
+                todo.append(e.path)
+    return failed
+
+
+def explorer_target(path):
+    """What Show in Explorer opens: ("select", the folder) when it is there, ("open", its parent) when only that is,
+    else None."""
+    p = str(path or "").rstrip("\\/")
+    if p and os.path.isdir(p):
+        return ("select", p)
+    up = os.path.dirname(p)
+    return ("open", up) if up and up != p and os.path.isdir(up) else None
+
+
+def show_in_explorer(path, run=None):
+    """File Explorer on the folder, selected in its parent, or on the parent when only that is there; an answer for
+    the page's bubble only when it cannot."""
+    got = explorer_target(path)
+    if not got:
+        return err("Neither the folder nor the one holding it is there.")
+    how, p = got
+    try:
+        (run or subprocess.Popen)('explorer /select,"%s"' % p if how == "select" else 'explorer "%s"' % p)
+    except OSError:
+        return err("File Explorer could not open.")
+    return None
+
+
 def open_session(s, cmd=None):
     """Resume a session in a new console in its folder; returns the console's process."""
     cmd = cmd or RESUME % s["id"]
@@ -4375,10 +4496,13 @@ def err(t):
     return {"t": t, "err": True}
 
 
-def away_err(away):
+def away_err(away, path=None):
     """The refusal for a folder that is away (away_cause()), with the kind whose block of the page's guide, "How to
-    avoid this" under it, comes first; None for no cause."""
-    return dict(err(away["say"]), avoid=away["kind"]) if away else None
+    avoid this" under it, comes first, and Show in Explorer beside it when the folder or the one holding it is there
+    (`show`: explorer_target()'s "select" or "open", else False); None for no cause."""
+    if not away:
+        return None
+    return dict(err(away["say"]), avoid=away["kind"], show=(explorer_target(path) or (False,))[0])
 
 
 def band_layout(room, n, head, want=None):
@@ -4543,6 +4667,13 @@ class Api:
 
     def close_delete(self, sid):
         return self._p.close_delete(sid)
+
+    def keep_here(self, sid):
+        self._p.used = time.time()
+        return self._p.keep_here(sid)
+
+    def show_folder(self, sid):
+        return self._p.show_folder(sid)
 
     def hide(self):
         self._p.events.put("toggle")
@@ -6752,7 +6883,7 @@ class Panel:
                     return ok("%s is in the middle of a turn; it goes back to Claude as soon as that turn ends." % name)
                 return ok("Going back to Claude…")
             if s and not folder_exists(s):
-                return away_err(away_of(s)) or err("Its folder was deleted.")
+                return away_err(away_of(s), s["cwd"]) or err("Its folder was deleted.")
             try:
                 self.launch_back(rec, title, fb, rec.get("transcript") or (s or {}).get("path"))
             except Exception as e:
@@ -8359,6 +8490,7 @@ class Panel:
                              "ctx": s.get("ctx"), "hidden": s["id"] in self.hidden, "turn": self.turn_start(s, turns),
                              "bgSince": self.bg_start(s, seen),
                              "here": folder_exists(s), "away": None if folder_exists(s) else away_of(s),
+                             "keep": keep_offer(s) if folder_exists(s) else None,
                              "distro": s["distro"], "age": ago(s["at"]),
                              "headless": s.get("headless", False),
                              "cache": cache_view(s, now, self.kept.get(s["id"]), keep, warn, s["id"] in self.returns)
@@ -8528,7 +8660,7 @@ class Panel:
             if not away:
                 return err("Its folder was deleted. Hide or delete it from its menu.")
             if not s["status"] and not (sid in self.returns and self.returns[sid]["open"]):
-                return away_err(away)  # its drive or cloud app is not there: nothing is started
+                return away_err(away, s["cwd"])  # its drive or cloud app is not there: nothing is started
         if sid in self.returns and self.returns[sid]["open"]:
             return self.raise_return(sid)
         if s["status"]:
@@ -8585,7 +8717,7 @@ class Panel:
         self.unpin(sid)
         s = self.find(sid)
         if s and not s.get("placeholder") and not s["status"] and not folder_exists(s) and away_of(s):
-            return away_err(away_of(s))  # its drive or cloud app is not there: nothing is started
+            return away_err(away_of(s), s["cwd"])  # its drive or cloud app is not there: nothing is started
         if not s or not folder_exists(s) or s.get("placeholder"):  # a new session has nothing to resume yet
             return None
         if sid in self.returns:
@@ -8734,6 +8866,34 @@ class Panel:
             self.push()
             return ok("Moved " + short(s["title"]) + " to the Recycle Bin.")
         return err("Could not delete it. A file in it may be in use; try again in a moment.")
+
+    def keep_here(self, sid, pin=keep_folder, attrs=file_attrs):
+        """The menu's Keep on This Device: the session's own folder, inside OneDrive, Dropbox or iCloud Drive, and
+        everything in it pinned (keep_folder()), so files added later stay on the disk too. The answer stays under the
+        card, with Show in Explorer."""
+        s = self.find(sid)
+        app = s and folder_exists(s) and keep_app(s["cwd"])
+        if not app:
+            return None
+        _keep.pop(s["cwd"], None)
+        failed = pin(s["cwd"])
+        a = attrs(s["cwd"])
+        if not a or not a & PINNED:
+            r = err("Could not keep this folder on this device. Right-click it in File Explorer, then choose “%s”."
+                    % KEEP_LABEL[app])
+        elif failed:
+            r = err("This folder now stays on this device, except %d item%s that could not be changed (in use or "
+                    "not allowed), such as %s." % (len(failed), "" if len(failed) == 1 else "s",
+                                                    os.path.basename(failed[0]) or failed[0]))
+        else:
+            r = dict(ok("This folder now stays on this device."), stay=True)
+        self.push()
+        return dict(r, show=(explorer_target(s["cwd"]) or (False,))[0])
+
+    def show_folder(self, sid):
+        """Show in Explorer: the session's folder selected in its parent, or the parent when only that is there."""
+        s = self.find(sid)
+        return show_in_explorer(s["cwd"]) if s and not s["distro"] else None
 
     def close_delete(self, sid):
         """Delete on an open session: close it, wait for its process to end, then delete it."""

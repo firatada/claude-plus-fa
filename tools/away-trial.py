@@ -4,10 +4,14 @@ Made-up sessions are added to the instance's made-up profile, each with a folder
   - on a drive letter this PC does not have, under "My Drive" (Google Drive for desktop not running);
   - on the same absent letter without Drive's folders (a drive not connected);
   - under a OneDrive folder named by the OneDrive variable, set in this process only to a made-up missing path;
-  - on C:, the folder simply gone (deleted).
+  - on C:, the folder simply gone (deleted);
+  - in a real throwaway folder under a "Dropbox" folder of the made-up profile, present and not pinned (a hidden
+    .git in it), for Keep on This Device.
 Then the panel is read (which cards are in the main list, their flags) and captured; the Google Drive card gets a
 click and a double click through the page's own events (never the real pointer or keyboard) and its message is read
-and captured again. Pictures go to OUT: look at them, then delete them. The made-up profile is removed.
+and captured again. The Dropbox card's menu is opened, Keep on This Device pressed, the folder's attributes read,
+and Show in Explorer pressed with the panel's show_folder() replaced by a recorder (no Explorer opens). Pictures go
+to OUT: look at them, then delete them. The made-up profile is removed.
 
   python tools/away-trial.py OUT   (not -I: pywebview is a user package)
 """
@@ -32,6 +36,17 @@ SESSIONS = [(str(uuid.UUID(int=11)), LETTER + r":\My Drive\Clients\Example", "co
             (str(uuid.UUID(int=13)), r"C:\claude-plus-made-up\Cloud Home\deck", "quarter deck"),
             (str(uuid.UUID(int=14)), r"C:\claude-plus-made-up-gone\old", "old draft")]
 GDRIVE_ID = SESSIONS[0][0]
+KEEP_ID = str(uuid.UUID(int=15))  # its folder is made in setup(), in the made-up profile
+MENU = """JSON.stringify([...document.querySelectorAll('.pop .item')].map(b => b.textContent))"""
+BUBBLE = """(() => { const b = document.querySelector('.say'); return JSON.stringify(b && {text: b.firstChild.textContent,
+  err: b.classList.contains('err'), links: [...b.querySelectorAll('.ub')].map(a => [a.textContent, a.dataset.full])}); })()"""
+
+
+def context_menu(panel, sid):
+    panel.window.evaluate_js("""(() => { const c = document.querySelector('.card[data-id="%s"]'), r = c.getBoundingClientRect();
+      c.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: r.left + 40,
+                                                     clientY: r.top + 30})); })()""" % sid)
+    time.sleep(0.5)
 
 PROBE = """JSON.stringify({main: [...document.querySelectorAll('#list > .card[data-id]')].map(c => ({
   title: c.querySelector('.name').textContent, here: c.classList.contains('here'),
@@ -49,8 +64,12 @@ GUIDE = """(() => { const b = document.querySelector('.say'), a = b && b.querySe
 def setup(ns):
     os.environ["OneDrive"] = r"C:\claude-plus-made-up\Cloud Home"  # this process only; the folder does not exist
     claude = os.path.join(os.environ["USERPROFILE"], ".claude")
+    keep = os.path.join(os.environ["USERPROFILE"], "Dropbox", "site")
+    os.makedirs(os.path.join(keep, ".git"))
+    open(os.path.join(keep, "index.html"), "w").close()
+    os.system('attrib +H "%s"' % os.path.join(keep, ".git"))
     now = time.time()
-    for i, (sid, cwd, title) in enumerate(SESSIONS):
+    for i, (sid, cwd, title) in enumerate(SESSIONS + [(KEEP_ID, keep, "site in Dropbox")]):
         folder = os.path.join(claude, "projects", "".join(c if c.isalnum() else "-" for c in cwd))
         os.makedirs(folder, exist_ok=True)
         at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now - 1800 - i * 600))
@@ -101,6 +120,38 @@ def main():
         panel.window.evaluate_js("document.querySelector('.say .ub').click(); 1")
         time.sleep(0.8)
         print("drive", panel.window.evaluate_js(GUIDE), flush=True)
+        # Keep on This Device, only in the menu of the card whose folder is in Dropbox
+        panel.window.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); 1")
+        time.sleep(0.4)
+        keep = next(s for s in panel.sessions if s["id"] == KEEP_ID)["cwd"]
+        attrs = ns["file_attrs"]
+        print("keep offered", {s["id"][-2:]: s["keep"] for s in panel.state()["sessions"]
+                               if s["id"] in (KEEP_ID, SESSIONS[0][0], SESSIONS[3][0])}, flush=True)
+        context_menu(panel, SESSIONS[1][0])
+        print("menu (drive card)", panel.window.evaluate_js(MENU), flush=True)
+        context_menu(panel, KEEP_ID)
+        print("menu (Dropbox card)", panel.window.evaluate_js(MENU), flush=True)
+        ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "5-menu.png"))
+        shown = []
+        panel.show_folder = lambda sid: shown.append(sid)
+        print("before", hex(attrs(keep)), hex(attrs(os.path.join(keep, ".git"))), flush=True)
+        panel.window.evaluate_js("[...document.querySelectorAll('.pop .item')].find(b => b.textContent === "
+                                 "'Keep on This Device').click(); 1")
+        time.sleep(1.5)
+        print("bubble", panel.window.evaluate_js(BUBBLE), flush=True)
+        print("after", hex(attrs(keep)), hex(attrs(os.path.join(keep, ".git"))),
+              hex(attrs(os.path.join(keep, "index.html"))), flush=True)
+        ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "6-kept.png"))
+        time.sleep(5.5)  # it stays: a success with a link is not taken away after 5 s
+        print("still there", panel.window.evaluate_js(BUBBLE) != "null", flush=True)
+        panel.window.evaluate_js("[...document.querySelectorAll('.say .ub')].find(a => a.textContent === "
+                                 "'Show in Explorer').click(); 1")
+        time.sleep(0.8)
+        print("show_folder asked for", shown, flush=True)
+        panel.push()
+        time.sleep(2.5)
+        context_menu(panel, KEEP_ID)
+        print("menu after", panel.window.evaluate_js(MENU), flush=True)
 
     try:
         ist.run(Args, out, base, act=act, setup=setup)

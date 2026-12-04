@@ -335,7 +335,7 @@ class HeadlessShown(unittest.TestCase):
                            "cache_base", "keepalive_fits", "KEEPALIVE_MAX", "KEEPALIVE_MIN_TOKENS",
                            cls_methods=("state",))
         ns.update(HEADLESS_HOURS=24, local=lambda k: None, read_limits=lambda: {}, where_of=lambda s: s["cwd"],
-                  folder_exists=lambda s: s["cwd"] != "C:/gone", away_of=lambda s: None, ago=lambda t: "", lasted=lambda t: "",
+                  folder_exists=lambda s: s["cwd"] != "C:/gone", away_of=lambda s: None, keep_offer=lambda s: None, ago=lambda t: "", lasted=lambda t: "",
                   user32=type("U", (), {"GetDoubleClickTime": staticmethod(lambda: 500)}))
         ns["time"] = type("T", (), {"time": staticmethod(lambda: self.NOW), "strftime": time.strftime,
                                     "localtime": time.localtime})

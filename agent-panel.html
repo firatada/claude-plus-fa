@@ -1390,21 +1390,24 @@ function placeSay(b, card) {
 }
 // How to keep a project folder on the disk, one block per place that can take it away (agent-panel.pyw
 // away_cause() "kind"; a drive letter of any other kind shows the network block first). Each app's labels as its
-// vendor's help names them (memory/away.md § How to avoid this); a line starting "Fix: " is the step to take.
+// vendor's help names them (memory/away.md § How to avoid this); a line starting "Fix" is the step to take.
+// OneDrive, Dropbox and iCloud: the folder is always there, its files' contents often are not
+const CLOUD_ONLY = app => `Its folder and file names are always on the disk, but by default many files' contents are only in the cloud until opened, and while ${app} is closed those files cannot be opened.`;
 const AVOID = {
   gdrive: ["Google Drive", [
-    "Set to “Stream files”, My Drive is a drive (G:) that is there only while Google Drive runs.",
-    "Fix: the Drive icon in the notification area → “Settings” (gear) → “Preferences” → “Folders from Drive” (“Google Drive” in some versions) → “Mirror files”.",
-    "My Drive is then kept on the disk (C:\\Users\\<you>\\My Drive by default) and needs room for all of it.",
-    "Shared drives are always streamed: keep a project there only while Google Drive runs, or copy it into My Drive.",
-    "Its path changes: open the session before the switch, then type /cd <new path> in it, once."]],
+    "Set to “Stream files”, Google Drive's drive (G:) and everything on it are there only while Google Drive runs; “Available offline” on a folder does not help once Google Drive is closed.",
+    "Fix, once for this project: copy its folder from G: to this computer, then let Google Drive sync it from there: the Drive icon in the notification area → “Settings” (gear) → “Preferences” → “Folders from your computer” → “Add folder” → the project folder → “Sync with Google Drive” → “Done”.",
+    "Then type /cd <new path> in the project's session, once, so it runs from that folder.",
+    "Or, for all of My Drive at once, with room on the disk for all of it: “Preferences” → “Folders from Drive” (“Google Drive” in some versions) → “Mirror files”."]],
   onedrive: ["OneDrive", [
-    "The folder stays on the disk, but its files are online-only by default (“Files On-Demand”) and do not open while OneDrive is closed.",
-    "Fix: right-click the project folder → “Always keep on this device”."]],
+    CLOUD_ONLY("OneDrive"),
+    "Fix, once for this project: right-click its folder → “Always keep on this device”. Everything in it, and files added later, then stay on the disk."]],
   dropbox: ["Dropbox", [
-    "Fix: right-click the project folder → “Make available offline”."]],
+    CLOUD_ONLY("Dropbox"),
+    "Fix, once for this project: right-click its folder → “Make available offline”. Everything in it, and files added later, then stay on the disk."]],
   icloud: ["iCloud for Windows", [
-    "Fix: right-click the project folder → “Always keep on this device”."]],
+    CLOUD_ONLY("iCloud for Windows"),
+    "Fix, once for this project: right-click its folder → “Always keep on this device”. Everything in it, and files added later, then stay on the disk."]],
   box: ["Box Drive", [
     "Box Drive streams its files, as Google Drive's “Stream files” does: they open only while it runs.",
     "Fix: right-click the project folder → “Always keep on this device”."]],
@@ -1424,7 +1427,7 @@ function avoidGuide(kind) {
     AVOID[k][1].forEach(t => {
       const line = document.createElement("p");
       line.textContent = t;
-      if (t.startsWith("Fix: ")) line.className = "fix";
+      if (t.startsWith("Fix")) line.className = "fix";
       sec.append(line);
     });
     box.append(sec);
@@ -1461,9 +1464,23 @@ function avoidLink(b, kind) {
     }, 220);
   });
 }
-// `wait` marks a message that stands until the answer replaces it ("Deleting…"); `avoid` (a folder that is away:
-// its kind) adds "How to avoid this"
-function say(card, text, err, wait, avoid) {
+// Show in Explorer in a bubble: File Explorer on the session's folder, selected in the folder holding it ("select"),
+// or on that folder when only it is there ("open"; agent-panel.pyw explorer_target())
+function showLink(b, card, how) {
+  const a = document.createElement("button");
+  a.type = "button"; a.className = "ub";
+  a.dataset.tip = "";
+  a.dataset.full = how === "open" ? "Opens File Explorer on the folder that held this project's folder"
+                                  : "Opens File Explorer with this project's folder selected";
+  a.textContent = "Show in Explorer";
+  a.addEventListener("click", () => { tipHide(); api().show_folder(b.dataset.for).then(r => r && say(card, r.t, r.err)); });
+  const notes = b.querySelector(".notes");
+  b.insertBefore(document.createTextNode(b.querySelector(".ub") ? " · " : " "), notes);
+  b.insertBefore(a, notes);
+}
+// `wait` marks a message that stands until the answer replaces it ("Deleting…") or the next click or Esc; `avoid` (a
+// folder that is away: its kind) adds "How to avoid this"; `show` adds Show in Explorer
+function say(card, text, err, wait, avoid, show) {
   if (!text) return;
   announce(text);
   sayGone();
@@ -1474,6 +1491,7 @@ function say(card, text, err, wait, avoid) {
     b.textContent = text;
     b.dataset.for = card.dataset.id;
     if (avoid) avoidLink(b, avoid);
+    if (show) showLink(b, card, show);
     (onTop() ? document.body : list).append(b);
     placeSay(b, card);
   } else {
@@ -1483,7 +1501,7 @@ function say(card, text, err, wait, avoid) {
   // a success leaves by itself; an error stays until the next click or Esc
   if (!err && !wait) sayJob = setTimeout(sayGone, 5000);
 }
-const reply = card => r => r && (r.opening ? think(card, r) : say(card, r.t, r.err, false, r.avoid));
+const reply = card => r => r && (r.opening ? think(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
 // the longest a bubble waits for its session to show open: agent-panel.pyw LAUNCH_WAIT, after which a launch counts
 // as over there too
 const THINK_WAIT = 8000;
@@ -1823,6 +1841,7 @@ function placeBy(m, card) {
   m.style.left = Math.max(8, Math.min(r.left + (r.width - w) / 2, innerWidth - w - 8)) + "px";
   m.style.top = (up ? r.top - 6 - h : Math.min(r.bottom + 6, innerHeight - h - 8)) + "px";
 }
+const KEEP_APP = {"iCloud Drive": "iCloud for Windows"};  // the app's name where it differs from its folder's
 function openMenu(s, card, x, y) {
   tipHide(); closeMenu(); sayGone();
   setTarget(s.id);
@@ -1842,6 +1861,11 @@ function openMenu(s, card, x, y) {
                      : s.status ? "Types /rename with the new name into its prompt, once Claude is idle there"
                      : "Gives it a new name, as /rename does; it keeps the name when resumed",
     () => { closeMenu(); startRename(card, s); }]);
+  // a folder inside OneDrive, Dropbox or iCloud Drive not yet kept on this device (agent-panel.pyw keep_offer()).
+  // The wait shows its fixed line alone: the list beside it stays in use (waiting.md)
+  if (s.keep && !s.starting) items.push(["Keep on This Device",
+    `Keeps this project's folder, everything in it and files added later on this computer, so they open while ${KEEP_APP[s.keep] || s.keep} is closed`,
+    () => { closeMenu(); say(card, "Keeping this folder on this device…", false, true); api().keep_here(s.id).then(reply(card)); }]);
   // a session still starting has nothing else to act on yet; one with no conversation yet has nothing to delete
   if (!s.starting) {
   // a headless run is set aside already, so Hide would change nothing
