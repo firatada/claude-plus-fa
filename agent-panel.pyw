@@ -611,6 +611,25 @@ def load_restore(now=None):
 
 
 TERMS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-terminals.py")
+TRUST_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-trust.py")
+
+
+def trust_folder(folder):
+    """A session is started in `folder`: Claude Code's trust screen for it is skipped by recording its flag in
+    ~/.claude.json first (agent-panel-trust.py record(); a line in the panel's log when recorded or refused). Called
+    before the console starts, since Claude Code reads the file when it starts. Never raises: a failure only means
+    Claude Code asks."""
+    if not os.path.isdir(folder):  # a folder that is gone is not started in: nothing to trust
+        return
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_trust", TRUST_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        status = mod.record(folder)
+    except Exception as e:
+        status = "failed: %s" % e
+    if status == "recorded" or status.startswith("failed"):
+        append_log(PANEL_LOG, "trust", folder, status)
 
 
 def load_terms():
@@ -1898,6 +1917,7 @@ def open_session(s, cmd=None):
                                  "%s; %s" % (cmd, KEEP_OPEN)], creationflags=CREATE_NEW_CONSOLE, env=clean_env())
     # "//host/share/..." is a UNC folder too (a transcript may write it so); cmd started there stands in C:\Windows
     cwd = s["cwd"].replace("/", "\\") if s["cwd"].startswith("//") else s["cwd"]
+    trust_folder(cwd)  # before the console: Claude Code reads its trust flag when it starts
     if cwd.startswith("\\\\"):  # cmd cannot stand in a UNC folder; PowerShell can
         return subprocess.Popen(["powershell.exe", "-NoLogo", "-NoExit", "-Command",
                                  "$Host.UI.RawUI.WindowTitle = '%s'; %s" % (title.replace("'", ""), cmd)],
@@ -2649,6 +2669,7 @@ def resume_claude(rec, title, model, prompt=None):
     exe = shutil.which("claude")
     if exe and exe.lower().endswith(".exe"):
         argv = [exe, "--resume", rec["session"], "--model", model] + (["--dangerously-skip-permissions"] if skip else [])
+        trust_folder(rec["cwd"])
         return subprocess.Popen(argv + [prompt], cwd=rec["cwd"], creationflags=CREATE_NEW_CONSOLE, env=clean_env())
     path = os.path.join(rec["cwd"], "codex-record_%s.md" % time.strftime("%Y-%m-%d_%H%M"))
     with open(path, "w", encoding="utf-8") as f:

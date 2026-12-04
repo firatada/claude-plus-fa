@@ -19,6 +19,7 @@
 #   agent-reply.html, agent-reply.py -> ~/.claude  (the reply window under the strip: Claude's replies, your answers)
 #   agent-panel-paste.py -> ~/.claude       (Ctrl+V / Alt+V paste a picture fast in a session's terminal; started by the panel)
 #   agent-panel-terminals.py -> ~/.claude   (the session terminals the panel took off the taskbar, and the watchdog that shows them again)
+#   agent-panel-trust.py -> ~/.claude       (the trust flag Claude Code keeps per folder, set for the folders the panel opens a session in)
 #   agent-voice-host.py -> ~/.claude        (Space held in an answer box: Claude Code's own hold-to-talk in a hidden Claude Code)
 #   agent-panel-update.py -> ~/.claude      (the in-app update: the check, the download, the updater; it holds MANIFEST,
 #                                            the list of every file above and where it goes, which this installer reads)

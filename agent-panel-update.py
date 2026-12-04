@@ -66,6 +66,7 @@ MANIFEST = (
     ("agent-reply.py", ".claude/agent-reply.py", "panel"),
     ("agent-panel-paste.py", ".claude/agent-panel-paste.py", "panel"),
     ("agent-panel-terminals.py", ".claude/agent-panel-terminals.py", "panel"),
+    ("agent-panel-trust.py", ".claude/agent-panel-trust.py", "panel"),
     ("agent-voice-host.py", ".claude/agent-voice-host.py", "panel"),
     ("agent-panel-update.py", ".claude/agent-panel-update.py", "panel"),
     ("paste_warning.py", ".claude/paste_warning.py", "panel"),

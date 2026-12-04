@@ -24,7 +24,8 @@ def pyw():
         tree = ast.parse(f.read())
     keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in NAMES or
             isinstance(n, ast.Assign) and any(getattr(t, "id", None) in NAMES for t in n.targets)]
-    ns = {"os": os, "re": re, "json": json, "datetime": datetime, "time": time, "tempfile": tempfile, "ctypes": ctypes}
+    ns = {"os": os, "re": re, "json": json, "datetime": datetime, "time": time, "tempfile": tempfile, "ctypes": ctypes,
+          "trust_folder": lambda folder: None}  # the trust flag is agent-panel-trust.py's (test-trust.py), never the real ~/.claude.json here
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     ns.update(wsl_roots=lambda: [], running=lambda: {}, read_ctx=lambda sid: None,
               voice_record=lambda: (frozenset(), {}))
