@@ -1,5 +1,7 @@
 # Where a Field Agents card shows its status signs and its time, and how a working card breathes, pinned in the real
 # page (agent-panel.html) in headless Edge:
+#   - an open session that is not working shows no dot (its still violet ring is gone, 2026-12-04); its card's label
+#     still says "open, waiting for you"; a working one shows the turning arc, a closed one the grey dot;
 #   - every status sign (the dot in each state, the outside agent's dashes, the background-work badge, the cache mark,
 #     kept or warning) sits in one slot (.st) at the right end of the title row, sharing its vertical centre; right to
 #     left: the dot (or the dashes in its place), the dashes, the badge, the cache mark;
@@ -43,6 +45,8 @@ MEASURE = r"""<script>
       S({id: "workbg", title: "working with background", status: "busy", turn: now - 26000, bg: bg(2), bgSince: now - min}),
       S({id: "agent", title: "waiting on codex", status: "idle", agents: [codex], bgSince: codex.since}),
       S({id: "kept", title: "kept alive", status: "idle", cache: kept}),
+      S({id: "open", title: "open and idle", status: "idle"}),
+      S({id: "starting", title: "just started", status: null, starting: true, born: now, ctx: null}),
       S({id: "ask", title: "asking you", status: "busy", waiting: true}),
       S({id: "all", title: "everything at once in one long session name", status: "busy", turn: now - 26000, bg: bg(12), agents: [codex],
          bgSince: now - min, via: "GLM", cache: {stage: 2, ends: now + 4 * min, tokens: 200000, kept: null}}),
@@ -84,7 +88,7 @@ MEASURE = r"""<script>
       inTitle: [...q(".t").querySelectorAll(".dot, .ox, .bgw, .cw")].length,
       inMeta: [...q(".meta").querySelectorAll(".dot, .ox, .bgw, .cw")].length,
       signs, order: [...st.children].map(e => e.classList[0]),
-      dot: q(".dot").className, dotLabel: q(".dot").getAttribute("aria-label"),
+      dot: q(".dot").className, dotShown: shown(q(".dot")), dotLabel: q(".dot").getAttribute("aria-label"),
       ox: q(".ox").dataset.full || null, cw: q(".cw").textContent, cwTip: q(".cw").dataset.full || null,
       cwPos: getComputedStyle(q(".cw")).position, label: c.getAttribute("aria-label"),
     };
@@ -181,14 +185,28 @@ class RightDock(unittest.TestCase):
         self.assertEqual(self.signs("workbg"), ["bgw", "dot"])
         self.assertEqual(self.signs("agent"), ["ox"])  # the dashes in the dot's place
         self.assertEqual(self.card("agent")["ox"][:24], "Waiting on Codex (starte")
-        self.assertEqual(self.signs("kept"), ["cw", "dot"])
+        self.assertEqual(self.signs("kept"), ["cw"])  # open and idle: the cache mark alone, no dot
         self.assertEqual(self.card("kept")["cw"], "↻")
         self.assertTrue(self.card("kept")["cwTip"].startswith("Kept alive at "))
         self.assertEqual(self.signs("ask"), ["dot"])
         self.assertEqual(self.card("ask")["dot"], "dot ask")
         for k in ("closed", "closedctx", "away"):
             self.assertEqual(self.signs(k), ["dot"], k)
-            self.assertEqual(self.card(k)["dot"], "dot ", k)
+            self.assertEqual(self.card(k)["dot"], "dot ", k)  # the grey dot, unchanged
+
+    def test_an_open_idle_session_shows_no_sign_and_still_says_open(self):
+        for k in ("open", "starting"):
+            c = self.card(k)
+            self.assertEqual(self.signs(k), [], k)
+            self.assertFalse(c["dotShown"], k)
+            self.assertEqual(c["st"]["w"], 0, k)  # the empty slot takes no room from the title
+            self.assertAlmostEqual(c["st"]["r"], c["body"]["r"], delta=0.5, msg=k)
+        self.assertIn("open and idle, open, waiting for you, ", self.card("open")["label"])
+        self.assertEqual(self.card("open")["dotLabel"], "Open, waiting for you")
+        self.assertIn("just started, starting, ", self.card("starting")["label"])
+        self.assertTrue(self.card("work")["dotShown"])
+        self.assertTrue(self.card("closed")["dotShown"])
+        self.assertEqual(self.signs("agent"), ["ox"])  # the dashes still stand in the dot's place
 
     def test_right_to_left_the_dot_the_dashes_the_badge_the_cache_mark(self):
         c = self.card("all")
@@ -228,7 +246,7 @@ class RightDock(unittest.TestCase):
             self.assertIn("busy", c["cls"].split(), k)
             self.assertEqual((c["anim"], c["dur"]), ("breathe", "1.8s"), k)
         self.assertEqual((self.card("ask")["anim"], self.card("ask")["dur"]), ("alarm", "1.2s"))
-        for k in ("kept", "closed", "closedctx", "away"):
+        for k in ("kept", "open", "closed", "closedctx", "away"):
             self.assertEqual(self.card(k)["anim"], "none", k)
 
     def test_the_breath_swells_to_a_deeper_tint_a_thicker_ring_and_a_glow(self):
@@ -273,6 +291,10 @@ class TopDock(unittest.TestCase):
             self.assertLessEqual(b["r"], wb["bar"]["l"], n)
             self.assertAlmostEqual(mid(b), mid(wb["card"]), delta=1, msg=n)
         self.assertEqual(cards["kept"]["cwPos"], "absolute")
+        self.assertEqual(cards["open"]["signs"], [])  # an open idle tab shows no dot either
+        self.assertFalse(cards["open"]["dotShown"])
+        self.assertTrue(cards["closed"]["dotShown"])
+        self.assertEqual([n for n, _ in cards["work"]["signs"]], ["dot"])
         self.assertEqual(wb["anim"], "breathe")  # a working tab breathes too
         for k, c in cards.items():
             self.assertEqual(round(c["card"]["h"]), 34, k)

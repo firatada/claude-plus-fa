@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <title>Field Agents</title>
 <!-- The Agent Panel's face, shown by agent-panel.pyw in a WebView2 window. Spark tokens
-     (mindmap/design_themes/spark_theme). Dots: working is a turning green arc, open a still purple ring,
-     closed a grey dot, asking red; green means working and nothing else. A working card holds a still
-     breathes green and shows how long its turn has run where the others show their age; a card whose prompt
+     (mindmap/design_themes/spark_theme). Dots: working is a turning green arc, closed a grey dot, asking red; an open
+     session that is not working shows no dot (2026-12-04, the maintainer: its still violet ring went, the hero
+     standing in colour against the greyed sleeper tells it from a closed one); green means working and nothing
+     else. A working card breathes green and shows how long its turn has run where the others show their age; a card whose prompt
      waits for an answer pulses red (the maintainer, 2026-11-19, replacing a slow faint green breathing that "is not
      enough", then 2026-12-04: the still tint that replaced it was "very unclear", so the breath came back stronger,
      deeper tint, thicker ring and a glow, and quicker, still slower than the red pulse). An open session whose child runs or subagents are running
@@ -36,7 +37,7 @@
   --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189;          /* quiet text, still 4.5:1 on --bg */
   --gone: #8a93a8;           /* the closed dot, 3:1 on white */
-  --violet: #5c3bcd;         /* the hero's violet (its sleeping "z"): open, 7:1 on white */
+  --violet: #5c3bcd;         /* the hero's violet (its sleeping "z"): the outside agent's dashes, 7:1 on white */
   --blue: #1b4df5; --green: #16a34a; --gold: #f5a623; --red: #e11d48; --on-accent: #ffffff;
   --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --green-breath: #c2ead0; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #d5dcea; --thumb-hover: #b5bdd0;
   --ring: 0 0 0 3px rgba(27, 77, 245, .12);
@@ -184,9 +185,9 @@ body.top #find { display: contents; }
 .dot.busy { width: 10px; height: 10px; margin: 0; background: none; border: 2px solid var(--green);
             border-right-color: transparent; animation: spin 1s linear infinite; }
 .dot.ask { background: var(--red); }
-/* open and waiting for you: a still ring in violet (the hero's cap is the same family), so an open card
-   reads as alive: neither green (working) nor grey (closed, which alone looks asleep) */
-.dot.idle { background: none; box-shadow: inset 0 0 0 1.5px var(--violet); }
+/* open and waiting for you: no dot at all (2026-12-04, the maintainer: the still violet ring went; only work, a
+   question and a closed session carry a sign). fill() hides it; the words "Open, waiting for you" stay in the
+   card's label */
 /* waiting on an outside agent the session started (Codex, a `claude -p` run, Gemini: agent-panel.pyw
    outside_agents()): three violet dashes turning, apart from the working arc by colour and by shape, in the dot's
    place while the session itself is not working, beside the dot (left of it) when it is (or asks). Its tooltip names the agent and
@@ -944,8 +945,9 @@ function fill(el, s, q) {
   d.className = "dot " + st;
   d.dataset.full = said(s, st);
   d.setAttribute("aria-label", d.dataset.full);
-  // an outside agent working: its dashes take the dot's place while the session is only open, sit beside it else
-  d.hidden = !!ag && st === "idle";
+  // an open session that is not working shows no dot; an outside agent working: its dashes stand in that place
+  // while the session is only open, beside the dot else
+  d.hidden = st === "idle";
   ox.hidden = !ag;
   if (ag && ox.dataset.full !== ag) { ox.dataset.full = ag; ox.setAttribute("aria-label", ag); }
   const n = el.querySelector(".name"), nh = hit(s.title, q);

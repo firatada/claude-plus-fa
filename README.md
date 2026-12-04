@@ -28,7 +28,7 @@ When your Claude limit runs out, we offer to continue the session on z.ai's free
 
 <img src="docs/img/agent-panel.png" alt="Field Agents: one session asking (its hero waves), one with background work (its hero conducts), one working (its hero runs), one open (its hero stands), closed ones greyed (their heroes asleep), usage bars at the bottom" width="280">
 
-We list every Claude Code session on your PC at the right edge of the screen: red asks you something, green works, purple waits for you, grey is closed. Click an open session to bring its window to the front, double-click a closed one to resume it. Rest the pointer on a card to see what runs in its background.
+We list every Claude Code session on your PC at the right edge of the screen: red asks you something, green works, grey is closed, and an open one waiting for you shows no dot. Click an open session to bring its window to the front, double-click a closed one to resume it. Rest the pointer on a card to see what runs in its background.
 
 ### Reply window: answer Claude paragraph by paragraph
 
