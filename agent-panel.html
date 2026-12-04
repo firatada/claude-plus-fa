@@ -168,10 +168,17 @@ body.top #find { display: contents; }
 .card.here:active { transform: scale(.98); }
 .card:focus-visible { outline-offset: 1px; }
 .t { display: flex; align-items: center; gap: 6px; height: 18px; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--gone); }
-/* working: a turning arc, the panel's sign for work under way (as on the background-work badge), 10 px
-   drawn in the dot's 8 px slot so the title stays where it is; under reduced motion it stands still */
-.dot.busy { width: 10px; height: 10px; margin: 0 -1px; background: none; border: 2px solid var(--green);
+/* the card's status signs: one slot at the right end of the second line, under the time, so the title starts at the
+   body's left edge and the ctx line starts under it. Right to left from the time: the session's own state (the dot,
+   or the outside agent's dashes in its place), the dashes beside it, the background-work badge, the cache mark; the
+   state sign stays in one column on every card and the others grow leftward. They share one vertical centre and
+   keep their own sizes. Several at once never wrap: the ctx bar gives way first (down to 20 px), then the flags */
+.st { flex: none; display: flex; align-items: center; gap: 4px; }
+.dot { flex: none; width: 8px; height: 8px; margin: 0 1px; border-radius: 50%; background: var(--gone); }
+/* working: a turning arc, the panel's sign for work under way (as on the background-work badge), 10 px, the
+   width every state sign takes in the slot (an 8 px dot keeps 1 px each side), so the column stays put;
+   under reduced motion it stands still */
+.dot.busy { width: 10px; height: 10px; margin: 0; background: none; border: 2px solid var(--green);
             border-right-color: transparent; animation: spin 1s linear infinite; }
 .dot.ask { background: var(--red); }
 /* open and waiting for you: a still ring in violet (the hero's cap is the same family), so an open card
@@ -179,9 +186,9 @@ body.top #find { display: contents; }
 .dot.idle { background: none; box-shadow: inset 0 0 0 1.5px var(--violet); }
 /* waiting on an outside agent the session started (Codex, a `claude -p` run, Gemini: agent-panel.pyw
    outside_agents()): three violet dashes turning, apart from the working arc by colour and by shape, in the dot's
-   slot while the session itself is not working, beside the dot when it is (or asks). Its tooltip names the agent and
+   place while the session itself is not working, beside the dot (left of it) when it is (or asks). Its tooltip names the agent and
    when it started. Under reduced motion the dashes stand still, still a different shape from the still arc */
-.ox { flex: none; width: 10px; height: 10px; margin: 0 -1px; color: var(--violet); }
+.ox { flex: none; width: 10px; height: 10px; color: var(--violet); }
 .ox[hidden], .dot[hidden] { display: none; }
 .ox svg { display: block; animation: spin 1.6s linear infinite; }
 /* the whole card shows the state: working holds a still green tint and ring for as long as Claude reports
@@ -198,7 +205,7 @@ body.top #find { display: contents; }
 .card.ask { animation: alarm 1.2s ease-in-out infinite; }
 @keyframes alarm { 50% { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); } }
 /* the cache mark (agent-panel.pyw cache_view()): an open session left idle is warned before its prompt cache
-   expires, by a red ! astride the card's right edge, beside the title, so nothing on the card moves for it.
+   expires, by a red ! in the status slot (.st), leftmost, outlined in the panel's background as before.
    Stage 1 (15 min left) blinks slowly, stage 2 (5 min left) fast with a red halo; never more than three
    flashes a second (design.md). Expired: a still grey ring, the next prompt will read the whole context again.
    Under reduced motion it stands still; stage 2 keeps its halo, so the two still differ by shape.
@@ -206,7 +213,7 @@ body.top #find { display: contents; }
    arrow, the cache is warm; the warning marks above take its place when they come */
 .card { position: relative; }
 .cw {
-  position: absolute; top: 29px; right: -8px; width: 16px; height: 16px; border-radius: 50%; display: grid;
+  flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid;
   place-items: center; background: var(--red); color: var(--on-accent); font-size: 11px; font-weight: 700;
   line-height: 1; box-shadow: 0 0 0 2px var(--bg);
 }
@@ -234,22 +241,23 @@ body.top #list .rnh { display: none; }
 .age { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); }
 /* on a working card: how long its turn has run, ticking each second */
 .age.run { color: var(--text); font-weight: 600; }
-/* background work of an open session (child runs, subagents): a quiet count with a calm turning arc, gone
-   when they end; the card's tint and ring turn green with it, the dot keeps the session's own state; the
+/* background work of an open session (child runs, subagents): a quiet count with a calm turning arc in the status
+   slot, gone when they end; the card's tint and ring turn green with it, the dot keeps the session's own state; the
    pieces are listed in the opened card */
 .bgw {
-  flex: none; margin-left: auto; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; gap: 3px;
+  flex: none; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; gap: 3px;
   border-radius: var(--r-small); background: var(--surface2); color: var(--muted); font-size: 11px; font-weight: 600;
 }
 .bgw[hidden] { display: none; }
-.bgw:not([hidden]) + .age { margin-left: 0; }
 .bgw svg { flex: none; animation: spin 1.6s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.meta { padding-left: 14px; height: 16px; font-size: 11px; color: var(--muted); }
+.meta { height: 16px; font-size: 11px; color: var(--muted); }
 .meta { display: flex; align-items: center; gap: 6px; }
 .meta > span { flex: none; }
 .meta > [hidden] { display: none; }
-.meta > .flags { flex: 0 1 auto; min-width: 0; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the flags take the free room and stand against the status slot; past the bar they give way last, cut with … */
+.meta > .flags { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta > .bar { flex: 0 1000 56px; min-width: 20px; }
 .bar { flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 3px; }
 mark { background: var(--hit); color: inherit; border-radius: 2px; }
@@ -576,11 +584,12 @@ body.top #list .body { flex-direction: row; align-items: center; gap: 8px; }
 body.top #list .t { flex: 1; min-width: 0; }
 body.top #list .name { font-size: 12px; }
 body.top #list .age, body.top #list .arrow, body.top #list .cx, body.top #list .flags { display: none; }
-body.top #list .cw { top: -5px; right: -5px; width: 14px; height: 14px; font-size: 10px; }
+/* a tab is one 34 px row: the cache mark keeps its corner there, the other signs end the row as on a card */
+body.top #list .cw { position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; font-size: 10px; }
 /* the tab's tint and the hero (running, asleep, grey when closed) show the state; the dot stands in only without a hero */
 body.top #list .av:not([hidden]) + .body :is(.dot, .ox) { display: none; }
 body.top #list .meta { flex: none; padding-left: 0; gap: 4px; }
-body.top #list .meta .bar { width: 20px; }
+body.top #list .meta .bar { width: 20px; flex: none; }
 body.top #list .card.sk { display: block; padding: 5px 10px; }
 body.top #list .sk i { margin: 2px 0 3px; }
 body.top .empty { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; padding: 0 6px; white-space: nowrap; }
@@ -943,16 +952,14 @@ function fill(el, s, q) {
     a.dataset.k = "age:" + s.id;
   }
   const flags = flagsOf(s);
-  // what the session runs in the background: a count on the title row, each one listed in the opened card
+  // what the session runs in the background: a count in the status slot, each one listed in the opened card
   const bg = s.bg || [], w = el.querySelector(".bgw");
   w.hidden = !bg.length;
   if (bg.length) w.lastChild.textContent = bg.length;
   el.setAttribute("aria-label", cardLabel(s, st));
-  // the meta row is built once and patched, so a tooltip on it survives the 2 s refresh;
-  // a session with no context reading shows no ctx bar at all
+  // the meta row is built with the card and patched, so a tooltip on it survives the 2 s refresh;
+  // a session with no context reading shows no ctx bar at all, its status slot still at the line's right end
   const m = el.querySelector(".meta");
-  if (!m.firstChild) m.innerHTML = '<span class="cx">ctx</span><span class="bar"><i></i></span>' +
-                                   '<span class="pc"></span><span class="flags"></span>';
   const [cx, b, pc, fl] = m.children, has = s.ctx != null;
   [cx, b, pc].forEach(x => { x.hidden = !has; });
   if (has) {
@@ -1037,15 +1044,17 @@ function cardEl(s, old, q) {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.innerHTML = '<span class="mascot av" aria-hidden="true" hidden></span><div class="body">' +
-                   '<div class="t"><span class="dot" role="img"></span><span class="ox" role="img" data-tip hidden>' +
-                   '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
-                   'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
-                   '</svg></span><span class="name"></span>' +
-                   '<span class="arrow" aria-hidden="true">↗</span><span class="bgw" hidden>' +
+                   '<div class="t"><span class="name"></span><span class="arrow" aria-hidden="true">↗</span>' +
+                   '<span class="age"></span></div>' +
+                   '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
+                   '<span class="flags"></span><span class="st">' +
+                   '<span class="cw" aria-hidden="true" data-tip hidden>!</span><span class="bgw" hidden>' +
                    '<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1a4 4 0 1 1-4 4" fill="none" ' +
                    'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b></b></span>' +
-                   '<span class="age"></span></div>' +
-                   '<div class="meta"></div></div><span class="cw" aria-hidden="true" data-tip hidden>!</span>';
+                   '<span class="ox" role="img" data-tip hidden>' +
+                   '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
+                   'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
+                   '</svg></span><span class="dot" role="img"></span></span></div></div>';
   }
   fill(el, s, q);
   return el;
