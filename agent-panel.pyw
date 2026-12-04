@@ -7898,8 +7898,8 @@ class Panel:
         strip's), as tall as reply_height() says (the user's height, else its page's, up to REPLY_BELOW above the work
         area's bottom; then its replies scroll inside); hidden while no session is open or the strip is off. Folded,
         its page is the head alone. Owned by the panel as the strip is."""
-        if not self.reply_ready or not self.hwnd:
-            return
+        if not self.reply_ready or not self.hwnd or (self.strip_drag and self.strip_drag["thread"].is_alive()):
+            return  # while dragged, strip_follow() moves it; the box is from before the drag
         box = self.reply_box
         if not (box and self.head_key and self.reply_sid):
             if self.reply_now:
@@ -8217,7 +8217,9 @@ class Panel:
         if strip:
             user32.GetWindowRect(strip, ctypes.byref(r))
             right, top = r.right, r.top
-        reply = self.reply_now and self.reply_hwnd  # the reply window moves with it
+        # the reply window moves with it whenever it shows; never asked of reply_now, which the end of every drag
+        # clears until the poll loop places it again: a press in that gap moved the strip alone (2026-12-04)
+        reply = self.reply_hwnd if self.reply_hwnd and user32.IsWindowVisible(self.reply_hwnd) else None
         if reply:
             user32.GetWindowRect(self.reply_hwnd, ctypes.byref(rr))
         dx = dy = 0
