@@ -32,6 +32,7 @@ FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(CLAUDE_DIR, "agent-reply.py"),
     os.path.join(CLAUDE_DIR, "agent-panel-paste.py"),
     os.path.join(CLAUDE_DIR, "agent-panel-terminals.py"),
+    os.path.join(CLAUDE_DIR, "agent-panel-trust.py"),
     os.path.join(CLAUDE_DIR, "agent-voice-host.py"),
     os.path.join(CLAUDE_DIR, "agent-panel-update.py"),
     os.path.join(CLAUDE_DIR, "paste_warning.py"),

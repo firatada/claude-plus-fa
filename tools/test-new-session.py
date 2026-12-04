@@ -97,6 +97,7 @@ def panel():
                          "SubprocessError": Exception})
     ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
+          "trust_folder": lambda folder: None,  # the trust flag is agent-panel-trust.py's (test-trust.py), never the real ~/.claude.json here
           "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE}
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
                      + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
