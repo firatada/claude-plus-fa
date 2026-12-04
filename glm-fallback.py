@@ -1,9 +1,11 @@
 # StopFailure hook (matcher: rate_limit). When Claude's usage limit ends a turn, ask in a themed window
-# whether to continue the session with GLM (~/.local/bin/glm.cmd, z.ai) or with Codex (OpenAI), each in a
-# new window from where it stopped:
+# whether to continue the session with GLM (~/.local/bin/glm.cmd, z.ai), with Codex (OpenAI) or with the API
+# credit (the Max API credit, billed to an Anthropic API key), each in a new window from where it stopped:
 #   GLM   reopens the same session (`glm --resume <id>`): GLM reads and keeps writing the same transcript.
 #   Codex imports the transcript into a resumable Codex thread with the Codex plugin's own transfer, then
 #         opens `codex resume <thread>`; Codex writes its turns to its own thread file.
+#   API credit runs `claude -p --resume <id>` headless in a console of its own; the key is that console's
+#         environment only (api_env()), never a file, a log or another session's environment.
 # An option that is not ready (no GLM key; Codex CLI, plugin or sign-in missing) shows its set-up steps
 # instead, and the window notices when it becomes ready.
 # On either way out it records the move in ~/.claude/state/glm-return/<session>.json, so the Agent Panel can
@@ -31,6 +33,11 @@ RETURN_DIR = os.path.join(HOME, ".claude", "state", "glm-return")  # read by the
 LIMITS_FILE = os.path.join(HOME, ".claude", "state", "context", "rate_limits.json")  # written by statusline.py
 KEY_FILE = os.path.join(HOME, ".claudex", "profiles", "glm", ".env")
 PLACEHOLDER = "PASTE_YOUR_KEY_HERE"
+LOCAL_FILE = os.path.join(HOME, ".claude", "claude-plus.local.json")  # the user's own settings, outside the repo
+API_KEY_FILE = os.path.join(HOME, ".claude", "claude-plus-api.env")  # "api_key_file" in LOCAL_FILE overrides it
+API_KEY_NAME = "ANTHROPIC_API_KEY"
+API_WHY = {"missing": "The file does not exist yet.",
+           "malformed": "The file has no %s line with a key on it." % API_KEY_NAME}
 PLUGIN_ID = "codex@openai-codex"
 PLUGIN_CACHE = os.path.join(HOME, ".claude", "plugins", "cache", "openai-codex", "codex")
 INSTALLED_PLUGINS = os.path.join(HOME, ".claude", "plugins", "installed_plugins.json")
@@ -103,7 +110,8 @@ main { flex: none; padding: 16px 20px; display: flex; flex-direction: column; ga
 code { font: 12px Consolas, monospace; }
 footer { display: flex; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
 .btn { flex: 1 1 0; min-width: 0; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl);
-  background: var(--panel); color: var(--text); font-weight: 600; white-space: nowrap; transition: transform .16s ease-out; }
+  background: var(--panel); color: var(--text); font-weight: 600; white-space: normal; text-wrap: balance;
+  transition: transform .16s ease-out; }
 .btn:hover:not(:disabled) { background: var(--surface2); }
 .btn[aria-expanded="true"] { border-color: var(--blue); color: var(--blue); }
 .btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); box-shadow: var(--glow); }
@@ -157,7 +165,7 @@ addEventListener("pywebviewready", async () => { await fit(); document.getElemen
 # the way out: GLM or Codex, each either ready (Continue With ...) or with its set-up steps (Set Up ...)
 OUT_PAGE = HEAD + """
 <main><p id="d">Claude's usage limit ended this session's turn. Continue it in a new window, from where it
-  stopped, with GLM (z.ai) or Codex (OpenAI)?</p>
+  stopped, with GLM (z.ai), Codex (OpenAI) or the API credit (Anthropic)?</p>
   <section class="steps" id="steps-glm" hidden>
     <h2>Set up GLM</h2>
     <ol><li>Sign up at <a data-link="zai-signup">z.ai</a>.</li>
@@ -175,16 +183,28 @@ OUT_PAGE = HEAD + """
         <button class="step-btn" data-do="codex-login">Sign In</button></li></ol>
     <p class="hint">Each button runs its step in a window of its own. Continue With Codex turns on once all three are done.</p>
   </section>
-  <p class="note">GLM sends the conversation so far to z.ai; Codex sends it to OpenAI.</p>
+  <section class="steps" id="steps-api" hidden>
+    <h2>Set Up API Credit</h2>
+    <ol><li>Put your Anthropic API key on the line <code>ANTHROPIC_API_KEY=</code> in this file, and save it:
+        <span class="path" id="api-path"></span></li></ol>
+    <p class="hint" id="api-why"></p>
+    <p class="hint">Continue With API Credit turns on as soon as the file holds a key. It covers the Max API credit
+      ($100, promotional), not the subscription or extra usage.</p>
+  </section>
+  <p class="hint" id="pool" hidden>Runs on the API credit (Max, $100 promotional).</p>
+  <p class="note">GLM sends the conversation so far to z.ai; Codex sends it to OpenAI; the API credit sends it to
+    Anthropic, as Claude does.</p>
   <p class="hint" id="work" role="status" hidden>Moving the conversation to Codex&hellip;</p>
   <p class="fail" id="fail" role="alert" hidden></p></main>
-<footer><button class="btn" id="no">Cancel</button><button class="btn" id="glm"></button><button class="btn" id="codex"></button></footer>
+<footer><button class="btn" id="no">Cancel</button><button class="btn" id="glm"></button><button class="btn" id="codex"></button><button class="btn" id="api"></button></footer>
 <script>""" + SIZE_JS + """
 const $ = id => document.getElementById(id), api = () => window.pywebview.api;
+const NAME = {glm: "GLM", codex: "Codex", api: "API Credit"};
+const isReady = k => k === "glm" ? st.glm : k === "codex" ? st.codex.ready : st.api.ready;
 let st = null, open = window.OPEN || null, busy = false, first = true;
 function render() {
-  for (const k of ["glm", "codex"]) {
-    const ready = k === "glm" ? st.glm : st.codex.ready, b = $(k), name = k === "glm" ? "GLM" : "Codex";
+  for (const k of ["glm", "codex", "api"]) {
+    const ready = isReady(k), b = $(k), name = NAME[k];
     if (ready && open === k) open = null;
     b.textContent = (ready ? "Continue With " : "Set Up ") + name;
     b.className = "btn" + (ready ? " go" : "");
@@ -194,6 +214,9 @@ function render() {
   }
   $("s-cli").className = st.codex.cli ? "done" : "";
   $("s-plugin").className = st.codex.plugin ? "done" : "";
+  $("api-path").textContent = st.api.path;
+  $("api-why").textContent = st.api.why;
+  $("pool").hidden = !st.api.ready;
   $("s-login").className = st.codex.login ? "done" : "";
   $("s-cli-node").hidden = st.codex.cli || st.codex.npm;
   for (const b of document.querySelectorAll(".step-btn")) b.hidden = b.closest("li") && b.closest("li").className === "done";
@@ -209,7 +232,7 @@ async function poll() {
   render();
   if (first) {
     first = false;
-    const f = [$("glm"), $("codex")].find(b => b.classList.contains("go")) || $("glm");
+    const f = [$("glm"), $("codex"), $("api")].find(b => b.classList.contains("go")) || $("glm");
     f.focus();
     if (window.FAIL) { $("fail").textContent = window.FAIL; $("fail").hidden = false; render(); }
     if (window.PRESS) choose(window.PRESS);  // the preview only: press a button on its own
@@ -217,7 +240,7 @@ async function poll() {
 }
 async function choose(k) {
   if (busy) return;
-  const ready = k === "glm" ? st.glm : st.codex.ready;
+  const ready = isReady(k);
   $("fail").hidden = true;
   if (!ready) { open = open === k ? null : k; render(); return; }
   busy = true; $("work").hidden = k !== "codex"; render();
@@ -230,6 +253,7 @@ async function choose(k) {
 const no = () => { if (!busy) api().answer(null); };
 $("glm").onclick = () => choose("glm");
 $("codex").onclick = () => choose("codex");
+$("api").onclick = () => choose("api");
 $("no").onclick = no; $("x").onclick = no;
 addEventListener("keydown", e => { if (e.key === "Escape") no(); });
 document.addEventListener("click", e => {
@@ -418,6 +442,53 @@ def has_key():
     except OSError:
         pass
     return False
+
+
+def api_key_file():
+    """The API key file: "api_key_file" in claude-plus.local.json when the user set one, else API_KEY_FILE."""
+    try:
+        with open(LOCAL_FILE, encoding="utf-8") as f:
+            path = json.load(f).get("api_key_file")
+    except (OSError, ValueError, AttributeError):
+        path = None
+    return os.path.expanduser(path.strip()) if isinstance(path, str) and path.strip() else API_KEY_FILE
+
+
+def valid_key(value):
+    return bool(re.fullmatch(r"sk-[^\s\"']+", value))
+
+
+def api_key():
+    """(key, where): the API key from ANTHROPIC_API_KEY in the environment, else from the line ANTHROPIC_API_KEY=...
+    of the key file. key is None when there is none, where then says why: "missing" (no file) or "malformed" (no
+    such line with a key on it). Never shown, logged or written anywhere."""
+    value = os.environ.get(API_KEY_NAME, "").strip()
+    if valid_key(value):
+        return value, "environment"
+    path = api_key_file()
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None, "missing"
+    except UnicodeError:
+        return None, "malformed"
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        name, eq, value = line.partition("=")
+        value = value.strip().strip("\"'")
+        if eq and name.strip() == API_KEY_NAME and valid_key(value):
+            return value, path
+    return None, "malformed"
+
+
+def api_state():
+    """Whether the API credit has its key, the key file's path and, when it has none, the reason for the window.
+    The key itself is never part of it."""
+    key, where = api_key()
+    return {"ready": key is not None, "path": api_key_file(), "why": "" if key else API_WHY[where]}
 
 
 def version_key(name):
@@ -1023,6 +1094,33 @@ def open_glm(sid, cwd, skip, name=None, work=None):
     # "<glyph> <name>", the way Claude Code titles its own tab, pinned: the paste key takes Ctrl+V and Alt+V only in a
     # session terminal whose title has that shape, and the panel finds the session's name after the glyph
     return open_window(cmd + ' "%s"' % kept_open(CONTINUE, work), cwd, GLYPH + (window_name(name) or "GLM"), sid)
+
+
+def api_command(sid, skip, model=None, work=None):
+    """The command that resumes the session headless on the API credit: `claude -p --resume <sid>` with the continue
+    prompt. No key in it: the key is the console's environment (api_env())."""
+    cmd = "claude -p --resume " + sid
+    if model and model != "default":
+        cmd += " --model " + model
+    if skip:
+        cmd += " --dangerously-skip-permissions"
+    return cmd + ' "%s"' % kept_open(CONTINUE, work)
+
+
+def api_env(key):
+    """The environment of that one console: the hook's own without the Claude markers, plus the key. Nothing else
+    gets it: not the hook's environment, not another session's."""
+    env = clean_env()
+    env[API_KEY_NAME] = key
+    return env
+
+
+def open_api(sid, cwd, skip, key, model=None, name=None, work=None):
+    """The API credit's run in a console of its own (cmd /k: the reply stays on screen), titled with the session's
+    name. Not a Windows Terminal tab: the key must reach that console's environment, and a new Windows Terminal
+    tab may not take the environment of the hook that starts it."""
+    return new_console("title %s& %s" % (GLYPH + (window_name(name) or "API Credit"),
+                                         api_command(sid, skip, model, work)), cwd=cwd, env=api_env(key))
 
 
 def kept_open(prompt, work):
@@ -1774,7 +1872,7 @@ def codex_back_prompt(rec, now=None, span=None):
 
 # ---------- the questions ----------
 def ask_out(name, forward=True, transcript=None, cwd=None, preview=None, error=None):
-    """The way out. Returns ("glm", None), ("codex", thread id) or (None, None). The Codex transfer runs while
+    """The way out. Returns ("glm", None), ("codex", thread id), ("api", None) or (None, None). The Codex transfer runs while
     the window shows its working line, so a failure is shown there and the user can pick again.
     preview: {"glm": bool or None, "codex": dict or None, "open": "glm"/"codex"/None}; nothing is transferred,
     started or opened, and a forced value replaces the real check. error: shown in red as the window opens
@@ -1787,9 +1885,12 @@ def ask_out(name, forward=True, transcript=None, cwd=None, preview=None, error=N
         def state(self):
             glm = has_key() if preview.get("glm") is None else preview["glm"]
             codex = codex_state() if preview.get("codex") is None else preview["codex"]
-            return {"glm": glm, "codex": codex}
+            api = api_state() if preview.get("api") is None else preview["api"]
+            return {"glm": glm, "codex": codex, "api": api}
 
         def go(self, via):
+            if via == "api" and not preview_on and api_key()[0] is None:
+                return {"ok": False, "error": "The API key is not set in %s." % api_key_file()}
             if via == "codex" and (not preview_on or preview.get("fail")):
                 try:
                     if preview_on:  # the preview's failed transfer: the working line, then a made-up reason
@@ -1848,13 +1949,17 @@ def ask_return(answer_file, folder, session, later, via="GLM"):
 
 
 def preview_args(args):
-    """--glm on|off, --codex ready|cli|plugin|login (the piece that is missing; 'none' = all three), --open glm|codex"""
-    opts = {"glm": None, "codex": None, "open": None, "press": None, "fail": False, "error": None}
+    """--glm on|off, --codex ready|cli|plugin|login (the piece that is missing; 'none' = all three), --api on|off
+    (off: no key file), --open glm|codex|api"""
+    opts = {"glm": None, "codex": None, "api": None, "open": None, "press": None, "fail": False, "error": None}
     while args:
         k = args.pop(0)
         v = args.pop(0) if args else ""
         if k == "--glm":
             opts["glm"] = v == "on"
+        elif k == "--api":
+            opts["api"] = {"ready": v == "on", "path": API_KEY_FILE,
+                           "why": "" if v == "on" else API_WHY["missing"]}
         elif k == "--codex":
             have = {"cli": v not in ("cli", "none"), "plugin": v not in ("plugin", "none"),
                     "login": v not in ("login", "none")}
@@ -1941,7 +2046,15 @@ def main():
             if not via:
                 return
             extra = {}
-            if via == "codex":
+            if via == "api":
+                key = api_key()[0]
+                if not key:
+                    return  # the key was taken away between the window and this line: nothing is started
+                work = busy_work(sid, orig, transcript) if orig else []
+                extra = {"name": name, "work": work}
+                model = claude_model(transcript) if transcript else None
+                console = open_api(sid, cwd, skip, key, model=model, name=name, work=work)
+            elif via == "codex":
                 path = thread_file(thread)
                 # the Codex window and its thread carry the session's name; the folder is trusted for Codex
                 named, trusted = prepare_codex(thread, name, cwd)

@@ -320,6 +320,73 @@ class Glm(Base):
         self.assertEqual(self.w.launched, [])  # the way-back question's turn, as before
 
 
+def panel_via():
+    """The panel's VIA map (a module constant, read from the source as the way back's names are)."""
+    import ast
+    with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    return next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "VIA" for t in n.targets))
+
+
+class ApiCredit(Base):
+    """The API credit's run: `claude -p --resume` in its own console (cmd 200 -> claude 201). The run's end is no
+    window closing: the record waits for the reset, as for a window left open, and the question comes then."""
+    def setUp(self):
+        super().setUp()
+        self.w.table.update({201: (200, "claude.exe")})
+        self.w.holders = [{"pid": 101, "status": "idle"}]
+        rec = jload(self.path)
+        for k in ("codex_thread", "codex_file", "codex_from"):
+            rec.pop(k)
+        rec.update(via="api", resets_at=time.time() + 600)
+        jdump(rec, self.path)
+        FB.mark_watched(self.sid, None)
+
+    def test_the_run_is_no_window_to_watch(self):
+        rec = self.w.step(self.path)
+        self.assertNotIn("agent_seen", rec)  # so the old window is never closed for it
+        self.assertTrue(rec["_open"])
+        self.assertEqual(self.w.ended, [])
+
+    def test_run_over_console_stays_and_nothing_resumes_before_the_reset(self):
+        self.w.step(self.path)
+        self.w.kill_tree(201)  # the run ended; its console (cmd 200) keeps the reply on screen
+        rec = self.w.step(self.path)
+        self.assertEqual(self.w.launched, [])
+        self.assertFalse(rec.get("auto_back"))
+        self.assertTrue(rec["_open"])
+
+    def test_window_closed_by_hand_waits_for_the_reset(self):
+        self.w.kill_tree(200)
+        rec = self.w.step(self.path)
+        self.assertEqual(self.w.launched, [])
+        self.assertFalse(rec.get("auto_back"))
+        self.assertFalse(rec["_open"])
+        self.assertTrue(os.path.exists(self.path))
+
+    def test_question_comes_at_the_reset_once_no_run_is_under_way(self):
+        class Proc:
+            pid = 999
+        asked = []
+        self.w.ns["subprocess"] = type("S", (), {"Popen": staticmethod(lambda *a, **k: asked.append(a) or Proc())})
+        self.w.ns["FALLBACK"] = (os.path.join(ROOT, "glm-fallback.py"),)  # the question's script (not spawned)
+        self.w.ns["VIA"] = panel_via()
+        self.w.ns["clean_env"], self.w.ns["CREATE_NO_WINDOW"] = dict, 0  # the Popen is faked anyway
+        rec = jload(self.path)
+        rec["resets_at"] = time.time() - 1  # the limit has reset
+        jdump(rec, self.path)
+        self.w.kill_tree(201)
+        self.w.panel.idle_since[self.sid] = time.time() - 10  # idle for a while
+        rec = self.w.step(self.path)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("API credit", asked[0][0][-1])  # the question names the pool it came from
+        self.assertEqual(rec["asked"], 1)
+
+    def test_the_way_back_names_its_pool_on_the_card(self):
+        self.assertEqual(panel_via()["api"], "API credit")  # the card's flag reads "on API credit"
+
+
 class GlmTitle(unittest.TestCase):
     """GLM's pinned title "✳ <name>" reads as a session terminal to the paste key and to the panel's title checks."""
     def test_title_matches(self):

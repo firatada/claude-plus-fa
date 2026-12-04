@@ -18,11 +18,11 @@ We show the model, how full the context is, and your 5-hour and weekly usage wit
 
 At 90 % context we have Claude commit your finished work, bring `memory.md` and its `memory/` topic files up to date, log what was tried in `trials.md` and write `handoff.md`. After Claude Code compacts, and when you start a session in a project with a `handoff.md`, we have Claude read both first, plus the `memory/` file of the topic at hand.
 
-### Usage limit: carry on with GLM or Codex
+### Usage limit: carry on with GLM, Codex or the API credit
 
-<img src="docs/img/limit-dialog.png" alt="The Usage Limit Reached window with Cancel, Continue With GLM and Continue With Codex" width="540">
+<img src="docs/img/limit-dialog.png" alt="The Usage Limit Reached window with Cancel, Continue With GLM, Continue With Codex and Continue With API Credit" width="540">
 
-When your Claude limit runs out, we offer to continue the session on z.ai's free GLM models or on Codex, from where it stopped. When the limit resets, we offer to bring it back to Claude, with a record of what Codex did. **Set Up GLM** and **Set Up Codex** walk you through what is not ready yet.
+When your Claude limit runs out, we offer to continue the session on z.ai's free GLM models, on Codex or on the API credit that comes with Max, from where it stopped. When the limit resets, we offer to bring it back to Claude, with a record of what Codex did. **Set Up GLM**, **Set Up Codex** and **Set Up API Credit** walk you through what is not ready yet.
 
 ### Field Agents: every session in one list
 
@@ -89,6 +89,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 ## More
 
 - `glm` runs Claude Code on GLM by hand, with your usual sessions: `glm`, or `glm --resume <session>`.
+- The API credit needs an Anthropic API key in `~/.claude/claude-plus-api.env` (a line `ANTHROPIC_API_KEY=...`), or in the `ANTHROPIC_API_KEY` environment variable; **Set Up API Credit** shows the file. Its runs are billed to the API credit, never to your subscription or extra usage.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
 - Drag over part of a reply to frame it, then press **Pin** in its answer box: that part stays as a chip under the session tabs, to come back to just it.
 - Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`, `"updates": false`.

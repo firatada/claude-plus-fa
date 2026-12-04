@@ -2621,7 +2621,7 @@ ASK_AGAIN = 30 * 60    # seconds after Not Now before the one further question
 IDLE_FOR = 4           # seconds GLM or Codex must stay idle, so a pause between two steps of a turn is no end
 START_WAIT = 90        # seconds for the new Claude window to hold the session; after that GLM/Codex is left as it is
 CODEX_EXES = ("codex.exe", "node.exe")  # codex.cmd -> node codex.js -> codex.exe under the Codex console
-VIA = {"glm": "GLM", "codex": "Codex"}
+VIA = {"glm": "GLM", "codex": "Codex", "api": "API credit"}
 CLAIM_KEEP = 7 * 24 * 3600  # seconds a claim on a carried Codex record is kept (glm-fallback.py claim())
 
 
@@ -6735,7 +6735,7 @@ class Panel:
         orig = next((p for p in procs_ if p["pid"] == rec.get("orig_pid") and p not in glm), None)
         back = [p for p in procs_ if p not in glm and p is not orig]
         changed = False
-        if agent and not rec.get("agent_seen"):
+        if agent and not rec.get("agent_seen") and via != "api":  # an API run is one `claude -p`, not a window to watch
             rec["agent_seen"], changed = True, True
         if orig and orig["status"] == "idle" and not rec.get("orig_idle"):
             rec["orig_idle"], changed = True, True  # the old window's turn has ended (the hook ran inside it)
@@ -6745,6 +6745,10 @@ class Panel:
         is_open = bool(console_up and (agent or not rec.get("agent_seen")))
         if rec.get("_open") != is_open:
             rec["_open"], changed = is_open, True
+        if via == "api":
+            # the API credit's run ends after its reply and its console stays up, closed or not: the record waits for
+            # the reset as a window left open, and the question comes then, once no run is under way
+            is_open = True
         # GLM or Codex runs in its window and the hook in the old Claude window has ended: that window closes, so it
         # can neither be typed into nor go on by itself at the reset beside them; never while it still runs work
         if fb and orig and orig["status"] == "idle" and is_open and rec.get("agent_seen") \
@@ -6858,6 +6862,8 @@ class Panel:
             except (OSError, KeyError, TypeError):
                 quiet = False
             return bool(agent) and quiet and fb is not None and fb.codex_idle(rec)
+        if (rec.get("via") or "glm") == "api":
+            return not glm  # an API run is under way while its claude process is under the console; none is idle
         return bool(glm) and all(p["status"] == "idle" for p in glm)
 
     def launch_back(self, rec, title, fb, transcript):
