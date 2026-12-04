@@ -86,7 +86,7 @@ class Drag(unittest.TestCase):
 
     HOME = (1632, 0)
 
-    def run_drag(self, offset, start=None, scale=1.0, reply=True):
+    def run_drag(self, offset, start=None, scale=1.0, reply=True, placed=True):
         saved, marks, glides = {}, [], []
         right, top = start or self.HOME
         rects = {1: (right - 498, top, right, top + 97)}
@@ -112,9 +112,10 @@ class Drag(unittest.TestCase):
         P.home_mark = lambda self, h: marks.append(sorted(h) if h else None)
         P.glide_home = lambda self, moves: glides.append(moves)
         p = P()
-        p.strip_hwnd, p.reply_hwnd, p.reply_now = 1, 2, (0, top, 812, 400) if reply else None
+        p.strip_hwnd, p.reply_hwnd, p.reply_now = 1, 2, (0, top, 812, 400) if placed else None
         d = {"n": 1, "moved": False}
         p.strip_follow(d)
+        self.moves = u.moves
         return p, saved, marks, glides, d
 
     def test_let_go_near_home_snaps_back_and_forgets_the_place(self):
@@ -149,9 +150,23 @@ class Drag(unittest.TestCase):
     def test_the_reply_window_alone_snaps_too(self):
         p, saved, marks, glides, _ = self.run_drag((10, 10), reply=True)
         self.assertIsNone(p.strip_at)
-        p, saved, marks, glides, _ = self.run_drag((10, 10), reply=False)  # the strip alone
+        p, saved, marks, glides, _ = self.run_drag((10, 10), reply=False, placed=False)  # the strip alone
         self.assertIsNone(p.strip_at)
         self.assertIn(["strip"], marks)
+
+    def test_a_drag_right_after_a_drag_moves_the_reply_window_too(self):
+        # reported 2026-12-04: a drag ends with reply_now cleared until the poll loop places the reply window again;
+        # a press on its head in that gap moved the strip alone while the pointer stood on the reply window
+        p, *_ = self.run_drag((200, 150), placed=False)
+        moved = {h for h, _, _ in self.moves}
+        self.assertEqual(moved, {1, 2})
+        last = {h: (x, y) for h, x, y in self.moves}
+        self.assertEqual(last[2], (0 + 200, 0 + 150))  # the same offset as the strip's
+        self.assertEqual(last[1], (1632 - 498 + 200, 150))
+
+    def test_a_hidden_reply_window_stays_put_whatever_reply_now_says(self):
+        p, *_ = self.run_drag((200, 150), reply=False, placed=True)
+        self.assertEqual({h for h, _, _ in self.moves}, {1})
 
     def test_at_125_percent_the_distance_is_in_logical_px(self):
         p, *_ = self.run_drag((50, 0), scale=1.25)
@@ -191,12 +206,33 @@ class Place(unittest.TestCase):
         u.GetWindowRect = rect
         p = ns["P"]()
         p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now, p.reply = True, 1, 2, True, None, None
+        p.strip_drag = None
         p.reply_box, p.head_key, p.reply_sid = (0, 0, 812), {"tabs": []}, "s"
         p.reply_place = lambda box: (0, 0, 812, 300)
         p.zoom = lambda key, win, f: self.assertEqual((key, f), ("reply", 1.0))
         p.place_reply()
         self.assertEqual(moves, [(2, 0, 0, 0, 812, 300, 0x0004 | 0x0010 | 0x0040)])
         self.assertEqual(p.reply_now, (0, 0, 812, 300))
+
+    def test_the_reply_window_is_left_alone_while_dragged(self):
+        # strip_follow() moves it; placing it at the box from before the drag would pull it back under the pointer
+        moves = []
+        u = type("U", (), {"IsWindowVisible": lambda self, h: True,
+                           "SetWindowPos": lambda self, *a: moves.append(a), "ShowWindow": lambda self, *a: moves.append(a)})()
+        ns = take(("put",), (), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
+        p = ns["P"]()
+        p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now, p.reply = True, 1, 2, True, None, None
+        p.reply_box, p.head_key, p.reply_sid = (0, 0, 812), {"tabs": []}, "s"
+        p.reply_place = lambda box: (0, 0, 812, 300)
+        p.zoom = lambda key, win, f: None
+        p.strip_drag = {"n": 1, "thread": type("T", (), {"is_alive": lambda self: True})()}
+        p.place_reply()
+        self.assertEqual(moves, [])
+        self.assertIsNone(p.reply_now)  # still to be placed once the drag ends
+        p.strip_drag["thread"] = type("T", (), {"is_alive": lambda self: False})()
+        u.GetWindowRect = lambda h, ref: True
+        p.place_reply()
+        self.assertTrue(moves)
 
     def test_home_rects_leave_the_current_box_alone(self):
         ns = take((), (), ("home_rects",))
