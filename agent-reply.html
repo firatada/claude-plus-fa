@@ -459,18 +459,29 @@ function cells(row) {
 // a Windows path (C:\… or C:/…) in the text or as a whole inline code is a candidate (span.cand), made a link by
 // linkPaths() only when agent-panel.pyw finds it on disk; everything else stays as Claude wrote it
 const WPATH = /^[A-Za-z]:[\\/][^<>"|?*\n]*$/;  // a whole inline code that is a Windows path
+// A bare address or path starts after anything but a letter, a digit or a slash (a space, "(", a quotation mark, or
+// the <b>, <i>, <s> of bold, italics and strikethrough around it) and ends before trailing sentence punctuation, an
+// emphasis marker left unpaired, a closing quotation mark or bracket, then a space, a tag or the end. Every link
+// made is held aside (\u0000N\u0000) until the end, so a later step never looks inside one: a markdown link's
+// address or text is never linked a second time.
+const BARE_PRE = String.raw`(^|[^A-Za-z0-9/\\\u0000])`,
+  BARE_END = String.raw`(?=[.,;:!?)\]'*~_”’»]*(?:$|[\s<\u0000]|&quot;|&[lg]t;))`,
+  BARE_URL = new RegExp(BARE_PRE + String.raw`((?:https?|file):\/\/(?:(?!&quot;|&[lg]t;)[^\s<\u0000])*?)` + BARE_END, "g"),
+  BARE_PATH = new RegExp(BARE_PRE + String.raw`([A-Za-z]:[\\/](?:(?!&quot;|&[lg]t;)[^\s<|?*\u0000])*?)` + BARE_END, "g");
 function inline(t) {
   const parts = String(t).split(/(`+)([\s\S]*?)\1/);
   let html = "";
   for (let k = 0; k < parts.length; k++) {
     if (k % 3 === 0) {
-      html += esc(parts[k])
+      const held = [], hold = h => "\u0000" + (held.push(h) - 1) + "\u0000";
+      html += esc(parts[k].replace(/\u0000/g, ""))
         .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<b>$1</b>")
         .replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1<i>$2</i>")
         .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<s>$1</s>")
-        .replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '<a class="lnk" data-url="$2" data-tip="$2">$1</a>')
-        .replace(/(^|[\s(]|&quot;)((?:https?|file):\/\/(?:(?!&quot;|&[lg]t;)[^\s<])*?)(?=[.,;:!?)']*(?:$|[\s<]|&quot;|&[lg]t;))/g, '$1<a class="lnk" data-url="$2" data-tip="$2">$2</a>')
-        .replace(/(^|[\s(]|&quot;)([A-Za-z]:[\\/](?:(?!&quot;|&[lg]t;)[^\s<|?*])*?)(?=[.,;:!?)']*(?:$|[\s<]|&quot;|&[lg]t;))/g, '$1<span class="cand" data-path="$2">$2</span>');
+        .replace(/\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (m, txt, u) => hold(`<a class="lnk" data-url="${u}" data-tip="${u}">${txt}</a>`))
+        .replace(BARE_URL, (m, pre, u) => pre + hold(`<a class="lnk" data-url="${u}" data-tip="${u}">${u}</a>`))
+        .replace(BARE_PATH, (m, pre, p) => pre + hold(`<span class="cand" data-path="${p}">${p}</span>`))
+        .replace(/\u0000(\d+)\u0000/g, (m, i) => held[i]);
     } else if (k % 3 === 2) {
       const c = parts[k].trim();
       html += WPATH.test(c) ? `<span class="cand" data-path="${esc(c)}"><code>${esc(parts[k])}</code></span>`
