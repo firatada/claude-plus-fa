@@ -2,7 +2,8 @@
 # memory/settings.md § Trust for the folders Field Agents opens). Every config file here is made up, in a throwaway
 # claude-plus-test- folder; the maintainer's ~/.claude.json is never opened. The panel's open_session() and trust_folder()
 # are taken out of agent-panel.pyw by ast (importing it would trip the one-instance mutex); its Popen is a fake that
-# reads the config at the moment the console would start.
+# reads the config at the moment the console would start. The settings switch ("trust_folders" in a made-up
+# claude-plus.local.json): off writes nothing at an open, on again records at the next one.
 # Run: python -I tools/test-trust.py
 import ast, importlib, importlib.util, json, os, shutil, tempfile, time, unittest
 from unittest import mock
@@ -221,7 +222,7 @@ class PanelOpens(Profile):
     def namespace(self):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
-        wanted = {"trust_folder", "open_session"}
+        wanted = {"trust_folder", "open_session", "trust_on", "local"}
         body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
         assert {n.name for n in body} == wanted
         ns = {"os": os, "json": json, "time": time, "importlib": importlib,
@@ -229,6 +230,7 @@ class PanelOpens(Profile):
               "CREATE_NEW_CONSOLE": 0x10, "KEEP_OPEN": "read -r _",
               "RESUME": "claude --resume %s --dangerously-skip-permissions",
               "TRUST_PY": TRUST_PY, "PANEL_LOG": os.path.join(self.dir, "panel.log"),
+              "LOCAL": os.path.join(self.dir, "claude-plus.local.json"),
               "append_log": lambda path, *a: self.log.append(a)}
         mod = ast.Module(body=body, type_ignores=[])
         exec(compile(mod, "agent-panel.pyw", "exec"), ns)
@@ -283,6 +285,39 @@ class PanelOpens(Profile):
             ns["open_session"]({"id": "abc", "title": "t", "distro": None, "cwd": folder})
         self.assertEqual(len(self.started), 1)  # the console started anyway
         self.assertTrue(any(a[0] == "trust" and str(a[2]).startswith("failed") for a in self.log), self.log)
+
+    def set_switch(self, value):
+        with open(os.path.join(self.dir, "claude-plus.local.json"), "w", encoding="utf-8") as f:
+            json.dump({"rule": "keep", "trust_folders": value}, f)
+
+    def test_switch_off_writes_nothing_and_on_again_records(self):
+        self.write(config_text({"C:/Users/example/apps/old": {"hasTrustDialogAccepted": True}}))
+        before = self.read_bytes()
+        folder = os.path.join(self.dir, "new")
+        os.makedirs(folder)
+        ns = self.namespace()
+        self.set_switch(False)
+        ns["open_session"]({"id": "abc", "title": "t", "distro": None, "cwd": folder})
+        self.assertEqual(self.started, [(folder, None)], "the console starts; Claude Code asks")
+        self.assertEqual(self.read_bytes(), before, "off: the config is not touched")
+        self.assertFalse(os.path.exists(self.path + ".before-claude-plus-trust"))
+        self.assertEqual(self.log, [])
+        self.set_switch(True)
+        ns["open_session"]({"id": "abc", "title": "t", "distro": None, "cwd": folder})
+        self.assertEqual(self.started[1], (folder, True), "on again: recorded at the next open")
+        self.assertIs(self.projects()["C:/Users/example/apps/old"]["hasTrustDialogAccepted"], True)
+
+    def test_switch_off_leaves_flags_already_written(self):
+        folder = os.path.join(self.dir, "kept")
+        os.makedirs(folder)
+        self.write(config_text({}))
+        ns = self.namespace()
+        ns["open_session"]({"id": "abc", "title": "t", "distro": None, "cwd": folder})  # no key: on
+        after = self.read_bytes()
+        self.assertIs(self.projects()[T.key_of(folder)]["hasTrustDialogAccepted"], True)
+        self.set_switch(False)
+        ns["open_session"]({"id": "abc", "title": "t", "distro": None, "cwd": folder})
+        self.assertEqual(self.read_bytes(), after, "the flag written before stays as it is")
 
 
 if __name__ == "__main__":

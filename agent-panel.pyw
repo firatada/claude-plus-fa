@@ -280,7 +280,7 @@ def settings_rows():
     found, on = drive_found(mod), local("drive_pause") is True
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
     minutes = idle_minutes(default)
-    warn, keep = cache_warning_on(), keepalive_on()
+    warn, keep, trust = cache_warning_on(), keepalive_on(), trust_on()
     return [
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
@@ -306,6 +306,12 @@ def settings_rows():
          "hint": "Counted from your last prompt or Claude's last reply, in any session.",
          "value": minutes, "default": default, "max": MINUTES_MAX, "blocked": None if found else NO_DRIVE},
         paste_row(),
+        {"key": "trust_folders", "kind": "switch", "label": "Open Sessions without the Trust Prompt",
+         "hint": "Marks each folder Field Agents opens a session in as trusted in Claude Code, so Claude Code does not "
+                 "ask “Do you trust the files in this folder?”.",
+         "value": trust, "blocked": None, "why": None,
+         "tip": "Turns it off. No folder is marked any more; folders already marked stay trusted." if trust else
+                "Turns it on. The next session Field Agents opens marks its folder as trusted."},
     ]
 
 
@@ -376,6 +382,14 @@ def set_setting(key, value):
             else:
                 out = ok("On. Windows Terminal asks before pasting more than 5 KiB." if value else
                          "Off. A long paste goes in without asking.")
+    elif key == "trust_folders":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            out = ok("On. Each folder Field Agents opens a session in is marked as trusted." if value else
+                     "Off. No folder is marked any more; folders already marked stay trusted.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -614,11 +628,19 @@ TERMS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel
 TRUST_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-trust.py")
 
 
+def trust_on():
+    """The trust flag recorded for the folders the panel opens: "trust_folders" in claude-plus.local.json, on unless
+    set to false (the settings view's switch); read at every open."""
+    return local("trust_folders") is not False
+
+
 def trust_folder(folder):
     """A session is started in `folder`: Claude Code's trust screen for it is skipped by recording its flag in
     ~/.claude.json first (agent-panel-trust.py record(); a line in the panel's log when recorded or refused). Called
-    before the console starts, since Claude Code reads the file when it starts. Never raises: a failure only means
-    Claude Code asks."""
+    before the console starts, since Claude Code reads the file when it starts. Nothing while the setting is off; flags
+    written before stay. Never raises: a failure only means Claude Code asks."""
+    if not trust_on():
+        return
     if not os.path.isdir(folder):  # a folder that is gone is not started in: nothing to trust
         return
     try:
