@@ -5050,10 +5050,11 @@ class ReplyApi:
         except Exception as e:
             return err("Could not type it: %s. Use Copy and paste it yourself." % e)
 
-    def pin(self, sid, rid, text, mode):
-        # Pin on a reply (mode "pin"), the x on its chip ("unpin"), or the answer to "8 pins is the most" ("swap")
+    def pin(self, sid, rid, text, mode, area=None, old=None):
+        # Pin on a reply or a framed area (mode "pin"), the x on its chip ("unpin"), the answer to "8 pins is the
+        # most" ("swap"), or a pinned area grown by a drag ("move": old, its id before)
         try:
-            return self._p.reply_pin(str(sid), str(rid), str(text or ""), str(mode))
+            return self._p.reply_pin(str(sid), str(rid), str(text or ""), str(mode), str(area or ""), str(old or ""))
         except Exception as e:
             return err("Could not pin it: %s." % e)
 
@@ -7837,8 +7838,8 @@ class Panel:
                  "quick": quick_answers()}
         for r in t.replies():
             self.seen(s["id"], r["id"], r["text"], r["at"])
-        for p in (self.pinned.get(s["id"]) if self.pinned else []):
-            self.seen(s["id"], p["id"], p["text"], p.get("at"))
+        for p in (self.pinned.get(s["id"]) if self.pinned else []):  # an area's pin holds its whole reply
+            self.seen(s["id"], self.reply_mod.reply_of(p["id"]) if "area" in p else p["id"], p["text"], p.get("at"))
         key = json.dumps(state, sort_keys=True)
         if key == self.reply_key:
             return
@@ -7852,7 +7853,8 @@ class Panel:
 
     def pins_of(self, sid):
         """The session's pinned replies for its chips, in the order they were pinned: id, the chip's words, the
-        reply's time (with the day when it is not today) and its text."""
+        reply's time (with the day when it is not today) and its text; a pinned area also "area" true, its chip's
+        words its first line (area_label())."""
         mod, out = self.reply_mod, []
         today = time.strftime("%Y-%m-%d")
         for p in (self.pinned.get(sid) if self.pinned else []):
@@ -7861,23 +7863,31 @@ class Panel:
             if at:
                 lt = time.localtime(at)
                 when = time.strftime("%H:%M" if time.strftime("%Y-%m-%d", lt) == today else "%d %b %H:%M", lt)
-            out.append({"id": p["id"], "label": mod.pin_label(p["text"]), "when": when, "text": p["text"]})
+            if "area" in p:
+                out.append({"id": p["id"], "label": mod.area_label(p["area"]), "when": when, "text": p["text"], "area": True})
+            else:
+                out.append({"id": p["id"], "label": mod.pin_label(p["text"]), "when": when, "text": p["text"]})
         return out
 
-    def reply_pin(self, sid, rid, text, mode):
-        """Pin, unpin, or unpin the oldest and pin (the page's answer to the limit). A reply is pinned with its text
-        and time as the transcript has them (the page's copy when the transcript no longer holds it). Returns the
-        session's pins; "full" with the oldest one's words when PIN_MAX are pinned already."""
+    def reply_pin(self, sid, rid, text, mode, area="", old=""):
+        """Pin, unpin, or unpin the oldest and pin (the page's answer to the limit); "move": a pinned area (old) grown
+        into rid. A reply is pinned with its text and time as the transcript has them (the page's copy when the
+        transcript no longer holds it); a framed area (rid "<message id>#<a>-<b>", area its markdown) with its whole
+        reply's. Returns the session's pins; "full" with the oldest one's words when PIN_MAX are pinned already."""
         if not self.pinned:
             return err("Pins are not available (the reply rules did not load).")
         x = next((x for x in self.tabs if x["s"]["id"] == sid), None)
         before = {p["id"] for p in self.pinned.get(sid)}
         if mode == "unpin":
             self.pinned.remove(sid, rid)
+        elif mode == "move":
+            self.pinned.move(sid, old, rid, area)
         else:
-            r = next((r for r in (x["t"].replies() if x else []) if r["id"] == rid), None)
-            at, text = (r["at"], r["text"]) if r else (None, text)
-            res = (self.pinned.swap if mode == "swap" else self.pinned.add)(sid, rid, at, text)
+            base = self.reply_mod.reply_of(rid) if self.reply_mod.area_of(rid) else rid
+            r = next((r for r in (x["t"].replies() if x else []) if r["id"] == base), None)
+            at, text = (r["at"], r["text"]) if r else (self.seen_at(sid, base), text)
+            res = (self.pinned.swap if mode == "swap" else self.pinned.add)(sid, rid, at, text, None,
+                                                                             area if base != rid else None)
             if res == "full":
                 pins = self.pins_of(sid)
                 return {"full": pins[0] if pins else None, "pins": pins}
@@ -7984,6 +7994,10 @@ class Panel:
                 except OSError:
                     pass
         self.events.put("reply-size")
+
+    def seen_at(self, sid, rid):
+        """A reply's time as the window was last handed it (a pinned reply's, for an area pinned from it)."""
+        return (self.reply_seen.get((sid, rid)) or (None, None))[1]
 
     def seen(self, sid, rid, text, at):
         k = (sid, rid)

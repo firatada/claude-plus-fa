@@ -427,21 +427,44 @@ def reply_of(key):
 
 
 def shown_ids(replies, pins):
-    """The replies the window can show for a session: those since its last prompt (Latest) and its pinned ones."""
+    """The replies the window can show for a session: those since its last prompt (Latest) and its pinned ones; a
+    pinned area is named by its own id ("<message id>#<a>-<b>"), so only what stands inside it is shown with it."""
     return {r["id"] for r in replies or []} | {p["id"] for p in pins or []}
+
+
+AREA_ID = re.compile(r"^(.*)#(\d+)-(\d+)$")
+
+
+def area_of(pid):
+    """A pinned area's id ("<message id>#<a>-<b>") as (message id, a, b); None for a reply's own id."""
+    m = AREA_ID.match(str(pid or ""))
+    return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def inside(key, area):
+    """An answer's key stands inside a pinned area (area_of()): a block's own answer or an area within its blocks;
+    the whole reply's answer never does."""
+    rid, _, block = str(key).rpartition("#")
+    m = re.match(r"^(\d+)(?:-(\d+))?$", block)
+    if not area or rid != area[0] or not m:
+        return False
+    a = int(m.group(1))
+    return area[1] <= a and int(m.group(2) or a) <= area[2]
 
 
 def stale(answers, prompt_at, shown, gone=None):
     """The keys of the answers that go. An answer lives as long as the text it answers can be shown: one on a reply
-    in shown (pinned, or under Latest) always stays, across prompts, restarts and sends. One on a reply not shown goes
-    once a prompt newer than the answer was typed (prompt_at), or at once when its reply is gone (just unpinned and
-    not under Latest). No prompt known: only gone's go."""
+    in shown (pinned, or under Latest), or inside a pinned area in shown, always stays, across prompts, restarts and
+    sends. One not shown goes once a prompt newer than the answer was typed (prompt_at), or at once when what held it
+    is gone (a reply or an area just unpinned, and not shown otherwise). No prompt known: only gone's go."""
+    areas = [a for a in map(area_of, shown) if a]
+    gone_area = area_of(gone)
     out = []
     for k, a in (answers or {}).items():
         rid = reply_of(k)
-        if rid in shown:
+        if rid in shown or any(inside(k, x) for x in areas):
             continue
-        if rid == gone or (prompt_at and (a.get("at") or 0) < prompt_at):
+        if (inside(k, gone_area) if gone_area else rid == gone) or (prompt_at and (a.get("at") or 0) < prompt_at):
             out.append(k)
     return out
 
@@ -458,17 +481,24 @@ def save_json(path, data):
 class Pins:
     """The replies pinned per session, kept in PINS across restarts and after the session closes: {session id:
     [{"id", "at", "text", "pinned"}]}, in the order they were pinned. A pin holds the reply's own text, so it stays
-    whatever the transcript does afterwards (newer prompts, compaction). At most PIN_MAX per session: a pin past it
-    is refused ("full") until one goes; swap() unpins the oldest and pins the new one in one step. The page's API
-    thread changes it while the poll loop reads it: a lock."""
+    whatever the transcript does afterwards (newer prompts, compaction). A pinned area (asked 2026-12-04: part of a
+    reply, framed by a drag) is a pin like any: its id is the area's key ("<message id>#<a>-<b>"), text the whole
+    reply's, and "area" the area's own markdown (its chip's words). At most PIN_MAX per session, areas counted: a pin
+    past it is refused ("full") until one goes; swap() unpins the oldest and pins the new one in one step. The page's
+    API thread changes it while the poll loop reads it: a lock."""
 
     def __init__(self, path=None):
         self.path = path or PINS
         self.lock = threading.Lock()
         self.data = {}
         for sid, lst in load_json(self.path).items():
-            keep = [{"id": str(p["id"]), "at": p.get("at"), "text": str(p["text"]), "pinned": p.get("pinned") or 0}
-                    for p in lst or [] if isinstance(p, dict) and p.get("id") and p.get("text")]
+            keep = []
+            for p in lst or []:
+                if isinstance(p, dict) and p.get("id") and p.get("text"):
+                    q = {"id": str(p["id"]), "at": p.get("at"), "text": str(p["text"]), "pinned": p.get("pinned") or 0}
+                    if area_of(q["id"]):
+                        q["area"] = str(p.get("area") or "")
+                    keep.append(q)
             if keep:
                 self.data[str(sid)] = keep[-PIN_MAX:]
 
@@ -476,8 +506,9 @@ class Pins:
         with self.lock:
             return [dict(p) for p in self.data.get(sid) or []]
 
-    def add(self, sid, rid, at, text, now=None):
-        """"added", "already" (that reply is pinned), "full" (PIN_MAX pinned: nothing changed) or "empty" (no text)."""
+    def add(self, sid, rid, at, text, now=None, area=None):
+        """"added", "already" (that reply or area is pinned), "full" (PIN_MAX pinned: nothing changed) or "empty"
+        (no text). area: a pinned area's own markdown (rid is then the area's key)."""
         if not (text or "").strip():
             return "empty"
         with self.lock:
@@ -486,17 +517,35 @@ class Pins:
                 return "already"
             if len(lst) >= PIN_MAX:
                 return "full"
-            lst.append({"id": rid, "at": at, "text": text, "pinned": now or time.time()})
+            p = {"id": rid, "at": at, "text": text, "pinned": now or time.time()}
+            if area_of(rid):
+                p["area"] = area or ""
+            lst.append(p)
             self.save()
         return "added"
 
-    def swap(self, sid, rid, at, text, now=None):
+    def swap(self, sid, rid, at, text, now=None, area=None):
         """The oldest pin goes and this reply is pinned in its place (the answer to "full")."""
         with self.lock:
             lst = self.data.get(sid) or []
             if lst and len(lst) >= PIN_MAX and not any(p["id"] == rid for p in lst):
                 lst.pop(0)
-        return self.add(sid, rid, at, text, now)
+        return self.add(sid, rid, at, text, now, area)
+
+    def move(self, sid, old, new, area):
+        """A pinned area grown by a drag (two areas never overlap, so a new one takes it in): the pin follows the
+        grown area, in its place in the pin order; when that area is pinned already, the old pin just goes."""
+        with self.lock:
+            lst = self.data.get(sid) or []
+            i = next((i for i, p in enumerate(lst) if p["id"] == old), None)
+            if i is None or old == new:
+                return False
+            if any(p["id"] == new for p in lst):
+                lst.pop(i)
+            else:
+                lst[i] = dict(lst[i], id=new, area=area or "")
+            self.save()
+        return True
 
     def remove(self, sid, rid):
         with self.lock:
@@ -526,6 +575,24 @@ def pin_label(text, words=5, cap=32):
                 cut = cut[:cap].rstrip()
             return cut + ("…" if cut != line else "")
     return "Reply"
+
+
+def area_label(passage):
+    """A pinned area's chip: the area's first line, named as ANSWER names a block (lead()): the first non-blank line
+    (a code block's first line of code), cut at NAME_CUT with "…", its double quotes single; markdown's marks left
+    out, as a chip shows text, not its source."""
+    lines = [l.strip() for l in (passage or "").split("\n") if l.strip()]
+    first = lines[0] if lines else ""
+    fence = FENCE.match(first)
+    if fence and len(lines) > 1 and not lines[1].startswith(fence.group(1)):
+        first = lines[1]
+    first = re.sub(r"^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\|)", "", first)
+    first = " ".join(re.sub(r"[`*_~|]|\[([^\]]*)\]\([^)]*\)", lambda m: m.group(1) or "", first).split())
+    if not first:
+        return "Part of a reply"
+    if len(first) > NAME_CUT:
+        first = first[:NAME_CUT].rstrip() + "…"
+    return first.replace('"', "'")
 
 
 # ---------- the text sent, the text copied ----------

@@ -90,6 +90,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 
 - `glm` runs Claude Code on GLM by hand, with your usual sessions: `glm`, or `glm --resume <session>`.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
+- Drag over part of a reply to frame it, then press **Pin** in its answer box: that part stays as a chip under the session tabs, to come back to just it.
 - Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`, `"updates": false`.
 - Open or hide Field Agents with `Ctrl+Alt+C`, its tray icon or its desktop icon.
 - A window covering part of Field Agents, the screenshot strip or the Reply window? Rest the pointer on the part you can see and we bring all three to the front, while your typing stays in the window you were in; move away without clicking and we put them back under that window.

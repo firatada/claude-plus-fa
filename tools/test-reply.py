@@ -2174,6 +2174,273 @@ class AreaAnswerPage(unittest.TestCase):
                          "> After.")
 
 
+# A framed part pinned (asked 2026-12-04): Pin in the area's box, beside the quick answer; its chip names the area's
+# first line and the reply's time; the chip shows the area's blocks alone, framed, with its box and answer; it stays
+# framed when its box is left empty; the 8 pins count it; a drag that takes it in moves the pin; it survives a newer
+# prompt; unpinned from its chip it goes back to Latest. The panel is a stub keeping the pins as agent-panel.pyw does.
+AREA_PIN_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const R = "Intro.\n\n2. **Bunlara ne diyorduk?** Planda karar şöyle:\n\n- **Nesne:** Beşinin ortak adı.\n- **Blok:** Bir akıştaki her parça.\n- **Split:** Akıştaki ayrım noktası.\n\nAfter.\n\nLast.";
+  const PINS = [];
+  T.pinCalls = []; T.max = 8;
+  const lab = a => (String(a).split("\n").find(l => l.trim()) || "").replace(/\*\*/g, "");
+  T_API.pin = (sid, id, text, mode, area, old) => {
+    T.pinCalls.push([sid, id, mode, area, old, text === R]);
+    if (mode === "unpin") PINS.splice(PINS.findIndex(p => p.id === id), 1);
+    else if (mode === "move") { const p = PINS.find(p => p.id === old); p.id = id; p.label = lab(area); }
+    else if (PINS.length >= T.max) return Promise.resolve({full: PINS[0], pins: PINS.map(p => Object.assign({}, p))});
+    else PINS.push({id, label: lab(area), when: "10:00", text, area: true});
+    return Promise.resolve({pins: PINS.map(p => Object.assign({}, p))});
+  };
+  const st = (answers, replies) => ({sid: "s1", name: "x", replies: replies || [{id: "m1", when: "10:00", text: R}], answers,
+    selections: [], note: "", pins: PINS.map(p => Object.assign({}, p)), quick: ["Uygundur"]});
+  reply.show(st({}));
+  await later(50);
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1,
+     pointerType: "mouse", isPrimary: true, clientX: x, clientY: y}));
+  const drag = async (x0, y0, x1, y1) => {
+    const el = document.getElementById("body");
+    ev(el, "pointerdown", x0, y0); ev(el, "mousedown", x0, y0);
+    for (let k = 1; k <= 5; k++) ev(el, "pointermove", x0 + (x1 - x0) * k / 5, y0 + (y1 - y0) * k / 5);
+    ev(el, "pointerup", x1, y1); ev(el, "mouseup", x1, y1); ev(el, "click", x1, y1);
+    await later(30);
+  };
+  const B = n => document.querySelector(`#replies [data-n="${n}"]`).getBoundingClientRect(), left = document.getElementById("body").getBoundingClientRect().left + 4;
+  const frame = () => [...document.querySelectorAll(".agroup")].map(g => [...g.querySelectorAll("[data-n]")].map(e => +e.dataset.n));
+  const drawn = () => [...document.querySelectorAll("#replies [data-n]")].map(e => +e.dataset.n);
+  const chips = () => [...document.querySelectorAll("#chips .chip")].map(c => [c.classList.contains("area"), c.querySelector(".w").textContent, (c.querySelector(".at") || {}).textContent || ""]);
+  const typeIn = (t, v) => { t.value = v; t.dispatchEvent(new Event("input", {bubbles: true})); };
+  const box = k => document.querySelector(`.ansrow.area[data-for="${k}"]`);
+  const o = {};
+  await drag(left, B(1).top + 4, 400, B(4).top + 6);
+  const t = document.activeElement, row = t.closest(".ansrow"), pin = row.querySelector(".apin"), q = row.querySelector(".quick button");
+  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tr = t.getBoundingClientRect();
+  o.box = {key: row.dataset.for, pin: pin.textContent, on: pin.classList.contains("on"), tip: pin.dataset.tip,
+    sameRow: [Math.round(pr.top) === Math.round(qr.top), Math.round(pr.height) === Math.round(qr.height)],
+    order: qr.right <= pr.left - 3, inside: pr.right <= tr.right - 5,
+    clear: parseFloat(getComputedStyle(t).paddingRight) >= tr.right - qr.left,
+    look: ["height", "borderRadius", "fontSize", "fontWeight"].map(k => getComputedStyle(pin)[k]).join() === ["height", "borderRadius", "fontSize", "fontWeight"].map(k => getComputedStyle(document.querySelector(".rtop .rpin"))[k]).join()};
+  o.kept = !ev(pin, "mousedown", pr.left + 4, pr.top + 4);  // prevented: the box keeps the keyboard
+  pin.click();
+  await later(30);
+  o.pinned = {call: T.pinCalls[0], chips: chips(), on: row.querySelector(".apin").classList.contains("on"), focus: document.activeElement === t,
+    tip: document.querySelector("#chips .chip.area .go").dataset.tip};
+  t.blur();  // left empty: a pinned part keeps its frame
+  await later(30);
+  o.leftEmpty = [frame(), !!box("m1#1-4")];
+  box("m1#1-4").firstChild.focus();
+  typeIn(box("m1#1-4").firstChild, "Konuşalım");
+  await later(400);
+  box("m1#1-4").firstChild.blur();
+  await later(30);
+  // a 9th pin: asked in place, the swap naming the part
+  T.max = 1;
+  await drag(left, B(5).top + 4, 400, B(6).top + 6);
+  document.activeElement.closest(".ansrow").querySelector(".apin").click();
+  await later(30);
+  const ask = document.getElementById("ask");
+  o.full = [!ask.hidden, ask.querySelector("[data-swap]").dataset.swap, ask.querySelector("[data-swap]").dataset.tip, PINS.length];
+  ask.querySelector("[data-cancel]").click();
+  document.activeElement.blur();
+  await later(30);
+  T.max = 8;
+  // the chip: the part alone, framed, its box with the answer, no whole-reply box
+  showView("m1#1-4");
+  await later(50);
+  o.view = {drawn: drawn(), frame: frame(), answer: box("m1#1-4").firstChild.value, whole: document.getElementById("whole").hidden,
+    count: document.getElementById("count").textContent, on: box("m1#1-4").querySelector(".apin").classList.contains("on"),
+    chipOn: document.querySelector("#chips .chip.area").classList.contains("on")};
+  document.getElementById("send").click();
+  await later(30);
+  o.sent = T.sends.slice(-1)[0][1].map(a => [a.key, a.text, a.line]);
+  // back to Latest: a drag over the part's last item and the next block grows the part, and the pin follows
+  showView(null);
+  await later(50);
+  o.latestFrame = frame();
+  T.drafts = [];
+  await drag(left, B(4).top + 4, 400, B(5).top + 6);
+  await later(30);
+  o.moved = {call: T.pinCalls.slice(-1)[0], chips: chips(), frame: frame(), answer: document.activeElement.value,
+    drafts: T.drafts.map(d => [d[1], d[3]])};
+  document.activeElement.blur();
+  await later(30);
+  // a newer prompt: Latest is another reply; the chip still shows the part with its answer
+  showView("m1#1-5");
+  await later(30);
+  const kept = {"m1#1-5": {text: "Konuşalım", passage: ""}};
+  reply.show(st(kept, [{id: "m2", when: "10:20", text: "A newer reply."}]));
+  await later(50);
+  o.afterPrompt = {drawn: drawn(), frame: frame(), answer: box("m1#1-5").firstChild.value};
+  showView(null);
+  await later(30);
+  o.latest = [drawn(), frame(), document.getElementById("whole").hidden];
+  showView("m1#1-5");
+  await later(30);
+  pinDo("unpin", document.querySelector('#chips .chip.area .x').dataset.unpin);  // the chip's x
+  await later(50);
+  o.unpinned = {view: shownReplies().map(r => r.id), chips: chips(), call: T.pinCalls.slice(-1)[0].slice(1, 3)};
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class AreaPinPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(AREA_PIN_TEST, budget=8000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_the_areas_box_carries_pin_right_of_the_quick_answer_in_its_look(self):
+        b = self.o["box"]
+        self.assertEqual((b["key"], b["pin"], b["on"]), ("m1#1-4", "Pin", False))
+        self.assertEqual(b["tip"], "Keeps the framed part as a chip under the tabs, after newer prompts and restarts")
+        self.assertEqual(b["sameRow"], [True, True])  # one row, one height with the quick answer
+        self.assertTrue(b["order"] and b["inside"] and b["clear"])  # the placeholder runs under neither
+        self.assertTrue(b["look"])  # a reply's Pin: the same height, corners and type
+
+    def test_pin_makes_a_chip_named_by_the_areas_first_line_and_keeps_the_keyboard(self):
+        p = self.o["pinned"]
+        self.assertTrue(self.o["kept"])
+        self.assertEqual(p["call"][:3], ["s1", "m1#1-4", "pin"])
+        self.assertTrue(p["call"][3].startswith("2. **Bunlara ne diyorduk?** Planda karar şöyle:\n\n- **Nesne:**"))
+        self.assertTrue(p["call"][5])  # the whole reply's text goes with it
+        self.assertEqual(p["chips"], [[False, "Latest", ""], [True, "2. Bunlara ne diyorduk? Planda karar şöyle:", "10:00"]])
+        self.assertTrue(p["on"] and p["focus"])
+        self.assertEqual(p["tip"], "Shows this pinned part alone, in its frame: 2. Bunlara ne diyorduk? Planda karar şöyle:")
+
+    def test_a_pinned_part_left_empty_keeps_its_frame(self):
+        self.assertEqual(self.o["leftEmpty"], [[[1, 2, 3, 4]], True])
+
+    def test_a_ninth_pin_asks_naming_the_part(self):
+        shown, key, tip, n = self.o["full"]
+        self.assertTrue(shown)
+        self.assertEqual((key, n), ("m1#5-6", 1))
+        self.assertTrue(tip.endswith("and pins this part in its place"))
+
+    def test_its_chip_shows_the_part_alone_framed_with_its_answer(self):
+        v = self.o["view"]
+        self.assertEqual((v["drawn"], v["frame"], v["answer"]), ([1, 2, 3, 4], [[1, 2, 3, 4]], "Konuşalım"))
+        self.assertTrue(v["whole"] and v["on"] and v["chipOn"])
+        self.assertEqual(v["count"], "1 answer")
+        self.assertEqual(self.o["sent"], [["m1#1-4", "Konuşalım", 6]])  # under the part's last line, as from Latest
+
+    def test_a_drag_that_takes_it_in_moves_the_pin(self):
+        self.assertEqual(self.o["latestFrame"], [[1, 2, 3, 4]])  # framed under Latest too
+        m = self.o["moved"]
+        self.assertEqual((m["call"][1], m["call"][2], m["call"][4]), ("m1#1-5", "move", "m1#1-4"))
+        self.assertEqual((m["frame"], m["answer"]), ([[1, 2, 3, 4, 5]], "Konuşalım"))
+        self.assertEqual(m["drafts"], [["m1#1-4", ""], ["m1#1-5", "Konuşalım"]])
+        self.assertEqual(len(m["chips"]), 2)
+
+    def test_a_newer_prompt_keeps_the_part_and_its_answer(self):
+        a = self.o["afterPrompt"]
+        self.assertEqual((a["drawn"], a["frame"], a["answer"]), ([1, 2, 3, 4, 5], [[1, 2, 3, 4, 5]], "Konuşalım"))
+        self.assertEqual(self.o["latest"], [[0], [], False])  # Latest: the newer reply, its whole box
+
+    def test_unpinned_from_its_chip_latest_shows_again(self):
+        u = self.o["unpinned"]
+        self.assertEqual((u["view"], u["chips"], u["call"]), (["m2"], [], ["m1#1-5", "unpin"]))
+
+
+class AreaPins(unittest.TestCase):
+    """A framed part pinned: its pin in the store, its chip's words, how long the answers inside it live."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+        self.file = os.path.join(self.dir, "sub", "reply-pins.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def test_an_area_is_a_pin_like_any_counted_against_the_limit(self):
+        p = ar.Pins(self.file)
+        self.assertEqual(p.add("A", "m1#1-4", 10, "Whole reply.", now=100, area="2. **Plan**\n\n- a"), "added")
+        self.assertEqual(p.add("A", "m1#1-4", 10, "Whole reply.", now=101, area="x"), "already")
+        self.assertEqual(p.add("A", "m1", 10, "Whole reply.", now=102), "added")  # the reply itself is another pin
+        for k in range(ar.PIN_MAX - 2):
+            p.add("A", "m%d" % (k + 2), k, "Reply.", now=200 + k)
+        self.assertEqual(p.add("A", "m1#6-7", 10, "Whole reply.", now=300, area="y"), "full")
+        self.assertEqual(p.swap("A", "m1#6-7", 10, "Whole reply.", now=300, area="y"), "added")  # the area went first
+        ids = [x["id"] for x in ar.Pins(self.file).get("A")]
+        self.assertEqual((len(ids), ids[0], ids[-1]), (ar.PIN_MAX, "m1", "m1#6-7"))
+        self.assertEqual(ar.Pins(self.file).get("A")[-1]["area"], "y")
+
+    def test_kept_across_restarts_moved_and_removed(self):
+        p = ar.Pins(self.file)
+        p.add("A", "m1#1-4", 10, "Whole reply.", now=100, area="Part.")
+        p.add("A", "m9", 20, "Other.", now=110)
+        self.assertEqual(ar.Pins(self.file).get("A")[0], {"id": "m1#1-4", "at": 10, "text": "Whole reply.", "pinned": 100, "area": "Part."})
+        self.assertNotIn("area", ar.Pins(self.file).get("A")[1])
+        self.assertTrue(p.move("A", "m1#1-4", "m1#1-5", "Part grown."))
+        self.assertEqual([(x["id"], x.get("area")) for x in ar.Pins(self.file).get("A")], [("m1#1-5", "Part grown."), ("m9", None)])
+        p.add("A", "m1#7-8", 10, "Whole reply.", now=120, area="Two.")
+        self.assertTrue(p.move("A", "m1#7-8", "m1#1-5", "Both."))  # grown into a pinned one: the old pin goes
+        self.assertEqual([x["id"] for x in p.get("A")], ["m1#1-5", "m9"])
+        self.assertFalse(p.move("A", "gone#1-2", "m1#1-5", ""))
+        self.assertTrue(ar.Pins(self.file).remove("A", "m1#1-5"))
+
+    def test_its_chip_names_the_first_line_as_an_answer_does(self):
+        self.assertEqual(ar.area_label("2. **Bunlara ne diyorduk?** Planda karar şöyle:\n\n- **Nesne:** x"),
+                         "2. Bunlara ne diyorduk? Planda karar şöyle:")
+        self.assertEqual(ar.area_label("## The " + "long " * 20), "The " + ("long " * 20)[:56].rstrip() + "…")
+        self.assertEqual(ar.area_label('Say "yes" or [no](https://x.y).'), "Say 'yes' or no.")
+        self.assertEqual(ar.area_label("```py\nprint(1)\n```\n\nAfter."), "print(1)")
+        self.assertEqual(ar.area_label("  \n"), "Part of a reply")
+
+    def test_answers_inside_a_pinned_area_live_as_long_as_the_pin(self):
+        A = {"m1#1-4": {"at": 100}, "m1#2": {"at": 100}, "m1#0": {"at": 100}, "m1#6": {"at": 100},
+             "m1#whole": {"at": 100}, "m1#2-3": {"at": 100}, "m1#3-5": {"at": 100}}
+        shown = ar.shown_ids([{"id": "m2"}], [{"id": "m1#1-4"}])
+        self.assertEqual(sorted(ar.stale(A, 200, shown)), ["m1#0", "m1#3-5", "m1#6", "m1#whole"])
+        self.assertEqual(ar.stale(A, None, shown), [])  # no prompt: nothing goes
+        # unpinned while the reply is still under Latest: all stay; not under Latest: what was inside goes at once
+        self.assertEqual(ar.stale(A, None, {"m1"}, gone="m1#1-4"), [])
+        self.assertEqual(sorted(ar.stale(A, None, {"m2"}, gone="m1#1-4")), ["m1#1-4", "m1#2", "m1#2-3"])
+        self.assertEqual(ar.area_of("msg_01#2-5"), ("msg_01", 2, 5))
+        self.assertIsNone(ar.area_of("msg_01"))
+
+    def test_a_new_prompt_and_a_restart_keep_its_answer(self):
+        pins_file = os.path.join(self.dir, "sub", "reply-pins.json")
+        drafts = os.path.join(self.dir, "drafts.json")
+        ar.Pins(pins_file).add("A", "m1#1-4", 50, "Whole reply.", now=60, area="Part.")
+        d = ar.Drafts(drafts)
+        d.put("A", "m1#1-4", "Part.", "Konuşalım", now=100)
+        d.put("A", "m1#0", "Intro.", "outside it", now=100)
+        self.assertTrue(ar.Drafts(drafts).expire("A", 500, ar.shown_ids([{"id": "m2"}], ar.Pins(pins_file).get("A"))))
+        self.assertEqual(list(ar.Drafts(drafts).get("A")), ["m1#1-4"])
+
+    def test_the_panel_pins_an_area_with_its_reply_and_names_its_chip(self):
+        import queue
+        P = panel_methods("pins_of", "reply_pin", "seen", "seen_at")
+        P.pins_of.__globals__.update(time=time, err=lambda t: {"t": t, "err": True})
+        p = P()
+        p.reply_mod, p.reply_seen, p.events, p.reply_key = ar, {}, queue.Queue(), "x"
+        p.pinned, p.drafts = ar.Pins(self.file), ar.Drafts(os.path.join(self.dir, "d.json"))
+
+        class T:
+            def replies(self):
+                return [{"id": "m1", "at": time.time(), "text": "Intro.\n\n2. **Plan** now:\n\n- a\n- b"}]
+        p.tabs = [{"s": {"id": "A"}, "t": T()}]
+        res = p.reply_pin("A", "m1#1-3", "page copy", "pin", "2. **Plan** now:\n\n- a\n- b", "")
+        pin = res["pins"][0]
+        self.assertEqual((pin["id"], pin["label"], pin["area"], pin["text"]), ("m1#1-3", "2. Plan now:", True, T().replies()[0]["text"]))
+        self.assertRegex(pin["when"], r"^\d\d:\d\d$")
+        p.drafts.put("A", "m1#1-3", "x", "kept", now=1)
+        res = p.reply_pin("A", "m1#1-4", "", "move", "2. **Plan** now:\n\n- a\n- b\n\nmore", "m1#1-3")
+        self.assertEqual([x["id"] for x in res["pins"]], ["m1#1-4"])
+        p.tabs = [{"s": {"id": "A"}, "t": type("E", (), {"replies": lambda self: []})()}]
+        p.reply_pin("A", "m1#1-4", "", "unpin")
+        self.assertEqual((p.pins_of("A"), p.drafts.get("A")), ([], {}))  # unpinned, not under Latest: its answer goes
+
+
 # A second drag while the first area's empty box has the keyboard (headless Edge): the press on blank space leaves
 # that box, so it goes with its frame without an error (Chromium fires focusout while a box is being removed), the new
 # area gets its own box with the caret, frames never nest, and each release copies once.
