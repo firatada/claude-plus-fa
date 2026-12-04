@@ -6,9 +6,10 @@
 <!-- The Agent Panel's face, shown by agent-panel.pyw in a WebView2 window. Spark tokens
      (mindmap/design_themes/spark_theme). Dots: working is a turning green arc, open a still purple ring,
      closed a grey dot, asking red; green means working and nothing else. A working card holds a still
-     green tint and shows how long its turn has run where the others show their age; a card whose prompt
-     waits for an answer pulses red, the only thing that pulses (the maintainer, 2026-11-19, replacing a
-     slow green breathing that "is not enough"). An open session whose child runs or subagents are running
+     breathes green and shows how long its turn has run where the others show their age; a card whose prompt
+     waits for an answer pulses red (the maintainer, 2026-11-19, replacing a slow faint green breathing that "is not
+     enough", then 2026-12-04: the still tint that replaced it was "very unclear", so the breath came back stronger,
+     deeper tint, thicker ring and a glow, and quicker, still slower than the red pulse). An open session whose child runs or subagents are running
      (the background badge) sorts with the working cards, timing that work while it has no turn of its own
      (2026-11-20: an idle session waiting on its `claude -p` sat at the bottom while it was the only one at work),
      but its dot and tint keep its own state (its hero conducts, 2026-11-22): only the badge's arrow turns for that work (2026-11-20,
@@ -37,11 +38,12 @@
   --gone: #8a93a8;           /* the closed dot, 3:1 on white */
   --violet: #5c3bcd;         /* the hero's violet (its sleeping "z"): open, 7:1 on white */
   --blue: #1b4df5; --green: #16a34a; --gold: #f5a623; --red: #e11d48; --on-accent: #ffffff;
-  --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #d5dcea; --thumb-hover: #b5bdd0;
+  --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --green-breath: #c2ead0; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #d5dcea; --thumb-hover: #b5bdd0;
   --ring: 0 0 0 3px rgba(27, 77, 245, .12);
   --shadow: 0 10px 30px rgba(10, 26, 64, .08);
   --shadow-pop: 0 10px 30px rgba(10, 26, 64, .16); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
   --glow: 0 4px 14px rgba(27, 77, 245, .35); --glow-red: 0 4px 14px rgba(225, 29, 72, .35);
+  --glow-green: 0 0 14px 2px rgba(22, 163, 74, .45);   /* the working card's breath at its peak */
   --tip-bg: rgba(10, 26, 64, .88);
   --r-card: 14px; --r-ctl: 10px; --r-pill: 20px; --r-small: 6px;
   --edge: 16px;              /* every box and every heading starts here */
@@ -168,12 +170,13 @@ body.top #find { display: contents; }
 .card.here:active { transform: scale(.98); }
 .card:focus-visible { outline-offset: 1px; }
 .t { display: flex; align-items: center; gap: 6px; height: 18px; }
-/* the card's status signs: one slot at the right end of the second line, under the time, so the title starts at the
-   body's left edge and the ctx line starts under it. Right to left from the time: the session's own state (the dot,
-   or the outside agent's dashes in its place), the dashes beside it, the background-work badge, the cache mark; the
-   state sign stays in one column on every card and the others grow leftward. They share one vertical centre and
-   keep their own sizes. Several at once never wrap: the ctx bar gives way first (down to 20 px), then the flags */
-.st { flex: none; display: flex; align-items: center; gap: 4px; }
+/* the card's status signs: one slot at the right end of the title row, where the time was; the time sits under it at
+   the right end of the ctx line (2026-12-04, swapped with da038e5's places). The title starts at the body's left edge
+   and the ctx line starts under it. Right to left: the session's own state (the dot, or the outside agent's dashes in
+   its place), the dashes beside it, the background-work badge, the cache mark; the state sign stays in one column on
+   every card and the others grow leftward. They share the row's vertical centre and keep their own sizes. Several at
+   once never wrap: the title gives way, cut with … (its full text stays in the card's label) */
+.st { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .dot { flex: none; width: 8px; height: 8px; margin: 0 1px; border-radius: 50%; background: var(--gone); }
 /* working: a turning arc, the panel's sign for work under way (as on the background-work badge), 10 px, the
    width every state sign takes in the slot (an 8 px dot keeps 1 px each side), so the column stays put;
@@ -191,10 +194,16 @@ body.top #find { display: contents; }
 .ox { flex: none; width: 10px; height: 10px; color: var(--violet); }
 .ox[hidden], .dot[hidden] { display: none; }
 .ox svg { display: block; animation: spin 1.6s linear infinite; }
-/* the whole card shows the state: working holds a still green tint and ring for as long as Claude reports
-   the session busy or background work it started (subagents, Workflow agents, claude -p runs) still runs; a prompt in it waiting for an answer pulses red, the family's "this needs you", and
-   is the only thing that pulses. Background and ring only, so the hover's blue border still shows. */
-.card.busy { background: var(--green-tint); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--green); }
+/* the whole card shows the state: working breathes green for as long as Claude reports the session busy or
+   background work it started (subagents, Workflow agents, claude -p runs) still runs; a prompt in it waiting for an
+   answer pulses red, the family's "this needs you", faster. The breath is feedback (work under way, design.md "Motion
+   exists for feedback"), seen from across the screen: from the still tint and 1.5 px ring it swells every 1.8 s to a
+   deeper tint, a 3 px ring and a soft green glow, and back; it never leaves green and never dims the text, a slow
+   swell, not a flash (0.56 Hz, far under 3 Hz). Background and shadows only, so the hover's blue border still shows.
+   Under reduced motion: a still, stronger ring (2.5 px) on the tint. */
+.card.busy { background: var(--green-tint); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--green), 0 0 0 0 transparent;
+             animation: breathe 1.8s ease-in-out infinite; }
+@keyframes breathe { 50% { background: var(--green-breath); box-shadow: var(--card-shadow), 0 0 0 3px var(--green), var(--glow-green); } }
 /* a session the "+" menu just started: its card comes in on top (glide()'s fade from above) with a still blue tint
    and a thin blue ring for FRESH_MS, so it is not missed; the mark then fades away in 300 ms, ease-out (design.md:
    no UI motion over 300 ms). Nothing pulses; under reduced motion the mark simply goes. A working or asking card's
@@ -205,7 +214,7 @@ body.top #find { display: contents; }
 .card.ask { animation: alarm 1.2s ease-in-out infinite; }
 @keyframes alarm { 50% { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); } }
 /* the cache mark (agent-panel.pyw cache_view()): an open session left idle is warned before its prompt cache
-   expires, by a red ! in the status slot (.st), leftmost, outlined in the panel's background as before.
+   expires, by a red ! in the status slot (.st) on the title row, leftmost, outlined in the panel's background as before.
    Stage 1 (15 min left) blinks slowly, stage 2 (5 min left) fast with a red halo; never more than three
    flashes a second (design.md). Expired: a still grey ring, the next prompt will read the whole context again.
    Under reduced motion it stands still; stage 2 keeps its halo, so the two still differ by shape.
@@ -225,24 +234,25 @@ body.top #find { display: contents; }
 @keyframes cwblink { 50% { opacity: .2; } }
 .name { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Rename: the title becomes a field in its own box (mindmap inline-editing.md): same font, size, weight and line,
-   no frame, a light tint and one underline; refused, the tint and line turn red. The hint stands where the age was,
-   on the same line; in a tab on top it gives way. */
+   no frame, a light tint and one underline; refused, the tint and line turn red. The hint stands on the same line,
+   before the status signs; in a tab on top it gives way. */
 .rn { flex: 1; width: 0; min-width: 0; height: 18px; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--blue);
       border-radius: 0; outline: none; background: var(--hit); color: var(--text); font: inherit; font-size: 13px;
       font-weight: 600; line-height: 17px; }
 .rn.bad { background: var(--red-tint); border-bottom-color: var(--red); }
 .rn[readonly] { color: var(--muted); }
 .rnh { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
-.card[data-editing] .age, .card[data-editing] .arrow, .card[data-editing] .name { display: none; }
+.card[data-editing] .arrow, .card[data-editing] .name { display: none; }
 body.top #list .rn { font-size: 12px; }
 body.top #list .rnh { display: none; }
 .arrow { flex: none; visibility: hidden; color: var(--blue); font-size: 12px; }
 .card.here:hover .arrow { visibility: visible; }
+/* the time: the right end of the ctx line, under the status signs */
 .age { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); }
 /* on a working card: how long its turn has run, ticking each second */
 .age.run { color: var(--text); font-weight: 600; }
 /* background work of an open session (child runs, subagents): a quiet count with a calm turning arc in the status
-   slot, gone when they end; the card's tint and ring turn green with it, the dot keeps the session's own state; the
+   slot on the title row, gone when they end; the card breathes green with it, the dot keeps the session's own state; the
    pieces are listed in the opened card */
 .bgw {
   flex: none; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; gap: 3px;
@@ -255,7 +265,7 @@ body.top #list .rnh { display: none; }
 .meta { display: flex; align-items: center; gap: 6px; }
 .meta > span { flex: none; }
 .meta > [hidden] { display: none; }
-/* the flags take the free room and stand against the status slot; past the bar they give way last, cut with … */
+/* the flags take the free room and stand against the time; past the bar they give way last, cut with … */
 .meta > .flags { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta > .bar { flex: 0 1000 56px; min-width: 20px; }
 .bar { flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
@@ -549,6 +559,8 @@ body.prefs #prefs {
   .dot.ask { box-shadow: 0 0 0 2px var(--red-tint); }
   /* the asking card keeps its state as a still tint instead of pulsing */
   .card.ask { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); }
+  /* the working card holds its tint with a stronger ring instead of breathing */
+  .card.busy { box-shadow: var(--card-shadow), 0 0 0 2.5px var(--green); }
 }
 
 /* ----- the top dock: one strip, --strip high, over the top edge ----- */
@@ -584,7 +596,8 @@ body.top #list .body { flex-direction: row; align-items: center; gap: 8px; }
 body.top #list .t { flex: 1; min-width: 0; }
 body.top #list .name { font-size: 12px; }
 body.top #list .age, body.top #list .arrow, body.top #list .cx, body.top #list .flags { display: none; }
-/* a tab is one 34 px row: the cache mark keeps its corner there, the other signs end the row as on a card */
+/* a tab is one 34 px row reading the card's two lines in order: the title and its signs, then the ctx bar and percent
+   (no time); the cache mark keeps its corner there */
 body.top #list .cw { position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; font-size: 10px; }
 /* the tab's tint and the hero (running, asleep, grey when closed) show the state; the dot stands in only without a hero */
 body.top #list .av:not([hidden]) + .body :is(.dot, .ox) { display: none; }
@@ -852,8 +865,8 @@ const delegated = s => !!s.status && !!((s.bg || []).length || (s.agents || []).
 // a session the "+" menu just started (agent-panel.pyw fresh_view()) counts as open from its first moment: its
 // console is coming up, and Claude Code has not shown it yet ("starting")
 const stateOf = s => s.starting ? "idle" : !s.status ? "" : s.waiting ? "ask" : s.status === "busy" ? "busy" : "idle";
-// its group in the list and its card's frame: background work puts an open session with the working ones, green
-// tint and ring included; asking beats it, closed never counts
+// its group in the list and its card's frame: background work puts an open session with the working ones, the green
+// breath included; asking beats it, closed never counts
 const groupOf = s => stateOf(s) === "idle" && delegated(s) ? "busy" : stateOf(s);
 // what the time's place shows in the working group: its own turn, or, while it has none, its background
 // work from the oldest still running
@@ -952,13 +965,13 @@ function fill(el, s, q) {
     a.dataset.k = "age:" + s.id;
   }
   const flags = flagsOf(s);
-  // what the session runs in the background: a count in the status slot, each one listed in the opened card
+  // what the session runs in the background: a count in the status slot on the title row, each one listed in the opened card
   const bg = s.bg || [], w = el.querySelector(".bgw");
   w.hidden = !bg.length;
   if (bg.length) w.lastChild.textContent = bg.length;
   el.setAttribute("aria-label", cardLabel(s, st));
   // the meta row is built with the card and patched, so a tooltip on it survives the 2 s refresh;
-  // a session with no context reading shows no ctx bar at all, its status slot still at the line's right end
+  // a session with no context reading shows no ctx bar at all, its time still at the line's right end
   const m = el.querySelector(".meta");
   const [cx, b, pc, fl] = m.children, has = s.ctx != null;
   [cx, b, pc].forEach(x => { x.hidden = !has; });
@@ -1044,17 +1057,16 @@ function cardEl(s, old, q) {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.innerHTML = '<span class="mascot av" aria-hidden="true" hidden></span><div class="body">' +
-                   '<div class="t"><span class="name"></span><span class="arrow" aria-hidden="true">↗</span>' +
-                   '<span class="age"></span></div>' +
-                   '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
-                   '<span class="flags"></span><span class="st">' +
+                   '<div class="t"><span class="name"></span><span class="arrow" aria-hidden="true">↗</span><span class="st">' +
                    '<span class="cw" aria-hidden="true" data-tip hidden>!</span><span class="bgw" hidden>' +
                    '<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1a4 4 0 1 1-4 4" fill="none" ' +
                    'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b></b></span>' +
                    '<span class="ox" role="img" data-tip hidden>' +
                    '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
                    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
-                   '</svg></span><span class="dot" role="img"></span></span></div></div>';
+                   '</svg></span><span class="dot" role="img"></span></span></div>' +
+                   '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
+                   '<span class="flags"></span><span class="age"></span></div></div>';
   }
   fill(el, s, q);
   return el;
@@ -1949,7 +1961,7 @@ function startRename(card, s) {
   h.textContent = "Enter · Esc";
   h.setAttribute("aria-label", "Enter saves, Esc cancels");
   n.after(f);
-  card.querySelector(".age").before(h);
+  card.querySelector(".st").before(h);
   card.dataset.editing = "1";
   const ed = editing = {id: s.id, card, f, h, was: s.title, busy: false};
   f.addEventListener("keydown", e => {

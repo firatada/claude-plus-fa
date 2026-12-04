@@ -1,13 +1,16 @@
-# Where a Field Agents card shows its status signs, pinned in the real page (agent-panel.html) in headless Edge:
-#   - the title row holds the title, the hover arrow and the time only; the title starts at the body's left edge, and
-#     the ctx line starts under it;
+# Where a Field Agents card shows its status signs and its time, and how a working card breathes, pinned in the real
+# page (agent-panel.html) in headless Edge:
 #   - every status sign (the dot in each state, the outside agent's dashes, the background-work badge, the cache mark,
-#     kept or warning) sits in one slot (.st) at the right end of the second line, its right edge under the time's,
-#     sharing the ctx line's vertical centre; right to left: the dot (or the dashes in its place), the dashes, the
-#     badge, the cache mark;
-#   - several at once never wrap and never grow the card (74 px): the bar gives way first, down to 20 px;
-#   - cards without a ctx reading (closed, headless, away) keep the slot at the same place;
-#   - on the top dock the signs end the tab's row after the percent, and the cache mark keeps its corner.
+#     kept or warning) sits in one slot (.st) at the right end of the title row, sharing its vertical centre; right to
+#     left: the dot (or the dashes in its place), the dashes, the badge, the cache mark;
+#   - the time (age or turn timer) sits at the right end of the ctx line, its right edge under the slot's;
+#   - the title starts at the body's left edge, the ctx line under it; several signs cut the title with …, never a
+#     wrap, never a taller card (74 px); the full title stays in the card's label;
+#   - cards without a ctx reading (closed, headless, away) keep the time on the second line, in the same place;
+#   - on the top dock a tab reads title, signs, then bar and percent; the cache mark keeps its corner;
+#   - a working card (and one whose background work runs) breathes: 1.8 s, from the green tint and 1.5 px ring to a
+#     deeper tint, a 3 px ring and a glow; asking keeps its red pulse, open and closed cards stay still; under reduced
+#     motion a working card holds the tint with a 2.5 px ring.
 # The page runs in a 280 css px frame (the panel's width), fed made-up sessions through app.update().
 # Run: python -I tools/test-card-glyphs.py
 import html
@@ -41,7 +44,7 @@ MEASURE = r"""<script>
       S({id: "agent", title: "waiting on codex", status: "idle", agents: [codex], bgSince: codex.since}),
       S({id: "kept", title: "kept alive", status: "idle", cache: kept}),
       S({id: "ask", title: "asking you", status: "busy", waiting: true}),
-      S({id: "all", title: "everything at once", status: "busy", turn: now - 26000, bg: bg(12), agents: [codex],
+      S({id: "all", title: "everything at once in one long session name", status: "busy", turn: now - 26000, bg: bg(12), agents: [codex],
          bgSince: now - min, via: "GLM", cache: {stage: 2, ends: now + 4 * min, tokens: 200000, kept: null}}),
       S({id: "closed", title: "closed session", status: null, ctx: null}),
       S({id: "closedctx", title: "closed with context", status: null}),
@@ -49,18 +52,37 @@ MEASURE = r"""<script>
     ], limits: {five_hour: null, seven_day: null}, scanned: true, error: null, dbl: 500, claude: null,
     strip: true, reply: true});
   await new Promise(r => setTimeout(r, 50));
+  const sheetRule = (kind, name) => {
+    for (const sh of document.styleSheets) for (const r of sh.cssRules) {
+      if (r.type === CSSRule.KEYFRAMES_RULE && r.name === name) return r;
+      if (r.media) for (const q of r.cssRules) if (q.selectorText === name && kind === "media") return q;
+    }
+    return null;
+  };
+  const kf = sheetRule("kf", "breathe");
+  const peak = kf && [...kf.cssRules].find(r => r.keyText === "50%");
+  const breathe = peak ? {bg: peak.style.backgroundColor || peak.style.background, shadow: peak.style.boxShadow} : null;
+  const cs = getComputedStyle(document.documentElement);
+  const tokens = {breath: cs.getPropertyValue("--green-breath").trim(), tint: cs.getPropertyValue("--green-tint").trim(),
+                  glow: cs.getPropertyValue("--glow-green").trim()};
   const R = e => { const r = e.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height}; };
   const shown = e => e && getComputedStyle(e).display !== "none";
-  const out = {top: document.body.classList.contains("top"), cards: {}};
+  const out = {top: document.body.classList.contains("top"), cards: {}, breathe, tokens,
+               reduced: matchMedia("(prefers-reduced-motion: reduce)").matches};
   for (const c of document.querySelectorAll("#list .card[data-id]")) {
     const q = s => c.querySelector(s), st = q(".st");
     const signs = [...st.children].filter(shown).map(e => [e.classList[0], R(e)]);
     const bar = q(".meta > .bar");
     out.cards[c.dataset.id] = {
       card: R(c), body: R(q(".body")), title: R(q(".name")), age: R(q(".age")), meta: R(q(".meta")), st: R(st),
+      row: R(q(".t")), cut: q(".name").scrollWidth > q(".name").clientWidth, ageText: q(".age").textContent,
+      ageIn: q(".age").parentElement.className, cls: c.className,
+      anim: getComputedStyle(c).animationName, dur: getComputedStyle(c).animationDuration,
+      bg: getComputedStyle(c).backgroundColor, shadow: getComputedStyle(c).boxShadow,
       pc: shown(q(".pc")) ? R(q(".pc")) : null, cx: shown(q(".cx")) ? R(q(".cx")) : null,
       flags: q(".flags").textContent, flagsBox: R(q(".flags")), bar: shown(bar) ? R(bar) : null,
       inTitle: [...q(".t").querySelectorAll(".dot, .ox, .bgw, .cw")].length,
+      inMeta: [...q(".meta").querySelectorAll(".dot, .ox, .bgw, .cw")].length,
       signs, order: [...st.children].map(e => e.classList[0]),
       dot: q(".dot").className, dotLabel: q(".dot").getAttribute("aria-label"),
       ox: q(".ox").dataset.full || null, cw: q(".cw").textContent, cwTip: q(".cw").dataset.full || null,
@@ -72,7 +94,7 @@ MEASURE = r"""<script>
 </script>"""
 
 
-def edge_page(dock):
+def edge_page(dock, reduced=False):
     with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
         page = f.read()
     at = page.index("<script>")
@@ -91,7 +113,8 @@ def edge_page(dock):
             f.write(page)
         r = subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                             "--user-data-dir=" + os.path.join(d, "profile"), "--virtual-time-budget=3000", "--dump-dom",
-                            "--window-size=1700,1000", "--force-device-scale-factor=1",
+                            "--window-size=1700,1000", "--force-device-scale-factor=1"] +
+                           (["--force-prefers-reduced-motion"] if reduced else []) + [
                             "file:///" + path.replace("\\", "/")],
                            capture_output=True, text=True, encoding="utf-8", timeout=90)
         m = re.search(r'<pre id="tout">(.*?)</pre>', r.stdout, re.S)
@@ -123,24 +146,33 @@ class RightDock(unittest.TestCase):
     def signs(self, k):
         return [n for n, _ in self.card(k)["signs"]]
 
-    def test_the_title_row_holds_no_sign_and_the_title_starts_at_the_left_edge(self):
+    def test_the_signs_end_the_title_row_and_the_title_keeps_the_left_edge(self):
         for k, c in self.all():
-            self.assertEqual(c["inTitle"], 0, k)
+            self.assertEqual(c["inMeta"], 0, k)
+            self.assertGreaterEqual(c["inTitle"], 1, k)
             self.assertAlmostEqual(c["title"]["l"], c["body"]["l"], delta=0.5, msg=k)
+            self.assertAlmostEqual(c["st"]["r"], c["body"]["r"], delta=0.5, msg=k)
+            self.assertLessEqual(c["title"]["r"], c["st"]["l"], k)  # the title stops before the signs
+            for n, b in c["signs"]:  # one vertical centre with the title row, nothing wrapped
+                self.assertAlmostEqual(mid(b), mid(c["row"]), delta=0.5, msg=(k, n))
+                self.assertAlmostEqual(mid(b), mid(c["title"]), delta=1, msg=(k, n))
+                self.assertGreaterEqual(b["l"], c["body"]["l"], (k, n))
             if c["cx"]:  # the ctx line starts under the title
                 self.assertAlmostEqual(c["cx"]["l"], c["title"]["l"], delta=0.5, msg=k)
+            self.assertEqual(round(c["card"]["h"]), 74, k)  # the card does not grow
 
-    def test_the_signs_sit_under_the_time_on_the_ctx_line(self):
+    def test_the_time_ends_the_ctx_line_under_the_signs(self):
         for k, c in self.all():
-            self.assertAlmostEqual(c["st"]["r"], c["age"]["r"], delta=0.5, msg=k)  # right edge under the time's
-            self.assertAlmostEqual(c["st"]["r"], c["body"]["r"], delta=0.5, msg=k)
-            for n, b in c["signs"]:  # one vertical centre with the line, nothing wrapped
-                self.assertAlmostEqual(mid(b), mid(c["meta"]), delta=0.5, msg=(k, n))
-                self.assertGreaterEqual(b["l"], c["body"]["l"], (k, n))
+            self.assertEqual(c["ageIn"], "meta", k)
+            self.assertTrue(c["ageText"], k)
+            self.assertAlmostEqual(c["age"]["r"], c["st"]["r"], delta=0.5, msg=k)  # right edges shared
+            self.assertAlmostEqual(c["age"]["r"], c["body"]["r"], delta=0.5, msg=k)
+            self.assertAlmostEqual(mid(c["age"]), mid(c["meta"]), delta=1, msg=k)
+            self.assertGreater(c["age"]["t"], c["row"]["b"] - 0.5, k)  # under the title row
             if c["pc"]:
                 self.assertAlmostEqual(mid(c["pc"]), mid(c["meta"]), delta=1, msg=k)
-                self.assertLessEqual(c["pc"]["r"], c["st"]["l"], k)  # the percent stays clear of the signs
-            self.assertEqual(round(c["card"]["h"]), 74, k)  # the card does not grow
+                self.assertLessEqual(c["pc"]["r"], c["age"]["l"], k)  # the percent stays clear of the time
+        self.assertRegex(self.card("work")["ageText"], r"^0:2\d$")  # the turn timer
 
     def test_each_state_shows_its_own_signs(self):
         self.assertEqual(self.signs("work"), ["dot"])
@@ -164,49 +196,87 @@ class RightDock(unittest.TestCase):
         xs = [b["l"] for _, b in c["signs"]]
         self.assertEqual(xs, sorted(xs))
         self.assertEqual(c["cw"], "!")
-        self.assertIn("everything at once, working, ", c["label"])  # the words are unchanged
+        self.assertIn("everything at once in one long session name, working, ", c["label"])  # the words are unchanged
         self.assertIn("12 background runs", c["label"])
         self.assertIn("waiting on codex", c["label"])
         self.assertIn("cache expires in", c["label"])
 
-    def test_several_at_once_shrink_the_bar_never_wrap(self):
+    def test_several_signs_cut_the_title_never_wrap(self):
         full, all_ = self.card("work"), self.card("all")
-        self.assertEqual(round(full["bar"]["w"]), 56)
-        self.assertLess(all_["bar"]["w"], 56)
-        self.assertGreaterEqual(round(all_["bar"]["w"]), 20)
-        self.assertEqual(all_["flags"], "on GLM")  # still there, cut with … only when no room is left
+        self.assertFalse(full["cut"])
+        self.assertTrue(all_["cut"])  # the long title gives way, cut with …
+        self.assertTrue(all_["label"].startswith("everything at once in one long session name, "))  # the full title stays in the label
+        self.assertEqual(round(all_["bar"]["w"]), 56)  # the ctx line no longer carries the signs
+        self.assertEqual(all_["flags"], "on GLM")
 
-    def test_a_card_without_a_ctx_line_keeps_the_slot_in_place(self):
+    def test_a_card_without_a_ctx_line_keeps_the_time_in_place(self):
         a, b = self.card("closed"), self.card("closedctx")
         self.assertIsNone(a["cx"])
-        self.assertAlmostEqual(a["st"]["r"], b["st"]["r"], delta=0.5)
+        self.assertAlmostEqual(a["age"]["r"], b["age"]["r"], delta=0.5)
+        self.assertAlmostEqual(mid(a["age"]) - a["card"]["t"], mid(b["age"]) - b["card"]["t"], delta=0.5)
         self.assertAlmostEqual(mid(a["st"]) - a["card"]["t"], mid(b["st"]) - b["card"]["t"], delta=0.5)
         self.assertEqual(self.card("away")["flags"], "drive E: not connected")
-        self.assertLessEqual(self.card("away")["flagsBox"]["r"], self.card("away")["st"]["l"])
+        self.assertLessEqual(self.card("away")["flagsBox"]["r"], self.card("away")["age"]["l"])
 
     def test_the_cache_mark_is_in_the_slot(self):
         self.assertEqual(self.card("kept")["cwPos"], "static")
 
+    def test_only_working_cards_breathe(self):
+        self.assertFalse(self.o["reduced"])
+        for k in ("work", "workbg", "agent", "all"):  # working, or its background work or outside agent runs
+            c = self.card(k)
+            self.assertIn("busy", c["cls"].split(), k)
+            self.assertEqual((c["anim"], c["dur"]), ("breathe", "1.8s"), k)
+        self.assertEqual((self.card("ask")["anim"], self.card("ask")["dur"]), ("alarm", "1.2s"))
+        for k in ("kept", "closed", "closedctx", "away"):
+            self.assertEqual(self.card(k)["anim"], "none", k)
+
+    def test_the_breath_swells_to_a_deeper_tint_a_thicker_ring_and_a_glow(self):
+        t, b = self.o["tokens"], self.o["breathe"]
+        self.assertEqual(t["tint"], "#e7f6ec")
+        self.assertEqual(t["breath"], "#c2ead0")
+        self.assertEqual(t["glow"], "0 0 14px 2px rgba(22, 163, 74, .45)")
+        self.assertIsNotNone(b)
+        self.assertIn("--green-breath", b["bg"])
+        self.assertRegex(b["shadow"], r"0(px)? 0(px)? 0(px)? 3px var\(--green\)")
+        self.assertIn("--glow-green", b["shadow"])
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class ReducedMotion(unittest.TestCase):
+    def test_a_working_card_holds_a_stronger_ring_instead_of_breathing(self):
+        o = edge_page("right", reduced=True)
+        self.assertNotIn("error", o)
+        self.assertTrue(o["reduced"])
+        w = o["cards"]["work"]
+        self.assertEqual(w["anim"], "none")
+        self.assertEqual(w["bg"], "rgb(231, 246, 236)")  # the tint
+        self.assertIn("rgb(22, 163, 74) 0px 0px 0px 2.5px", w["shadow"])  # the 2.5 px ring
+        a = o["cards"]["ask"]
+        self.assertEqual(a["anim"], "none")
+        self.assertIn("rgb(225, 29, 72) 0px 0px 0px 2px", a["shadow"])
+
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class TopDock(unittest.TestCase):
-    def test_the_signs_end_the_tab_and_the_cache_mark_keeps_its_corner(self):
+    def test_a_tab_reads_title_signs_then_ctx_and_the_cache_mark_keeps_its_corner(self):
         o = edge_page("top")
         self.assertNotIn("error", o)
         self.assertTrue(o["top"])
         cards = o["cards"]
         wb = cards["workbg"]
-        self.assertEqual(wb["inTitle"], 0)
+        self.assertEqual(wb["inMeta"], 0)
         # no mascot strips in this page, so the dot stands in for the hero, as on a tab without one
         self.assertEqual([n for n, _ in wb["signs"]], ["bgw", "dot"])
-        for n, b in wb["signs"]:  # after the percent, on the tab's one centre
-            self.assertGreaterEqual(b["l"], wb["pc"]["r"], n)
+        for n, b in wb["signs"]:  # after the title, before the bar, on the tab's one centre
+            self.assertGreaterEqual(b["l"], wb["title"]["r"], n)
+            self.assertLessEqual(b["r"], wb["bar"]["l"], n)
             self.assertAlmostEqual(mid(b), mid(wb["card"]), delta=1, msg=n)
         self.assertEqual(cards["kept"]["cwPos"], "absolute")
+        self.assertEqual(wb["anim"], "breathe")  # a working tab breathes too
         for k, c in cards.items():
-            if c["signs"]:
-                self.assertLessEqual(c["st"]["r"], c["card"]["r"], k)
             self.assertEqual(round(c["card"]["h"]), 34, k)
+            self.assertLessEqual(c["pc"]["r"] if c["pc"] else c["st"]["r"], c["card"]["r"], k)
 
 
 if __name__ == "__main__":

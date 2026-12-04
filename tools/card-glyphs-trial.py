@@ -1,9 +1,12 @@
-"""Trial: the cards' status signs in the hidden test instance (tools/instance-shots-trial.py), one made-up session in
-each state: working, working with background work, waiting on an outside agent, kept alive, asking, everything at
-once (working, 12 background runs, Codex, the cache's last warning, on GLM), closed with and without a ctx reading,
+"""Trial: the cards' status signs, their time and the working card's breath in the hidden test instance
+(tools/instance-shots-trial.py), one made-up session in each state: working, working with background work, working
+with background work and an outside agent, waiting on an outside agent, kept alive, asking, everything at once
+(working, 12 background runs, Codex, the cache's last warning, on GLM), open, closed with and without a ctx reading,
 headless and away. The panel's own state() is wrapped so its sessions are these (nothing real is read or shown);
-the real page draws them. The panel window is captured to OUT/panel-<dock>.png, and the measured places of the time,
-the signs and the bar printed. Look at the pictures, then delete them; the made-up profile is removed.
+the real page draws them. Every card animation is paused at its start (rest) and at half its period (mid-breath, the
+red pulse at its peak too), and the panel window captured each time to OUT/panel-<dock>-rest.png and
+OUT/panel-<dock>-peak.png; the measured places of the signs, the time and the bar are printed. Look at the pictures,
+then delete them; the made-up profile is removed.
 
   python tools/card-glyphs-trial.py OUT [--dock right|top]   (not -I: pywebview is a user package)
 """
@@ -22,7 +25,7 @@ spec.loader.exec_module(ist)
 PROBE = """JSON.stringify([...document.querySelectorAll('#list .card[data-id]')].map(c => {
   const R = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
   const shown = e => getComputedStyle(e).display !== 'none';
-  return {id: c.dataset.id, card: R(c), age: R(c.querySelector('.age')),
+  return {id: c.dataset.id, card: R(c), title: R(c.querySelector('.name')), age: R(c.querySelector('.age')),
           signs: [...c.querySelector('.st').children].filter(shown).map(e => [e.classList[0], R(e)]),
           bar: shown(c.querySelector('.meta > .bar')) ? R(c.querySelector('.meta > .bar')) : null};
 }))"""
@@ -46,6 +49,8 @@ def sessions(now):
         S("ask", "asking you", status="busy", waiting=True, age="1 min"),
         S("work", "invoice_check", status="busy", turn=ms - 26000),
         S("workbg", "working + background", status="busy", turn=ms - 64000, bg=bg(2), bgSince=ms - 3 * mn),
+        S("workbgox", "working, background, codex", status="busy", turn=ms - 90000, bg=bg(2), agents=[codex],
+          bgSince=ms - 3 * mn),
         S("agent", "waiting on codex", status="idle", agents=[codex], bgSince=codex["since"]),
         S("all", "everything at once", status="busy", turn=ms - 26000, bg=bg(12), agents=[codex], bgSince=ms - mn,
           via="GLM", cache={"stage": 2, "ends": ms + 4 * mn, "tokens": 200000, "kept": None}),
@@ -84,7 +89,13 @@ def main():
         panel.push(force=True)
         time.sleep(1.5)
         print(json.dumps(json.loads(panel.window.evaluate_js(PROBE)), indent=0), flush=True)
-        ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "panel-%s.png" % dock))
+        for phase, at in (("rest", 0), ("peak", 0.5)):
+            # every card animation held at a known moment: its start, or half its own period
+            panel.window.evaluate_js("""document.getAnimations().filter(a => a.effect && a.effect.target &&
+              a.effect.target.classList && a.effect.target.classList.contains('card')).forEach(a => {
+              a.pause(); a.currentTime = %s * a.effect.getTiming().duration; }); true""" % at)
+            time.sleep(0.6)
+            ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "panel-%s-%s.png" % (dock, phase)))
 
     try:
         ist.run(Args, out, base, act=act, setup=setup)

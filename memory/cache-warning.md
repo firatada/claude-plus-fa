@@ -21,7 +21,7 @@ Owns: `cache_of()`, `cache_stage()`, `cache_view()`, `cache_rings()`, `cache_war
 
 ## What the page gets and shows
 - `state()` sends `cache`: `cache_view()` = `{stage, ends (epoch ms the cache expires), tokens, kept}` or null (null with both this setting and the keep-alive off; with this one off and the keep-alive on, only the kept mark). The pushed state changes only on a stage change; the page counts minutes itself.
-- Mark `.cw`: a 16 px circle with `!`, outlined in `--bg`, the leftmost sign of the card's status slot at the right end of its ctx line (`memory.md` § Field Agents: look; it stays there when the card opens); on a top tab 14 px absolutely placed at the top right corner, so the tab's row does not move for it.
+- Mark `.cw`: a 16 px circle with `!`, outlined in `--bg`, the leftmost sign of the card's status slot at the right end of its title row (`memory.md` § Field Agents: look; it stays there when the card opens); on a top tab 14 px absolutely placed at the top right corner, so the tab's row does not move for it.
 - Stage 1: `--red`, blinks (`cwblink`, opacity to 0.2) every 1.6 s. Stage 2: blinks every 0.6 s (under three flashes a second) with a 2 px `--red-tint` halo. Stage 3: still, `--panel` fill with a 1.5 px `--muted` ring and a muted `!`.
 - Reduced motion: no blink (the global `animation: none`); stage 2 keeps its halo, so 1 and 2 differ by shape.
 - Tooltip (`data-tip`, the panel's shared tooltip): `cacheSaid()`, e.g. "Cache expires in 12 min. After that, the next prompt here pays again for up to 245k tokens of context." / "Cache expired 7 min ago. The next prompt here pays again for ...". Refreshed by `ticking()` each second. The card's `aria-label` ends with the short form ("cache expires in 12 min").
