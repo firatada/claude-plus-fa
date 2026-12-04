@@ -278,6 +278,22 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   border: inherit; border-right: 0; border-bottom: 0; transform: rotate(45deg);
 }
 .say.up { animation-name: rise; }
+/* a folder that is away (agent-panel.pyw away_cause()): "How to avoid this" at the end of the refusal opens, in
+   place under it, how to keep such a folder on the disk, the block for the case at hand first */
+.say .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
+.say .ub:hover { text-decoration: underline; }
+.say .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+.say .ub i { display: inline-block; margin-left: 3px; font-style: normal; transition: transform .2s var(--ease); }
+.say.open .ub i { transform: rotate(180deg); }
+.say .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .14s var(--ease); }
+.say.open .notes { grid-template-rows: 1fr; transition-duration: .2s; }
+.say .notes > div { min-height: 0; overflow: hidden; }
+.say .avoid { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--text); overflow-wrap: anywhere; }
+.say .avoid section { margin-top: 6px; }
+.say .avoid b { display: block; font-weight: 600; }
+.say .avoid p { margin: 1px 0 0; color: var(--muted); }
+.say .avoid p.fix { color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .say .notes, .say .ub i { transition: none; } }
 .say.up::before { top: auto; bottom: -5px; transform: rotate(225deg); }
 /* a session starting: a round bubble out of the card's hero, over the card's top-left corner (on top under the tab),
    "Opening…" over the session's name; it covers whatever is there and catches no click */
@@ -1368,12 +1384,86 @@ function placeSay(b, card) {
   b.style.left = card.offsetLeft + "px";
   b.style.width = card.offsetWidth + "px";
   const below = card.offsetTop + card.offsetHeight + 6;
-  const fits = below + b.offsetHeight <= list.scrollTop + list.clientHeight;
+  const fits = !!b.dataset.below || below + b.offsetHeight <= list.scrollTop + list.clientHeight;
   b.style.top = (fits ? below : card.offsetTop - b.offsetHeight - 6) + "px";
   b.classList.toggle("up", !fits);
 }
-// `wait` marks a message that stands until the answer replaces it ("Deleting…")
-function say(card, text, err, wait) {
+// How to keep a project folder on the disk, one block per place that can take it away (agent-panel.pyw
+// away_cause() "kind"; a drive letter of any other kind shows the network block first). Each app's labels as its
+// vendor's help names them (memory/away.md § How to avoid this); a line starting "Fix: " is the step to take.
+const AVOID = {
+  gdrive: ["Google Drive", [
+    "Set to “Stream files”, My Drive is a drive (G:) that is there only while Google Drive runs.",
+    "Fix: the Drive icon in the notification area → “Settings” (gear) → “Preferences” → “Folders from Drive” (“Google Drive” in some versions) → “Mirror files”.",
+    "My Drive is then kept on the disk (C:\\Users\\<you>\\My Drive by default) and needs room for all of it.",
+    "Shared drives are always streamed: keep a project there only while Google Drive runs, or copy it into My Drive.",
+    "Its path changes: open the session before the switch, then type /cd <new path> in it, once."]],
+  onedrive: ["OneDrive", [
+    "The folder stays on the disk, but its files are online-only by default (“Files On-Demand”) and do not open while OneDrive is closed.",
+    "Fix: right-click the project folder → “Always keep on this device”."]],
+  dropbox: ["Dropbox", [
+    "Fix: right-click the project folder → “Make available offline”."]],
+  icloud: ["iCloud for Windows", [
+    "Fix: right-click the project folder → “Always keep on this device”."]],
+  box: ["Box Drive", [
+    "Box Drive streams its files, as Google Drive's “Stream files” does: they open only while it runs.",
+    "Fix: right-click the project folder → “Always keep on this device”."]],
+  network: ["A network or other drive", [
+    "Fix: File Explorer → This PC → “Map network drive” (on the “Computer” tab; under “More” in Windows 11), with “Reconnect at sign-in” ticked.",
+    "Or keep the project on a local disk, such as C:."]],
+};
+const AVOID_FIRST = {drive: "network"};
+function avoidGuide(kind) {
+  const first = AVOID_FIRST[kind] || kind, keys = Object.keys(AVOID);
+  const box = document.createElement("div");
+  box.className = "avoid";
+  [first].concat(keys.filter(k => k !== first)).filter(k => AVOID[k]).forEach(k => {
+    const sec = document.createElement("section"), b = document.createElement("b");
+    b.textContent = AVOID[k][0];
+    sec.append(b);
+    AVOID[k][1].forEach(t => {
+      const line = document.createElement("p");
+      line.textContent = t;
+      if (t.startsWith("Fix: ")) line.className = "fix";
+      sec.append(line);
+    });
+    box.append(sec);
+  });
+  return box;
+}
+// the refusal for a folder that is away gets "How to avoid this" where its sentence ends; it opens and closes the
+// guide in place under the sentence, the bubble then kept under its card and brought into view
+function avoidLink(b, kind) {
+  const id = "avoid" + Date.now();
+  const a = document.createElement("button");
+  a.type = "button"; a.className = "ub";
+  a.setAttribute("aria-expanded", "false"); a.setAttribute("aria-controls", id);
+  a.dataset.tip = ""; a.dataset.full = "Shows how to keep this project's folder on the disk, so it is there whenever you open it";
+  a.innerHTML = 'How to avoid this<i aria-hidden="true">▾</i>';
+  const notes = document.createElement("div"), inner = document.createElement("div");
+  notes.className = "notes"; notes.id = id;
+  inner.append(avoidGuide(kind));
+  notes.append(inner);
+  b.append(" ", a, notes);
+  a.addEventListener("click", () => {
+    const open = !b.classList.contains("open");
+    b.classList.toggle("open", open);
+    a.setAttribute("aria-expanded", String(open));
+    if (onTop()) return;
+    const card = [...document.querySelectorAll(".card[data-id]")].find(c => c.dataset.id === b.dataset.for);
+    if (open) b.dataset.below = "1"; else delete b.dataset.below;
+    if (card) { b.style.animation = "none"; placeSay(b, card); }
+    // once grown, the bubble's top and as much of it as fits are in view
+    if (open) setTimeout(() => {
+      const list = $("list"), top = b.offsetTop - 6, end = b.offsetTop + b.offsetHeight + 6;
+      const want = Math.min(top, end - list.clientHeight);
+      if (want > list.scrollTop) list.scrollTo({top: want, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+    }, 220);
+  });
+}
+// `wait` marks a message that stands until the answer replaces it ("Deleting…"); `avoid` (a folder that is away:
+// its kind) adds "How to avoid this"
+function say(card, text, err, wait, avoid) {
   if (!text) return;
   announce(text);
   sayGone();
@@ -1383,6 +1473,7 @@ function say(card, text, err, wait) {
     b.className = "say" + (err ? " err" : "");
     b.textContent = text;
     b.dataset.for = card.dataset.id;
+    if (avoid) avoidLink(b, avoid);
     (onTop() ? document.body : list).append(b);
     placeSay(b, card);
   } else {
@@ -1392,7 +1483,7 @@ function say(card, text, err, wait) {
   // a success leaves by itself; an error stays until the next click or Esc
   if (!err && !wait) sayJob = setTimeout(sayGone, 5000);
 }
-const reply = card => r => r && (r.opening ? think(card, r) : say(card, r.t, r.err));
+const reply = card => r => r && (r.opening ? think(card, r) : say(card, r.t, r.err, false, r.avoid));
 // the longest a bubble waits for its session to show open: agent-panel.pyw LAUNCH_WAIT, after which a launch counts
 // as over there too
 const THINK_WAIT = 8000;

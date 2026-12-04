@@ -37,6 +37,13 @@ PROBE = """JSON.stringify({main: [...document.querySelectorAll('#list > .card[da
   title: c.querySelector('.name').textContent, here: c.classList.contains('here'),
   flags: c.querySelector('.flags').textContent})), link: $('footer').textContent})"""
 SAY = "JSON.stringify([...document.querySelectorAll('.say')].map(e => e.textContent))"
+# the refusal's guide: open or not, the link's state, the blocks' order, its height, and whether its top is in view
+GUIDE = """(() => { const b = document.querySelector('.say'), a = b && b.querySelector('.ub'), l = $('list');
+  if (!a) return JSON.stringify({bubble: !!b});
+  const r = b.getBoundingClientRect(), lr = l.getBoundingClientRect();
+  return JSON.stringify({open: b.classList.contains('open'), expanded: a.getAttribute('aria-expanded'),
+    blocks: [...b.querySelectorAll('.avoid b')].map(e => e.textContent), guide: b.querySelector('.notes').offsetHeight,
+    topInView: r.top >= lr.top && r.top < lr.bottom, reachable: l.scrollHeight >= b.offsetTop + b.offsetHeight, text: b.firstChild.textContent}); })()"""
 
 
 def setup(ns):
@@ -78,6 +85,22 @@ def main():
         print("messages", panel.window.evaluate_js(SAY), flush=True)
         print("launched", dict(getattr(panel, "launched", {})), flush=True)
         ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "2-double-click.png"))
+        # "How to avoid this" opens the guide in place under the refusal, the case at hand first, and closes it again
+        print("link", panel.window.evaluate_js("document.querySelector('.say .ub').click(); 1"), flush=True)
+        time.sleep(0.8)
+        print("open", panel.window.evaluate_js(GUIDE), flush=True)
+        ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "3-guide-open.png"))
+        panel.window.evaluate_js("document.querySelector('.say .ub').click(); 1")
+        time.sleep(0.8)
+        print("closed", panel.window.evaluate_js(GUIDE), flush=True)
+        ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "4-guide-closed.png"))
+        # a drive that is not connected: the network block comes first
+        panel.window.evaluate_js("""(() => { const c = document.querySelector('.card[data-id="%s"]');
+          c.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2})); })()""" % SESSIONS[1][0])
+        time.sleep(1.5)
+        panel.window.evaluate_js("document.querySelector('.say .ub').click(); 1")
+        time.sleep(0.8)
+        print("drive", panel.window.evaluate_js(GUIDE), flush=True)
 
     try:
         ist.run(Args, out, base, act=act, setup=setup)

@@ -1580,6 +1580,8 @@ def folder_exists(s):
 # for desktop's G: holds only its own top folders below; OneDrive's folder stays on C: while OneDrive is closed.
 GDRIVE_TOP = {"my drive", "shared drives", "other computers", ".shortcut-targets-by-id"}
 ONEDRIVE_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+# the page's "How to avoid this" guide opens on the block for this kind first (agent-panel.html AVOID)
+CLOUD_KIND = {"Google Drive": "gdrive", "OneDrive": "onedrive", "Dropbox": "dropbox", "iCloud Drive": "icloud"}
 AWAY_KEEP = 15  # s a folder's cause is reused (the full scan's period): the card follows the drive by the next scan
 _away = {}
 
@@ -1636,8 +1638,9 @@ def drive_mount():
 
 def away_cause(path, isdir=os.path.isdir, env=None, mapped=None, mount=None):
     """Why a missing folder is away rather than deleted: {"flag": the card's flag, "why": one short sentence (a link
-    that could not open), "say": the refusal when it is opened}; None when its drive and any cloud folder holding it
-    are there, so the folder itself is gone. Tried in order: the drive letter or network share itself is absent
+    that could not open), "say": the refusal when it is opened, "kind": which block of the page's guide on keeping
+    such a folder on the disk comes first (gdrive, onedrive, dropbox, icloud, network, drive)}; None when its drive
+    and any cloud folder holding it are there, so the folder itself is gone. Tried in order: the drive letter or network share itself is absent
     (Google Drive's drive, a mapped network drive, any other drive), then the outermost cloud folder on the path,
     by OneDrive's own variables or a cloud app's folder name: missing means away, present means deleted."""
     p = str(path or "").replace("/", "\\").rstrip("\\")
@@ -1651,7 +1654,7 @@ def away_cause(path, isdir=os.path.isdir, env=None, mapped=None, mount=None):
             top = rest[0] if rest else ""
             if top.lower() in GDRIVE_TOP or letter == (drive_mount() if mount is None else mount):
                 there = letter + ":\\" + top if top else letter + ":"
-                return {"flag": "Google Drive not running", "why": "Google Drive is not running",
+                return {"flag": "Google Drive not running", "why": "Google Drive is not running", "kind": "gdrive",
                         "say": "Google Drive is not running, so %s is not there. Start Google Drive, then open this "
                                "again." % there}
             if letter in (mapped_letters() if mapped is None else mapped):
@@ -1660,12 +1663,13 @@ def away_cause(path, isdir=os.path.isdir, env=None, mapped=None, mount=None):
                 d = "drive %s:" % letter
             first = d[0].upper() + d[1:]  # "Drive E:", "Network drive Z:"
             return {"flag": d + " not connected", "why": first + " is not connected",
+                    "kind": "network" if d.startswith("network") else "drive",
                     "say": "%s is not connected. Connect it, then open this again." % first}
         base = letter + ":"
     elif p.startswith("\\\\") and len(parts) >= 4 and parts[2] and parts[3]:
         share = "\\\\" + parts[2] + "\\" + parts[3]
         if not isdir(share):
-            return {"flag": "network folder not reachable", "why": share + " is not reachable",
+            return {"flag": "network folder not reachable", "why": share + " is not reachable", "kind": "network",
                     "say": "%s is not reachable. Connect to its network, then open this again." % share}
         base, rest = share, parts[4:]
     else:
@@ -1678,7 +1682,7 @@ def away_cause(path, isdir=os.path.isdir, env=None, mapped=None, mount=None):
         if app:
             if isdir(at):
                 return None
-            return {"flag": app + " folder missing", "why": "%s's folder is not there" % app,
+            return {"flag": app + " folder missing", "why": "%s's folder is not there" % app, "kind": CLOUD_KIND[app],
                     "say": "%s's folder, %s, is not there. Start %s and sign in, then open this again."
                            % (app, at, app)}
     return None
@@ -4371,6 +4375,12 @@ def err(t):
     return {"t": t, "err": True}
 
 
+def away_err(away):
+    """The refusal for a folder that is away (away_cause()), with the kind whose block of the page's guide, "How to
+    avoid this" under it, comes first; None for no cause."""
+    return dict(err(away["say"]), avoid=away["kind"]) if away else None
+
+
 def band_layout(room, n, head, want=None):
     """Logical pixels. room: from the strip's right end to the screen's left edge, where the reply window stands flush.
     want: the width the user sized the reply window to (None: REPLY_W). Returns (cols, rows, strip_w, reply_w): the
@@ -6742,7 +6752,7 @@ class Panel:
                     return ok("%s is in the middle of a turn; it goes back to Claude as soon as that turn ends." % name)
                 return ok("Going back to Claude…")
             if s and not folder_exists(s):
-                return err((away_of(s) or {}).get("say") or "Its folder was deleted.")
+                return away_err(away_of(s)) or err("Its folder was deleted.")
             try:
                 self.launch_back(rec, title, fb, rec.get("transcript") or (s or {}).get("path"))
             except Exception as e:
@@ -8518,7 +8528,7 @@ class Panel:
             if not away:
                 return err("Its folder was deleted. Hide or delete it from its menu.")
             if not s["status"] and not (sid in self.returns and self.returns[sid]["open"]):
-                return err(away["say"])  # its drive or cloud app is not there: nothing is started
+                return away_err(away)  # its drive or cloud app is not there: nothing is started
         if sid in self.returns and self.returns[sid]["open"]:
             return self.raise_return(sid)
         if s["status"]:
@@ -8575,7 +8585,7 @@ class Panel:
         self.unpin(sid)
         s = self.find(sid)
         if s and not s.get("placeholder") and not s["status"] and not folder_exists(s) and away_of(s):
-            return err(away_of(s)["say"])  # its drive or cloud app is not there: nothing is started
+            return away_err(away_of(s))  # its drive or cloud app is not there: nothing is started
         if not s or not folder_exists(s) or s.get("placeholder"):  # a new session has nothing to resume yet
             return None
         if sid in self.returns:

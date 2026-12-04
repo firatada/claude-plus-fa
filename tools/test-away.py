@@ -10,7 +10,8 @@ import ast, json, os, re, shutil, string, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-NAMES = ("GDRIVE_TOP", "ONEDRIVE_VARS", "AWAY_KEEP", "_away", "cloud_app", "away_cause", "away_of", "folder_exists")
+NAMES = ("GDRIVE_TOP", "ONEDRIVE_VARS", "CLOUD_KIND", "AWAY_KEEP", "_away", "cloud_app", "away_cause", "away_of",
+         "folder_exists", "away_err")
 
 
 def pyw_functions(*names, cls_methods=()):
@@ -109,6 +110,19 @@ class Cause(unittest.TestCase):
         self.assertIsNone(self.cause(r"C:\Users\me\OneDrive\Dropbox\x", isdir=fake_isdir("C:\\", r"C:\Users\me\OneDrive"),
                                      env={}, mapped=set(), mount=None))
 
+    def test_kind_picks_the_guide_block(self):
+        # the kind names the block of the page's "How to avoid this" guide shown first
+        def kind(p, mapped=()):
+            return self.cause(p, isdir=fake_isdir("C:\\"), env={}, mapped=set(mapped), mount=None)["kind"]
+        self.assertEqual(kind(r"G:\My Drive\x"), "gdrive")
+        self.assertEqual(kind(r"C:\Users\u\My Drive\x"), "gdrive")
+        self.assertEqual(kind(r"C:\Users\u\OneDrive - Example\x"), "onedrive")
+        self.assertEqual(kind(r"C:\Users\u\Dropbox\x"), "dropbox")
+        self.assertEqual(kind(r"C:\Users\u\iCloudDrive\x"), "icloud")
+        self.assertEqual(kind(r"Z:\x", mapped=("Z",)), "network")
+        self.assertEqual(kind(r"\\host\share\x"), "network")
+        self.assertEqual(kind(r"E:\x"), "drive")
+
     def test_nothing_to_go_on(self):
         for p in ("", None, "relative\\path", "C:"):
             self.assertIsNone(self.cause(p, isdir=fake_isdir("C:\\"), env={}, mapped=set(), mount=None))
@@ -127,7 +141,7 @@ class Panel(unittest.TestCase):
 
     def setUp(self):
         self.ns = pyw_functions(*NAMES, cls_methods=("click", "open"))
-        self.ns.update(err=lambda t: ("err", t), ok=lambda t: ("ok", t))
+        self.ns.update(err=lambda t: {"t": t, "err": True}, ok=lambda t: {"t": t, "err": False})
         self.letter = absent_letter()
         self.started = []
         ns = self.ns
@@ -155,14 +169,16 @@ class Panel(unittest.TestCase):
         self.session(self.letter + r":\My Drive\Clients\Example")
         say = ("Google Drive is not running, so %s:\\My Drive is not there. Start Google Drive, then open this again."
                % self.letter)
-        self.assertEqual(self.p.open("a"), ("err", say))  # before any lock or launch: nothing is started
-        self.assertEqual(self.p.click("a"), ("err", say))
+        # before any lock or launch: nothing is started; the refusal names the guide block to show first
+        self.assertEqual(self.p.open("a"), {"t": say, "err": True, "avoid": "gdrive"})
+        self.assertEqual(self.p.click("a"), {"t": say, "err": True, "avoid": "gdrive"})
 
     def test_deleted_folder_keeps_its_words(self):
         gone = tempfile.mkdtemp(prefix="claude-plus-test-away-")
         shutil.rmtree(gone)
         self.session(gone)
-        self.assertEqual(self.p.click("a"), ("err", "Its folder was deleted. Hide or delete it from its menu."))
+        self.assertEqual(self.p.click("a"), {"t": "Its folder was deleted. Hide or delete it from its menu.",
+                                             "err": True})
         self.assertIsNone(self.p.open("a"))
 
     def test_away_of_reuses_its_answer_for_a_while(self):
@@ -217,6 +233,29 @@ class Page(unittest.TestCase):
                                ["gone", True, False, "folder deleted"],
                                ["ok", False, True, ""],
                                ["hid", True, True, "hidden · drive E: not connected"]])
+
+    def test_guide_puts_the_case_at_hand_first(self):
+        # "How to avoid this": one block per place, the one for the refusal's kind first, the rest in their order;
+        # a drive letter of any other kind starts with the network block. A stub document stands in for the DOM.
+        with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
+            html = f.read()
+        code = html[html.index("const AVOID = {"):html.index("// the refusal for a folder that is away gets")]
+        stub = """const document = {createElement: tag => ({tag, kids: [], className: "", textContent: "",
+          append(...k) { this.kids.push(...k); }})};"""
+        js = stub + code + """
+const order = k => avoidGuide(k).kids.map(sec => sec.kids[0].textContent);
+const fixes = avoidGuide("gdrive").kids.map(sec => sec.kids.filter(p => p.className === "fix").length);
+console.log(JSON.stringify({gdrive: order("gdrive"), dropbox: order("dropbox"), drive: order("drive"), fixes,
+                           all: Object.values(AVOID).flatMap(([h, ls]) => ls).join(" | ")}));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, encoding="utf-8", check=True).stdout)
+        names = ["Google Drive", "OneDrive", "Dropbox", "iCloud for Windows", "Box Drive", "A network or other drive"]
+        self.assertEqual(out["gdrive"], names)
+        self.assertEqual(out["dropbox"], ["Dropbox"] + [n for n in names if n != "Dropbox"])
+        self.assertEqual(out["drive"][0], "A network or other drive")
+        self.assertEqual(out["fixes"], [1] * len(names))  # every block has its one step to take
+        for label in ("“Mirror files”", "“Always keep on this device”", "“Make available offline”",
+                      "“Reconnect at sign-in”", r"C:\Users\<you>\My Drive"):
+            self.assertIn(label, out["all"])
 
 
 if __name__ == "__main__":
