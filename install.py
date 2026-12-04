@@ -7,6 +7,8 @@
 #   quote-reply.py   -> ~/.claude/hooks     (UserPromptSubmit: ": answer" or ":1 answer :3 answer" quotes the selections)
 #   drive-pause.py   -> ~/.claude/hooks     (UserPromptSubmit + Stop, and a scheduled task while drive_pause is on:
 #                                            Google Drive runs only while Claude Code is idle; off by default)
+#   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
+#                                            characters, with the clean-up order and the memory.md rules; never blocks)
 #   statusline.py    -> ~/.claude           (bottom bar: context, 5-hour and weekly usage, last prompt)
 #   agent-panel.pyw  -> ~/.claude           (every session in a list on the right edge or a strip on the top edge; starts at sign-in)
 #   agent-panel.html -> ~/.claude           (the panel's look, shown by pywebview in a WebView2 window)
@@ -140,6 +142,9 @@ def register_hook():
     # the Google Drive pause (drive-pause.py): does nothing unless drive_pause is on
     put_hook(settings, "UserPromptSubmit", None, "drive-pause.py", "prompt", timeout=10)
     put_hook(settings, "Stop", None, "drive-pause.py", "stop", timeout=10)
+    # the memory.md budget; replaces any earlier entry naming memory-budget.py, so a copy registered by hand
+    # before this one shipped is not doubled
+    put_hook(settings, "PostToolUse", "Edit|Write|MultiEdit|Bash|PowerShell", "memory-budget.py", timeout=10)
 
     # The status line is yours to change: set it only when there is none, or it is ours.
     current = (settings.get("statusLine") or {}).get("command", "")
@@ -154,7 +159,7 @@ def register_hook():
     nl = "\r\n" if "\r\n" in raw else "\n"
     with open(SETTINGS, "w", encoding="utf-8", newline="") as f:
         f.write(json.dumps(settings, indent=2, ensure_ascii=False).replace("\n", nl) + nl)
-    print("ok      hooks registered in %s: StopFailure, Stop, PreCompact, SessionStart(compact, startup|clear, resume), UserPromptSubmit"
+    print("ok      hooks registered in %s: StopFailure, Stop, PreCompact, SessionStart(compact, startup|clear, resume), UserPromptSubmit, PostToolUse"
           % SETTINGS)
     print(status_note)
 

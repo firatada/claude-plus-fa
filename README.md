@@ -16,7 +16,7 @@ We show the model, how full the context is, and your 5-hour and weekly usage wit
 
 ### Auto compact and auto memory
 
-At 90 % context we have Claude commit your finished work, bring `memory.md` up to date, log what was tried in `trials.md` and write `handoff.md`. After Claude Code compacts, and when you start a session in a project with a `handoff.md`, we have Claude read both first.
+At 90 % context we have Claude commit your finished work, bring `memory.md` and its `memory/` topic files up to date, log what was tried in `trials.md` and write `handoff.md`. After Claude Code compacts, and when you start a session in a project with a `handoff.md`, we have Claude read both first, plus the `memory/` file of the topic at hand.
 
 ### Usage limit: carry on with GLM or Codex
 
@@ -99,6 +99,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - A session terminal you minimise leaves the taskbar and comes back from its card. **Show All Terminals** in the tray menu brings every one back.
 - A session that handed work to Codex, Gemini or a `claude -p` run gets turning violet dashes on its card while that agent works; rest the pointer on them and we name the agent and when it started.
 - The tray icon shows your 5-hour usage: a filled tile while a session works, a white one once every session has stopped.
+- Your project's `memory.md` stays short enough for Claude to read whole: when it, or a file under `memory/`, passes 50,000 characters, we tell Claude to clear out the history and split the rest by topic.
 - Windows only. We do not show Codex sessions in the reply window.
 
 ## License

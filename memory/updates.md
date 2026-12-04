@@ -5,7 +5,7 @@ Parent: [`memory.md`](../memory.md) — claude-plus-fa's own in-app update: vers
 What is true now; how it got there in [`trials.md`](../trials.md).
 
 ## Scope
-Owns: `VERSION`, `tools/release.py`, `agent-panel-update.py` (the check, the download and its checks, `MANIFEST`, the updater), the update line in `agent-panel.pyw` and `agent-panel.html`, the save and restore of what is open across the update's restart (the reply page's `snapshot()` / `restore()` included). Not here: the files' list in the install table ([`memory.md`](../memory.md) § Files), the state files' list ([`memory/settings.md`](./settings.md)), the terminals' watchdog in general ([`memory/windows.md`](./windows.md) § Off the taskbar), Claude Code's own update repair ([`memory.md`](../memory.md) § Field Agents: tray, status, update repair).
+Owns: `VERSION`, `tools/release.py`, `agent-panel-update.py` (the check, the download and its checks, `MANIFEST`, the updater), the update line in `agent-panel.pyw` and `agent-panel.html`, the save and restore of what is open across the update's restart (the reply page's `snapshot()` / `restore()` included). Not here: the files' list in the install table ([`memory.md`](../memory.md) § Files), the state files' list ([`memory/settings.md`](./settings.md)), the terminals' watchdog in general ([`memory/windows.md`](./windows.md) § Off the taskbar), Claude Code's own update repair ([`tray.md`](./tray.md)).
 
 ## Versions and releases
 - `VERSION` at the repo root, `x.y.z` (semantic versioning; started at 1.0.0). Installed as `~/.claude/claude-plus-fa.version`; `installed_version()` reads `VERSION` beside the running file first (a repo copy), else that.

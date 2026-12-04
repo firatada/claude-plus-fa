@@ -1,7 +1,7 @@
 # Removes claude-plus-fa from the current Windows user profile. Safe to rerun.
 #   settings.json    -> the claude-plus-fa hook entries, and the statusLine if it is ours
 #                       (backed up first as settings.json.before-claude-plus-uninstall)
-#   ~/.claude        -> statusline.py, the five hook scripts, the state folders
+#   ~/.claude        -> statusline.py, the six hook scripts, the state folders
 #   Task Scheduler   -> the Google Drive pause's watcher task (a Drive it started is left running)
 #   terminals        -> every session terminal Field Agents took off the taskbar is shown on it again
 #   ~/.local/bin     -> glm.cmd
@@ -16,7 +16,8 @@ HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.path.join(HOME, ".claude")
 HOOKS = os.path.join(CLAUDE_DIR, "hooks")
 SETTINGS = os.path.join(CLAUDE_DIR, "settings.json")
-SCRIPTS = ("glm-fallback.py", "context-guard.py", "prompt-recall.py", "quote-reply.py", "drive-pause.py")
+SCRIPTS = ("glm-fallback.py", "context-guard.py", "prompt-recall.py", "quote-reply.py", "drive-pause.py",
+           "memory-budget.py")
 FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(CLAUDE_DIR, "statusline.py"),
     os.path.join(CLAUDE_DIR, "agent-panel.pyw"),
