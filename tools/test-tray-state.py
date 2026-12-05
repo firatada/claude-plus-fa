@@ -23,7 +23,8 @@ def take(names, ns, methods=()):
 
 
 NAMES = {"working", "tray_key", "tray_image", "tray_tip", "usage_image", "resting", "logo_image", "LEVELS", "INK",
-         "contrast", "tray_digits", "TRAY_DIGITS", "TASKBAR", "WHITE", "FAINT_BELOW", "five_hour"}
+         "contrast", "tray_digits", "TRAY_DIGITS", "TASKBAR", "WHITE", "FAINT_BELOW", "five_hour",
+         "five_hour_window"}
 GREEN, GOLD, RED = (0x16, 0xa3, 0x4a), (0xf5, 0xa6, 0x23), (0xe1, 0x1d, 0x48)
 NAVY = (0x0a, 0x1a, 0x40)
 WHITE = (0xff, 0xff, 0xff)

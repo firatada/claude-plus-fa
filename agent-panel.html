@@ -850,6 +850,7 @@ const api = () => window.pywebview.api;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let state = {sessions: [], limits: {}}, showHidden = false, scrollToAside = false, revealing = false, lastKey = null;
+let usageHid = null;  // whether the usage rows last drawn left out the 5h one; null before the first real state
 // docked at the top (a strip of tabs) or on the right (the column); agent-panel.pyw sets it at load and on a drag
 const onTop = () => document.body.classList.contains("top");
 
@@ -1375,14 +1376,38 @@ function render() {
       $("sect").focus({preventScroll: true});
     }
   }
-  const L = state.limits || {};
-  const usage = [["5h", L.five_hour], ["Week", L.seven_day]].map(([n, v]) => {
+  const L = state.limits || {}, hide5h = !!L.hide5h;  // no 5h row while the limit data carries no five-hour window
+  const usage = [["5h", L.five_hour], ["Week", L.seven_day]].filter(([n]) => n !== "5h" || !hide5h).map(([n, v]) => {
     if (!state.ready) return `<div class="u"><span>${n}</span><span class="bar sk"></span><span></span></div>`;
     const val = v && v.pct != null ? pct(v.pct) + (v.note ? `<span class="rt">  ·  ${esc(v.note)}</span>` : "") : "no figure yet";
     const tipText = v && v.pct != null ? "" : ' data-tip data-full="Claude Code reports it with its next reply"';
     return `<div class="u"><span>${n}</span>${bar(v && v.pct)}<span data-k="u:${n}"${tipText}>${val}</span></div>`;
   }).join("");
-  if ($("usage").dataset.html !== usage) { $("usage").innerHTML = usage; $("usage").dataset.html = usage; }
+  const ub = $("usage");
+  if (ub.dataset.html !== usage) {
+    // the 5h row leaving while the panel is up (the data lost its five-hour window) shrinks out first; coming back
+    // (a window appeared again) it grows in; at once under reduced motion
+    const moving = state.ready && usageHid !== null && usageHid !== hide5h && !still.matches;
+    const dim = onTop() ? "width" : "height", snap = "cubic-bezier(0.23, 1, 0.32, 1)";
+    const gone = moving && hide5h ? ub.querySelector(".u") : null;
+    ub.dataset.html = usage;
+    if (gone) {
+      const from = gone.getBoundingClientRect()[dim] + "px";
+      gone.style.overflow = "hidden";
+      gone.animate([{opacity: 1, [dim]: from}, {opacity: 0, [dim]: "0px"}], {duration: 160, easing: snap})
+        .onfinish = () => { ub.innerHTML = ub.dataset.html; };
+    } else {
+      ub.innerHTML = usage;
+      const back = moving && !hide5h ? ub.querySelector(".u") : null;
+      if (back) {
+        const to = back.getBoundingClientRect()[dim] + "px";
+        back.style.overflow = "hidden";
+        back.animate([{opacity: 0, [dim]: "0px"}, {opacity: 1, [dim]: to}], {duration: 200, easing: snap})
+          .onfinish = () => { back.style.overflow = ""; };
+      }
+    }
+  }
+  if (state.ready) usageHid = hide5h;
   claudeStatus(state.claude);
   if (state.error !== standing) { standing = state.error || null; showNote(); if (standing) announce(standing); }
   if (top && showHidden) {
