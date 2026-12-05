@@ -405,22 +405,34 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   #spend { animation: none; } #spend :is(.amt, .lk):active { transform: none; }
   #spend .amt, #spend .lk { transition: none; } #spend.going { transition: opacity .12s linear; } }
 /* Claude Code's size limits changed (agent-panel-limits.py): the update line's quiet look, never a pulse; one row
-   per change with its source at the row's end, Dismiss where the last sentence ends. Leaving, it fades while its
-   height closes, so what is under it slides up (design.md "What opens, appears, leaves or moves is animated"). */
-#sizes { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
+   per change with its source link at the row's end, every line from one left edge; under them the buttons, which
+   share the card's width, Dismiss at its right edge (design.md "In a narrow card, an action spans the card's width",
+   "A notice's close button sits where its sentence ends"). Leaving, it fades while its height closes, so what is
+   under it slides up (design.md "What opens, appears, leaves or moves is animated"). */
+#sizes { margin: 8px var(--edge) 0; padding: 6px 10px 10px; border-radius: var(--r-ctl); background: var(--panel);
   border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--text); animation: rise .16s var(--ease);
   overflow: hidden; box-shadow: var(--upd-lift, 0 0 transparent); }
 #sizes[hidden] { display: none; }
 #sizes .srow { color: var(--muted); }
 #sizes .srow b { font-weight: 400; color: var(--text); }
+#sizes .srow b.num { white-space: nowrap; }  /* old and new stay on one line */
 #sizes .sact { white-space: nowrap; }
+#sizes .srow + .srow:not(.sdoc) { margin-top: 4px; }
 /* the person's own limits doc (limits_doc): where it differs, a line under the row; Update opens, in place under the
-   notice, the rows Write would change with Write and Cancel; what was written, or why not, stays there until the next
-   press (design.md "A refusal is said where the action was pressed", "No Native Popups") */
-#sizes .sdoc { color: var(--text); padding-left: 10px; }
-#sizes .sconf { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+   notice, the rows Write would change with Write (primary) and Cancel; Write itself says Writing… and then Written
+   (design-forms.md "Save buttons"); what was written, or why not, stays there until the next press (design.md
+   "A refusal is said where the action was pressed", "No Native Popups") */
+#sizes .sdoc { color: var(--text); }
+#sizes .sbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#sizes .sbtns .btn { flex: 1 1 auto; padding: 4px 10px; overflow-wrap: anywhere; }
+#sizes .sbtns.pair .btn { flex-basis: 0; }
+#sizes .btn[aria-disabled="true"] { cursor: default; transform: none; filter: none; }
+#sizes .btn.busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+#sizes .btn.saved, #sizes .btn.saved:hover { background: var(--green-tint); border-color: var(--green); }
+#sizes .sconf { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 #sizes .sconf:empty { display: none; }
-#sizes .sconf ul { margin: 2px 0; padding-left: 14px; }
+#sizes .sconf .srow { color: var(--text); }
 #sizes .sconf .bad { color: var(--red-deep); }
 #sizes .sconf .good { color: var(--text); }
 #sizes.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
@@ -1549,7 +1561,7 @@ const n0 = v => typeof v === "number" ? v.toLocaleString("en-US") : "";
 function sizesRow(r) {
   const was = r.old == null ? "not found" : n0(r.old);
   const now = r.new == null ? (r.why || "not found") : `${n0(r.new)} ${r.unit}`;
-  return `${esc(r.label)}: <b>${esc(was)}${r.old != null && r.new == null ? " " + esc(r.unit) : ""} → ${esc(now)}</b>`;
+  return `${esc(r.label)}: <b${r.new == null ? "" : ' class="num"'}>${esc(was)}${r.old != null && r.new == null ? " " + esc(r.unit) : ""} → ${esc(now)}</b>`;
 }
 // Update <doc>'s confirm, in place under the notice: null, {step: "reading" | "plan" | "writing" | "done", ...}
 let sizesConf = null;
@@ -1557,24 +1569,29 @@ function sizesFit() {
   const el = $("sizes");
   if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--sizesh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }
+function sizesBtn(a, label, full, cls, off) {
+  return `<button type="button" class="btn${cls ? " " + cls : ""}" data-a="${a}"${off ? ' aria-disabled="true"' : ""} data-tip data-full="${esc(full)}">${esc(label)}</button>`;
+}
 function drawConf(focus) {
   const box = document.querySelector("#sizes .sconf"), c = sizesConf;
   if (!box) return;
   const name = esc((state.sizes && state.sizes.doc && state.sizes.doc.name) || "the limits doc");
   if (!c) box.innerHTML = "";
   else if (c.step === "reading") box.innerHTML = `<div role="status">Reading ${name}…</div>`;
-  else if (c.step === "writing") box.innerHTML = `<div role="status">Writing ${name}…</div>`;
+  else if (c.step === "writing") box.innerHTML = `<div role="status">Writing ${name}…</div>` +
+    `<div class="sbtns">${sizesBtn("busy", "Writing…", "Writing the file now", "go busy", true)}</div>`;
   else if (c.step === "done") {
-    box.innerHTML = `<div class="${c.err ? "bad" : "good"}" role="${c.err ? "alert" : "status"}">${esc(c.t)}</div>`;
+    box.innerHTML = `<div class="${c.err ? "bad" : "good"}" role="${c.err ? "alert" : "status"}">${esc(c.t)}</div>` +
+      (c.wrote ? `<div class="sbtns">${sizesBtn("saved", "✓ Written", "These numbers are written", "saved", true)}</div>` : "");
     const d = focus && document.querySelector('#sizes [data-a="dismiss"]');  // the pressed button is gone: the keyboard stays in the notice
     if (d) d.focus();
   }
   else {
     const p = c.plan;
-    box.innerHTML = `<div>Write changes these rows of ${esc(p.name)}${p.checked ? " and its Last checked line" : ""}:</div><ul>` +
-      p.rows.map(r => `<li>${esc(r.label)}: <b>${esc(n0(r.old))} → ${esc(n0(r.new))}${r.unit ? " " + esc(r.unit) : ""}</b></li>`).join("") +
-      `</ul><span class="sact"><button type="button" class="ub" data-a="write" data-tip data-full="${esc("Writes these numbers into " + p.name + ", and nothing else in it")}">Write</button>` +
-      `<span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="cancel" data-tip data-full="Changes nothing">Cancel</button></span>`;
+    box.innerHTML = `<div>Write changes these rows of ${esc(p.name)}${p.checked ? " and its Last checked line" : ""}:</div>` +
+      p.rows.map(r => `<div class="srow">${esc(r.label)}: <b class="num">${esc(n0(r.old))} → ${esc(n0(r.new))}${r.unit ? " " + esc(r.unit) : ""}</b></div>`).join("") +
+      `<div class="sbtns pair">${sizesBtn("write", "Write", "Writes these numbers into " + p.name + ", and nothing else in it", "go")}` +
+      `${sizesBtn("cancel", "Cancel", "Changes nothing")}</div>`;
     if (focus) box.querySelector('[data-a="cancel"]').focus();
   }
   sizesFit();
@@ -1591,26 +1608,26 @@ function drawSizes() {
   if (key === sizesKey) return;  // the same notice: as it stands (shown, or going after Dismiss)
   sizesKey = key; sizesGoing = false;
   el.className = ""; el.style.maxHeight = ""; el.hidden = false;
-  // each action keeps its dot: it follows the row's last word, never alone on a line of its own
-  const dismiss = `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="dismiss" data-tip data-full="Hides this line. It shows again only when a limit changes again">Dismiss</button></span>`;
+  // each source link keeps its dot: it follows the row's last word, never alone on a line of its own
   const lines = u.rows.map(r => sizesRow(r) + (r.url ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="source" data-k="${esc(r.key)}" data-tip data-full="${esc("Opens " + r.where + " in your browser")}">Source</button></span>` : "") +
     (r.doc ? `</div><div class="srow sdoc">${esc(r.doc)}` : ""));
   if (u.budget) {
     const b = u.budget, parts = [];
     if (b.old !== b.new) parts.push(`${n0(b.old)} → ${n0(b.new)} characters`);
     if (b.old_lines !== b.new_lines) parts.push(`${n0(b.old_lines)} → ${n0(b.new_lines)} lines`);
-    lines.push(`The memory.md budget follows: <b>${esc(parts.join(", "))}</b>`);
+    lines.push(`The memory.md budget follows: <b class="num">${esc(parts.join(", "))}</b>`);
   }
-  if (u.doc && u.doc.why) lines.push(`<span class="sdoc">${esc(u.doc.why)}</span>`);
-  const update = u.doc && u.doc.update ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="doc" data-tip data-full="${esc("Shows the rows of " + u.doc.name + " that would change, before anything is written")}">Update ${esc(u.doc.name)}</button></span>` : "";
-  lines[lines.length - 1] += update + dismiss;
+  const why = u.doc && u.doc.why ? `<div class="srow sdoc">${esc(u.doc.why)}</div>` : "";
+  const update = u.doc && u.doc.update ? sizesBtn("doc", "Update " + u.doc.name, "Shows the rows of " + u.doc.name + " that would change, before anything is written") : "";
   el.innerHTML = `<div class="shead" role="status">Claude Code's size limits changed:</div>` +
-    lines.map(l => `<div class="srow">${l}</div>`).join("") + `<div class="sconf"></div>`;
+    lines.map(l => `<div class="srow">${l}</div>`).join("") + why +
+    `<div class="sbtns">${update}${sizesBtn("dismiss", "Dismiss", "Hides this line. It shows again only when a limit changes again")}</div>` +
+    `<div class="sconf"></div>`;
   drawConf(false);
   sizesFit();
 }
 $("sizes").addEventListener("click", e => {
-  const b = e.target.closest(".ub");
+  const b = e.target.closest("button[data-a]");
   if (!b || !state.sizes || sizesGoing) return;
   tipHide();
   if (b.dataset.a === "source") { if (bridged) api().sizes_link(b.dataset.k).then(r => r && say(null, r.t, r.err)); return; }
@@ -1619,7 +1636,7 @@ $("sizes").addEventListener("click", e => {
     const write = b.dataset.a === "write";
     sizesConf = {step: write ? "writing" : "reading"}; drawConf();
     (write ? api().sizes_doc_write() : api().sizes_doc_plan()).then(r => {
-      sizesConf = !write && r && !r.err ? {step: "plan", plan: r} : {step: "done", t: (r && r.t) || "Nothing was changed.", err: !r || r.err};
+      sizesConf = !write && r && !r.err ? {step: "plan", plan: r} : {step: "done", t: (r && r.t) || "Nothing was changed.", err: !r || r.err, wrote: write && !!r && !r.err};
       drawConf(true);
     });
     return;

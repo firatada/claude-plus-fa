@@ -3,7 +3,7 @@
 # window cloaked) with a made-up notice written into its limits.json; nothing is fetched and Claude Code is not read
 # (the watch thread is stubbed). Captures the panel in these states:
 #   notice.png     "Claude Code's size limits changed:" with a changed docs number (Source), Claude Code's own (no
-#                  link), a number no longer found, the memory.md budget line and Dismiss at its end
+#                  link), a number no longer found, the memory.md budget line and the Dismiss button under them
 #   dismissed.png  after Dismiss: the line gone, limits.json without its notice and with its values
 #   settings.png   the settings view, the "Watch Claude Code's Size Limits" row in view
 #   off.png        the switch turned off in the page: the row off, and back on the sessions the line stays away
@@ -18,7 +18,7 @@ inst = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inst)
 
 LOOK = ("JSON.stringify({line: (e => e && !e.hidden ? e.innerText : null)(document.getElementById('sizes')),"
-        " buttons: [...document.querySelectorAll('#sizes .ub')].map(b => [b.textContent, b.dataset.full]),"
+        " buttons: [...document.querySelectorAll('#sizes button')].map(b => [b.textContent, b.dataset.full, b.className]),"
         " row: (r => r && [r.querySelector('.pl').textContent, r.querySelector('.ph').textContent,"
         "  r.querySelector('.sw').getAttribute('aria-checked'), r.querySelector('.sw').dataset.full])"
         "(document.querySelector('.prow[data-key=limits_watch]')), pmsg: document.getElementById('pmsg').textContent})")
@@ -58,7 +58,7 @@ def main():
             inst.capture(panel.hwnd, os.path.join(out, name + ".png"))
             result[name] = json.loads(panel.window.evaluate_js(LOOK))
         shot("notice")
-        panel.window.evaluate_js("document.querySelector('#sizes .ub[data-a=dismiss]').click()")
+        panel.window.evaluate_js("document.querySelector('#sizes [data-a=dismiss]').click()")
         time.sleep(1.0)
         shot("dismissed")
         st = mod.load()

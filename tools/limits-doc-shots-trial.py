@@ -4,7 +4,7 @@
 # nothing is fetched and Claude Code is not read (the watch thread is stubbed). Captures the panel in these states:
 #   notice.png    the notice with "md-limits.md says 25,000; Claude Code now uses 30,000" under the rows and
 #                 "Update md-limits.md" before Dismiss
-#   plan.png      after Update: the rows Write would change, old and new, with Write and Cancel (Cancel focused)
+#   plan.png      after Update: the rows Write would change, old and new, with the Write (primary) and Cancel buttons (Cancel focused)
 #   cancel.png    after Esc: the confirm gone, the notice as it was
 #   written.png   after Update, then Write: what was written, the notice without the doc's lines and without Update
 #   refused.png   a changed number with no row in the doc beside one that differs: the row says so, Update says why
@@ -32,7 +32,11 @@ DOC = """# Claude Code's size limits
 Last checked: 2026-12-01 against Claude Code 2.1.337.
 """
 LOOK = ("JSON.stringify({line: (e => e && !e.hidden ? e.innerText : null)(document.getElementById('sizes')),"
-        " buttons: [...document.querySelectorAll('#sizes .ub')].map(b => [b.textContent, b.dataset.full]),"
+        " buttons: [...document.querySelectorAll('#sizes button')].map(b => [b.textContent, b.dataset.full, b.className]),"
+        " lefts: [...new Set([...document.querySelectorAll('#sizes .shead, #sizes .srow, #sizes .sconf > div:not(.sbtns)')]"
+        "  .flatMap(e => { const r = document.createRange(); r.selectNodeContents(e); const q = [...r.getClientRects()];"
+        "   const m = new Map(); q.forEach(c => { const k = Math.round(c.top / 8); m.set(k, Math.min(m.has(k) ? m.get(k) : 1e9, c.left)); });"
+        "   return [...m.values()].map(Math.round); }))],"
         " focus: (e => e && e.tagName === 'BUTTON' ? e.textContent : e && e.tagName)(document.activeElement),"
         " alert: (e => e && e.textContent)(document.querySelector('#sizes .sconf [role=alert]'))})")
 
@@ -79,7 +83,7 @@ def main():
             result[name] = json.loads(panel.window.evaluate_js(LOOK))
 
         def click(a):
-            panel.window.evaluate_js("document.querySelector('#sizes .ub[data-a=%s]').click()" % a)
+            panel.window.evaluate_js("document.querySelector('#sizes [data-a=%s]').click()" % a)
 
         shot("notice")
         click("doc")
