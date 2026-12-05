@@ -52,6 +52,7 @@ AREA = 'My answer to all %d blocks from "%s" down to here, as a whole:'  # leads
 # ("<message id>#whole"), and its answer goes last of all, after the reply's last quoted line, led by WHOLE_LEAD with
 # the reply named as HEAD names it ("your whole reply of HH:MM", "your whole reply" without a time).
 WHOLE = "whole"
+OLDER = "older whole"  # the whole answer an older reply kept: as WHOLE, but together() leaves it under its own reply
 WHOLE_LEAD = "My answer to %s, as a whole:"
 # A table's body row is a block of its own (asked 2026-12-05, answer-in-place.md): its key's block part is
 # "<table>.<row>" (ROW), rows a to b answered as a whole (a drag over them) "<table>.<a>-<b>" (ROWS). Their answers go
@@ -748,7 +749,7 @@ def answer_block(text, when, answers, head=True):
         a = mine(a)
         if not a:
             continue
-        if n and n[0] == WHOLE:
+        if n and n[0] in (WHOLE, OLDER):
             whole.append(WHOLE_LEAD % name.replace("your reply", "your whole reply", 1) + " " + a)
             continue
         row = n and n[0] in (ROW, ROWS)
@@ -792,22 +793,25 @@ def area_copy(text, answers):
 
 def format_answered_replies(replies):
     """Send to Session's paste and Copy's text. replies: [(text, when, answers)], in the order shown (oldest first).
-    Several replies with an answer among them (the page hands every reply under Latest once one has an answer:
-    toSend()): together(). Else answer_block() of each, a blank line between them (one reply answered; replies sent
-    as they are, each under PLAIN)."""
-    if len(replies) >= 2 and any(mine(a[2]) for r in replies for a in r[2]):
-        return together(replies)
+    Once any has an answer, those without one are left out (asked 2026-12-05); several answered: together(). Else
+    answer_block() of each, a blank line between them (one reply answered; replies sent as they are, each under
+    PLAIN)."""
+    answered = [r for r in replies if any(mine(a[2]) for a in r[2])]
+    if len(answered) >= 2:
+        return together(answered)
+    replies = answered or replies
     return "\n\n".join(b for b in (answer_block(*r) for r in replies) if b)
 
 
 def together(replies):
-    """Several replies answered as one (Latest, asked 2026-12-02): TOGETHER naming how many, then each reply in order
-    under its own PLAIN heading, quoted whole with its answers inside it as answer_block() places them (a reply with
-    none quoted whole); the last reply's whole answer (the footer's box answers the newest) last of all, led by
-    WHOLE_LEAD naming the replies as TOGETHER does. An older reply's whole answer stays after its own quoted lines."""
+    """Several answered replies as one: TOGETHER naming how many and each one's time, then each reply in order under
+    its own PLAIN heading, quoted whole with its answers inside it as answer_block() places them; the newest reply's
+    whole answer (the footer's box answers the newest; it is then the last here) last of all, led by WHOLE_LEAD naming
+    the replies as TOGETHER does. An older reply's whole answer (OLDER) stays after its own quoted lines."""
     whens = [w for _, w, _ in replies]
-    span = whens[0] if whens[0] == whens[-1] else "%s to %s" % (whens[0], whens[-1])
-    name = "your %d replies" % len(replies) + (" of " + span if all(whens) else "")
+    name = "your %d replies" % len(replies)
+    if all(whens):
+        name += " of %s and %s" % (", ".join(whens[:-1]), whens[-1])
     out, last = [TOGETHER % name], []
     for i, (text, when, answers) in enumerate(replies):
         if i == len(replies) - 1:
@@ -816,7 +820,7 @@ def together(replies):
         body = answer_block(text, when, answers, head=False) if answers else ""
         if body:
             out += ["", PLAIN % ("Your reply of " + when if when else "Your reply"), "", body]
-        else:
+        else:  # nothing but the whole answer, which goes last: the reply quoted as it is
             plain = answer_block(text, when, [])
             out += ["", plain] if plain else []
     for a in last:

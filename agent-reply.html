@@ -34,9 +34,11 @@
      Code blocks show open, whatever their length; a click on their head shuts them to one line and opens them again. The passages selected
      in the terminal for the ":N" reply show marked where they stand, led by their ":N"; one that is not in the
      reply text is listed at the bottom. The bar at the bottom counts the answers and selections, and beside Copy and
-     Send to Session holds one more answer box, "Answer the whole reply" (2026-11-29): a note on the whole reply shown,
-     sent last of all after its quoted text ("My answer to your whole reply of HH:MM, as a whole:"); Send to Session pastes
-     into the session's prompt, without Enter, each reply answered, whole, with the answers inside it (agent-reply.py
+     Send All to Session holds one more answer box, "Answer the whole reply" (2026-11-29): a note on the whole reply shown,
+     sent last of all after its quoted text ("My answer to your whole reply of HH:MM, as a whole:"). Send All to Session
+     pastes into the session's prompt, without Enter, each reply answered, whole, with the answers inside it, and leaves
+     out a reply with no answer (with none answered it says so and pastes nothing); each reply's own Send to Session,
+     beside its Pin, pastes that reply alone, as it is when it has no answer (2026-12-05) (agent-reply.py
      answer_text(): the reply quoted with "> ", each answer unquoted after the block it answers, led by "My answer to" and the block's first line);
      Copy puts the same text on the clipboard.
      The window grows with its content; taller than the screen allows, the replies scroll inside. agent-panel.pyw
@@ -168,11 +170,15 @@ body[class*="sizing-"] { user-select: none; }
 .rtop { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 2px; }
 .reply.part .rtop { margin-bottom: 8px; }  /* a framed part shown alone: its frame, drawn 4 px above, clears Pin */
 .when { color: var(--faint); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
-.rpin { margin-left: auto; height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-small);
+.rsend { margin-left: auto; }
+.rsend + .rpin { margin-left: -2px; }  /* the two stand 6 px apart */
+.rsent { color: var(--green); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
+.rsent:empty { display: none; }
+.rpin, .rsend { height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-small);
   background: var(--panel); color: var(--muted); font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
   transition: transform .16s ease-out; }
-.rpin:hover { color: var(--blue); border-color: var(--blue); }
-.rpin:active { transform: scale(.97); }
+.rpin:hover, .rsend:hover { color: var(--blue); border-color: var(--blue); }
+.rpin:active, .rsend:active { transform: scale(.97); }
 .rpin.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 .para { position: relative; padding: 4px 0; border-radius: 6px; overflow-wrap: anywhere; }
 .para.h { font-weight: 600; padding-top: 8px; }
@@ -335,7 +341,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #miss { flex: none; padding: 6px 28px 6px var(--edge); border-top: 1px solid var(--line); color: var(--muted);
   font: 400 12px/18px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
 #miss .qb { height: 16px; font-size: 10px; }
-/* the bottom bar: the count and the outcome line, then the whole reply's answer box beside Copy and Send to Session;
+/* the bottom bar: the count and the outcome line, then the whole reply's answer box beside Copy and Send All to Session;
    the buttons are as tall as the box's first line and stay level with it while the box grows */
 #foot { flex: none; padding: 8px 16px 12px var(--edge); border-top: 1px solid var(--line); }
 #foot .fline { display: flex; align-items: center; gap: 8px; min-height: 16px; margin-bottom: 6px; }
@@ -375,7 +381,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 <div id="foot"><div class="fline"><span id="count"></span><span id="say" role="status"></span></div>
   <div class="frow"><div class="ansrow whole" id="whole" hidden></div>
   <button type="button" class="b" id="copy"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/><path d="M9.5 2.5h-6a1 1 0 0 0-1 1v6"/></svg>Copy</button>
-  <button type="button" class="b primary" id="send"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h9M7.5 3.5L11 7l-3.5 3.5"/></svg>Send to Session</button></div>
+  <button type="button" class="b primary" id="send"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h9M7.5 3.5L11 7l-3.5 3.5"/></svg>Send All to Session</button></div>
 </div>
 <div class="grip" data-edge="r" aria-hidden="true"></div><div class="grip" data-edge="b" aria-hidden="true"></div><div class="grip" data-edge="rb" aria-hidden="true"></div>
 <script>
@@ -851,7 +857,7 @@ function finalPlan(f) {
   return "send";
 }
 
-// Copy and Send to Session take every answer under what is shown, the same ones the bar counts, in the order their
+// Copy and Send All to Session take every answer under what is shown, the same ones the bar counts, in the order their
 // blocks stand: the page's answers, not the boxes in the page (one answered and not drawn open still goes).
 // answers {key: {text}}, sources {key: passage} of the blocks shown, order [key, ...] as they stand, ends {key: the
 // index of the block's last line in its reply} (agent-reply.py puts the answer after that line). Pure, so
@@ -864,16 +870,23 @@ function sendList(answers, sources, order, ends) {
       line: ends && key in ends ? ends[key] : -1}));
 }
 
-// Latest holding several replies is one answer to work on (asked 2026-12-02): once any of them has an answer, every
-// reply shown goes, oldest first, each with its own answers (in list's order) or, with none, as "<message id>#", so
-// agent-reply.py together() quotes them all under one heading. A pin's reply, or Latest with one: the answers alone.
-// list: sendList()'s, reps: the replies shown, latest: Latest is shown. Pure, so tools/test-reply.py runs it in node.
-function withReplies(list, reps, latest) {
-  const bare = r => ({key: r.id + "#", passage: "", text: "", line: -1});
-  if (!list.length) return reps.map(bare);
-  if (!latest || reps.length < 2) return list;
-  const rid = a => a.key.slice(0, a.key.lastIndexOf("#"));
-  return reps.flatMap(r => { const own = list.filter(a => rid(a) === r.id); return own.length ? own : [bare(r)]; });
+// The replies in what Copy and Send to Session hand the panel. A reply with no answer goes only as "<message id>#"
+// (bareReply(): quoted as it is): by its own Send to Session, or by Copy when no reply shown has an answer. Send All
+// to Session takes the answers alone (asked 2026-12-05: a reply with none, quoted whole, was wasted context). Pure, so
+// tools/test-reply.py runs them in node.
+function replyOf(key) { return key.slice(0, key.lastIndexOf("#")); }
+function bareReply(id) { return {key: id + "#", passage: "", text: "", line: -1}; }
+// one reply's own Send to Session. list: sendList()'s
+function oneReply(list, id) {
+  const own = list.filter(a => replyOf(a.key) === id);
+  return own.length ? own : [bareReply(id)];
+}
+// several replies answered go under one heading, where only the newest reply's whole answer (the footer's box) moves
+// to the end and names them all (agent-reply.py together()); the whole answer an older reply kept is marked "older",
+// so it stays under its own reply also when the newest has none and the older one is the last sent. reps: those shown
+function markOlder(list, reps) {
+  const newest = reps.length ? reps[reps.length - 1].id : "";
+  return list.map(a => a.key.endsWith("#whole") && replyOf(a.key) !== newest ? {...a, older: true} : a);
 }
 
 // ---------- drawing ----------
@@ -894,7 +907,7 @@ function draw() {
       (b.rowSrc || []).forEach((s, j) => { sources[`${r.id}#${n}.${j + 1}`] = s; ends[`${r.id}#${n}.${j + 1}`] = b.rowAt[j]; });
     });
     const tip = on ? "Unpins this reply: its chip under the tabs goes" : "Keeps this reply as a chip under the tabs, after newer prompts and restarts";
-    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}</div>`;
+    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rsend">Send to Session</button><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}</div>`;
   }).join("");
   // every block (code blocks and rules too) knows its place in its reply, for the area's Copy (areaMarkdown());
   // the area itself goes: the blocks it touched are not drawn any more
@@ -1035,21 +1048,28 @@ function mark() {
 }
 
 function count() {
-  // the answers under what is shown now are the ones Copy and Send to Session take; those under another chip wait.
-  // Copy and Send to Session are never off (asked 2026-11-25): with no answer they take the replies shown as they are;
-  // "sent" while what they would paste is what the last Send to Session of this session pasted
+  // the answers under what is shown now are the ones Copy and Send All to Session take; those under another chip wait.
+  // No button is ever off: with no answer Copy takes the replies shown as they are, a reply's own Send to Session its
+  // reply, and Send All to Session says there is nothing to send. A reply is marked "sent" while what its own Send to
+  // Session would paste is what was last pasted for it; the bar says it once every answered reply shown is
   const all = Object.entries(answers).filter(([, a]) => filled(a)), s = (S && S.selections || []).length;
   const n = sendList(answers, sources, []).length, other = all.length - n;
   const parts = [n ? `<b>${n} answer${n === 1 ? "" : "s"}</b>` : "No answer yet"];
-  if (S && sentAs[S.sid] && sentAs[S.sid] === sig(toSend())) parts.push("sent");
+  const list = ordered(), answered = [...new Set(list.map(a => replyOf(a.key)))];
+  if (answered.length && answered.every(id => isSent(list, id))) parts.push("sent");
   if (other) parts.push(`${other} more under another chip`);
   if (s) parts.push(`${s} selection${s === 1 ? "" : "s"}`);
   $("count").innerHTML = parts.join(" · ");
-  const k = S && !pinShown() ? shownReplies().length : 1;
-  const what = n ? (k > 1 ? `all ${k} replies shown, with your answers inside them,` : "the reply you answered, with your answers inside it,")
-    : k > 1 ? `the ${k} replies as they are` : "the reply as it is";
-  $("copy").dataset.tip = `Copies ${what} to paste anywhere.`;
-  $("send").dataset.tip = S ? `Pastes ${what} into the prompt of ${S.name}, after what is there. Nothing is sent until you press Enter there.` : "";
+  const k = answered.length, m = S ? shownReplies().length : 0;
+  const what = k > 1 ? `the ${k} replies you answered, with your answers inside them,` : "the reply you answered, with your answers inside it,";
+  $("copy").dataset.tip = `Copies ${k ? what : m > 1 ? `the ${m} replies as they are` : "the reply as it is"} to paste anywhere.`;
+  const where = S ? `into the prompt of ${S.name}, after what is there. Nothing is sent until you press Enter there.` : "";
+  $("send").dataset.tip = !S ? "" : !k ? "No reply has an answer yet, so nothing is pasted." : `Pastes ${what} ${where}`;
+  for (const rep of $("replies").querySelectorAll(".reply")) {
+    const id = rep.dataset.id, has = answered.includes(id);
+    rep.querySelector(".rsent").textContent = isSent(list, id) ? "sent" : "";
+    rep.querySelector(".rsend").dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
+  }
   size();
 }
 
@@ -1221,7 +1241,7 @@ function openAreaBox(key, text, animate, files) {
   grow(t);
   return t;
 }
-// The whole reply answered (asked 2026-11-29): one more answer box, in the bottom bar beside Copy and Send to Session,
+// The whole reply answered (asked 2026-11-29): one more answer box, in the bottom bar beside Copy and Send All to Session,
 // "Answer the whole reply", the same box as every other (keys, quick answers, dictation, pictures and files). It
 // answers the reply shown: a pin's reply when its chip is chosen, else the newest under Latest. Its key is
 // "<message id>#whole"; its answer is kept, counted and sent like the others, last of all for its reply
@@ -2193,7 +2213,7 @@ document.addEventListener("keydown", e => {
 let down = null;
 document.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY, t: e.target}; }, true);
 // a press on a quick answer leaves the keyboard in its box: an empty box left would close before the click came
-document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin")) e.preventDefault(); }, true);
+document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rsend")) e.preventDefault(); }, true);
 function dragged(e) { return !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4; }
 // what a click is on: what was pressed, also when the press made the page move under a still pointer (an empty box
 // left above it closes) and the click lands on what holds both
@@ -2205,6 +2225,8 @@ document.addEventListener("click", e => {
   const tg = clickTarget(e);
   const ap = tg.closest(".apin");
   if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.closest(".ansrow").dataset.for); return; }  // its box keeps the keyboard
+  const sb = tg.closest(".rsend");
+  if (sb) { sendReply(sb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
   const pb = tg.closest(".rpin");
   if (pb) { pinDo(pb.classList.contains("on") ? "unpin" : "pin", pb.closest(".reply").dataset.id); return; }
   const sw = tg.closest("#ask [data-swap]");
@@ -2316,7 +2338,7 @@ function askHide() {
   size();
 }
 
-// ---------- Copy and Send to Session ----------
+// ---------- Copy, Send to Session and Send All to Session ----------
 // an area's answer stands after its last block's own one (its box is last in its frame), and a reply's whole answer
 // after everything in that reply, before the next reply's (so pictures are numbered in reading order)
 function ordered() {
@@ -2327,14 +2349,17 @@ function ordered() {
   }
   return sendList(answers, sources, order, ends);
 }
-// What Copy and Send to Session hand the panel: the answers (ordered()); with none, each reply shown, as it is (a key
-// "<message id>#" with no text: agent-panel.pyw reply_text() quotes that reply whole, no answer inside)
-function toSend() {
-  return S ? withReplies(ordered(), shownReplies(), !pinShown()) : ordered();
+// What Copy hands the panel: the same as Send All to Session (the answered replies, with their answers); with no
+// answer, each reply shown, as it is (a key "<message id>#" with no text: agent-panel.pyw reply_text() quotes that
+// reply whole, no answer inside)
+function toCopy() {
+  const list = ordered();
+  return list.length || !S ? markOlder(list, shownReplies()) : shownReplies().map(r => bareReply(r.id));
 }
 function pinShown() { return !!(view && (S.pins || []).some(p => p.id === view)); }
-const sig = list => list.length ? JSON.stringify(list.map(a => [a.key, a.text, a.files || []])) : "";
-const sentAs = {};  // sid -> sig() of what its last Send to Session pasted (this run only)
+const sig = list => JSON.stringify(list.map(a => [a.key, a.text, a.files || []]));
+const sentAs = {};  // sid -> {reply id: sig() of what was last pasted for it} (this run only)
+function isSent(list, id) { return !!S && !!sentAs[S.sid] && sentAs[S.sid][id] === sig(oneReply(list, id)); }
 let sending = false;
 let sayJob = null;
 function say(t, err) {
@@ -2346,26 +2371,39 @@ function say(t, err) {
 function sayClear() { if ($("say").classList.contains("err")) say(""); }
 document.addEventListener("pointerdown", sayClear, true);
 const NO_REPLY = "There is no reply here yet.";
+const NO_ANSWER = "No reply has an answer yet. Nothing was sent.";
 $("copy").addEventListener("click", () => {
-  const list = toSend();
+  const list = toCopy();
   if (!list.length) { say(NO_REPLY, true); return; }
   api().copy(S.sid, list).then(ok => say(ok ? "Copied" : "Could not copy: another program holds the clipboard. Try again.", !ok));
 });
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
 // terminal took the answers with it); each press pastes the whole text again after what the prompt holds. A press
 // while one is still on its way does nothing (two pastes at once would race for the terminal).
-$("send").addEventListener("click", () => {
-  const sid = S.sid, list = toSend();
-  if (!list.length) { say(NO_REPLY, true); return; }
+function paste(list) {
+  const sid = S.sid;
   if (sending) return;
   sending = true;
   say("Typing into " + S.name + "…");
   api().send(sid, list).then(r => {
     sending = false;
-    if (r && !r.err) sentAs[sid] = sig(list);
+    if (r && !r.err) {
+      const of = sentAs[sid] = sentAs[sid] || {};
+      for (const id of new Set(list.map(a => replyOf(a.key)))) of[id] = sig(list.filter(a => replyOf(a.key) === id));
+    }
     say(r ? r.t : "", !r || r.err);
     count();
   });
+}
+function sendReply(id) {  // a reply's own Send to Session: that reply alone
+  tipHide();
+  paste(oneReply(ordered(), id));
+}
+$("send").addEventListener("click", () => {  // Send All to Session
+  const list = ordered();
+  if (!S || !shownReplies().length) { say(NO_REPLY, true); return; }
+  if (!list.length) { say(NO_ANSWER, true); return; }
+  paste(markOlder(list, shownReplies()));
 });
 
 // ---------- the area: a drag anywhere in the replies draws a rectangle; the blocks it touches copy as markdown ----------

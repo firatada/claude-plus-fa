@@ -32,9 +32,9 @@ We list every Claude Code session on your PC at the right edge of the screen: re
 
 ### Reply window: answer Claude paragraph by paragraph
 
-<img src="docs/img/reply-window.png" alt="The reply window: session tabs on top, Claude's reply with a table and three questions, answers in blue under the first and the third, and at the bottom the Answer the whole reply box beside Copy and Send to Session" width="820">
+<img src="docs/img/reply-window.png" alt="The reply window: session tabs on top, Claude's reply with a table and three questions, answers in blue under the first and the third, and at the bottom the Answer the whole reply box beside Copy and Send All to Session" width="820">
 
-Click a paragraph in Claude's reply and type your answer under it, or use **Answer the whole reply**. **Send to Session** pastes the reply into its terminal with each answer under the passage it answers; press Enter to send it.
+Click a paragraph in Claude's reply and type your answer under it, or use **Answer the whole reply**. **Send All to Session** pastes every reply you answered into its terminal, each answer under the passage it answers; a reply's own **Send to Session** pastes that one alone. Press Enter there to send it.
 
 ### Answer passages from the terminal
 

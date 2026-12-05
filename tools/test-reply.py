@@ -371,31 +371,32 @@ class Sent(unittest.TestCase):
         answers, unknown, _ = qr.parse(PLAN_SENT + "\n\n:2 and this selection is fine", {1, 2, 3})
         self.assertEqual((answers, unknown), ([(2, "and this selection is fine")], []))
 
-    def test_several_replies_go_together_under_one_heading_each_under_its_own(self):
-        # Latest holding several replies is one answer (asked 2026-12-02): every reply the page hands goes, in order,
-        # each under its own heading, an unanswered one quoted whole; one heading line counts them
+    def test_several_answered_replies_go_together_and_one_without_an_answer_is_left_out(self):
+        # asked 2026-12-05: a reply with no answer, quoted whole, was wasted context; the heading names those sent
         text = ar.format_answered_replies([("First reply.\n\nSecond paragraph.", "09:05", [(2, "Second paragraph.", "ok")]),
                                ("Not answered.", "09:10", [(0, "Not answered.", "   ")]),
                                ("Last one.", "09:20", [(0, "Last one.", "fine")])])
-        self.assertEqual(text, 'I read your 3 replies of 09:05 to 09:20 and wrote my answers inside them, each under the '
+        self.assertEqual(text, 'I read your 2 replies of 09:05 and 09:20 and wrote my answers inside them, each under the '
                                'part it is about (each reply is quoted with "> " under its own heading, my answers start '
                                'with "My answer"). Act on my answers; do not repeat your replies. What I did '
                                'not comment on stands as you wrote them; but any question or choice you put to me '
                                'that I did not answer is still open, so ask it again instead of deciding it yourself.\n\n'
                                'Your reply of 09:05, quoted with "> ":\n\n> First reply.\n>\n> Second paragraph.\n\n'
                                'My answer to "Second paragraph.": ok\n\n'
-                               'Your reply of 09:10, quoted with "> ":\n\n> Not answered.\n\n'
                                'Your reply of 09:20, quoted with "> ":\n\n> Last one.\n\nMy answer to "Last one.": fine')
+        self.assertTrue(ar.format_answered_replies([(x, w, [(0, x, "y")]) for x, w in
+                                                    (("A.", "09:05"), ("B.", "09:10"), ("C.", "09:20"))]).startswith(
+            "I read your 3 replies of 09:05, 09:10 and 09:20 and wrote"))
         self.assertEqual(ar.format_answered_replies([("x", "1", [(0, "x", " ")])]), "")
-        # no answer in any: each as it is, as before; a time unknown: the heading names no times
+        # no answer in any (Copy): each as it is, as before; one answered alone: the one-reply sentence
         self.assertEqual(ar.format_answered_replies([("A.", "09:05", []), ("B.", "09:10", [])]),
                          'Your reply of 09:05, quoted with "> ":\n\n> A.\n\nYour reply of 09:10, quoted with "> ":\n\n> B.')
-        self.assertTrue(ar.format_answered_replies([("A.", "", [(0, "A.", "y")]), ("B.", "09:10", [])]).startswith(
+        self.assertEqual(ar.format_answered_replies([("A.", "09:05", [(0, "A.", "y")]), ("B.", "09:10", [])]),
+                         ar.answer_block("A.", "09:05", [(0, "A.", "y")]))
+        self.assertTrue(ar.format_answered_replies([("A.", "", [(0, "A.", "y")]), ("B.", "09:10", [(0, "B.", "z")])]).startswith(
             "I read your 2 replies and wrote my answers inside them"))
 
-    def test_the_bug_two_replies_in_latest_the_first_answered_both_go_in_order(self):
-        # 2026-12-02, the maintainer: several replies under Latest, answers under an earlier one; Send to Session
-        # pasted only the reply he had answered. Now the page hands both, the panel quotes both, oldest first
+    def test_a_reply_with_no_answer_is_left_out_by_the_panel(self):
         P = panel_methods("seen", "reply_text")
         p = P()
         p.reply_mod, p.reply_seen = ar, {}
@@ -403,20 +404,28 @@ class Sent(unittest.TestCase):
         p.seen("s1", "m2", "Done in the background.", None)
         text = p.reply_text("s1", [{"key": "m1#1", "passage": "Shall I build it?", "text": "Yes, build it.", "line": 2},
                                    {"key": "m2#", "passage": "", "text": "", "line": -1}])
-        lines = text.split("\n")
-        self.assertTrue(lines[0].startswith("I read your 2 replies and wrote my answers inside them"), lines[0])
-        self.assertEqual(lines[2:], ['Your reply, quoted with "> ":', "", "> Plan A.", ">", "> Shall I build it?", "",
-                                     'My answer to "Shall I build it?": Yes, build it.', "",
-                                     'Your reply, quoted with "> ":', "", "> Done in the background."])
+        self.assertTrue(text.startswith(ar.HEAD % "your reply"), text)
+        self.assertNotIn("Done in the background.", text)
 
-    def test_the_whole_answer_of_latest_goes_last_of_all_named_as_the_heading_names_them(self):
-        text = ar.format_answered_replies([("One.", "09:05", [(0, "One.", "a1"), (-1, "", "older whole", ar.WHOLE)]),
+    def test_the_whole_answer_of_the_newest_goes_last_of_all_named_as_the_heading_names_them(self):
+        text = ar.format_answered_replies([("One.", "09:05", [(0, "One.", "a1"), (-1, "", "older whole", ar.OLDER)]),
                                            ("Two.", "09:10", [(-1, "", "all of it", ar.WHOLE)])])
-        self.assertTrue(text.startswith(ar.TOGETHER % "your 2 replies of 09:05 to 09:10"), text[:120])
+        self.assertTrue(text.startswith(ar.TOGETHER % "your 2 replies of 09:05 and 09:10"), text[:120])
         self.assertTrue(text.endswith('Your reply of 09:05, quoted with "> ":\n\n> One.\n\nMy answer to "One.": a1\n\n'
                                       'My answer to your whole reply of 09:05, as a whole: older whole\n\n'
                                       'Your reply of 09:10, quoted with "> ":\n\n> Two.\n\n'
-                                      'My answer to your 2 replies of 09:05 to 09:10, as a whole: all of it'), text)
+                                      'My answer to your 2 replies of 09:05 and 09:10, as a whole: all of it'), text)
+
+    def test_an_older_replys_whole_answer_stays_under_it_when_the_newest_is_left_out(self):
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        p.seen("s1", "m1", "One.", None)
+        p.seen("s1", "m2", "Two.", None)
+        text = p.reply_text("s1", [{"key": "m1#0", "passage": "One.", "text": "a1", "line": 0},
+                                   {"key": "m2#whole", "passage": "", "text": "w2", "line": -1, "older": True}])
+        self.assertTrue(text.endswith("> Two.\n\nMy answer to your whole reply, as a whole: w2"), text)
+        self.assertNotIn("your 2 replies, as a whole", text)
 
     def test_a_block_found_by_its_text_when_the_line_does_not_match_and_one_not_found_goes_last(self):
         text = ar.answer_block("A\n\nB\n\nC", "", [(0, "B", "b!"), (9, "Gone", "g!")])
@@ -854,11 +863,10 @@ const ws = {"m1#0": "A", "m2#0": "B", "m1#whole": "", "m2#whole": ""};
 out.wholeSend = sendList(wa, ws, ["m1#0", "m1#whole", "m2#0", "m2#whole"], {"m1#0": 0, "m2#0": 0}).map(a => [a.key, a.passage, a.line]);
 out.wholeCount = sendList(wa, ws, []).length;
 out.wholeKept = Object.keys(keptAnswers({"m1#whole": {}, "old#whole": {}}, {}, new Set(["m1"])));
-// Latest holding several replies is one answer: once one has an answer, every reply shown goes, oldest first
-const R3 = [{id: "m1"}, {id: "m2"}, {id: "m3"}], A1 = [{key: "m1#0", text: "a"}, {key: "m1#whole", text: "w"}];
-out.withReplies = {latest: withReplies(A1, R3, true).map(a => a.key), lastOnly: withReplies([{key: "m3#2", text: "z"}], R3, true).map(a => a.key),
-  none: withReplies([], R3, true).map(a => a.key), pin: withReplies(A1, [{id: "m1"}], false).map(a => a.key),
-  one: withReplies(A1, [{id: "m1"}], true).map(a => a.key)};
+// a reply's own Send to Session, and the older replies' whole answers marked for Send All to Session
+const R3 = [{id: "m1"}, {id: "m2"}, {id: "m3"}], A1 = [{key: "m1#0", text: "a"}, {key: "m1#whole", text: "w"}, {key: "m3#whole", text: "n"}];
+out.perReply = {own: oneReply(A1, "m1").map(a => a.key), bare: oneReply(A1, "m2"),
+  older: markOlder(A1, R3).map(a => !!a.older), alone: markOlder(A1, [{id: "m1"}]).map(a => !!a.older)};
 console.log(JSON.stringify(out));
 """
 
@@ -1005,13 +1013,12 @@ class Markdown(unittest.TestCase):
         self.assertEqual(self.md["wholeSend"], [["m1#0", "A", 0], ["m1#whole", "", -1], ["m2#0", "B", 0], ["m2#whole", "", -1]])
         self.assertEqual(self.md["wholeCount"], 4)  # the one under another chip waits
 
-    def test_latest_hands_every_reply_shown_once_one_is_answered(self):
-        w = self.md["withReplies"]
-        self.assertEqual(w["latest"], ["m1#0", "m1#whole", "m2#", "m3#"])  # the bug: m2 and m3 were left out
-        self.assertEqual(w["lastOnly"], ["m1#", "m2#", "m3#2"])
-        self.assertEqual(w["none"], ["m1#", "m2#", "m3#"])  # no answer: each as it is, as before
-        self.assertEqual(w["pin"], ["m1#0", "m1#whole"])  # a pin's reply: what is shown alone, as before
-        self.assertEqual(w["one"], ["m1#0", "m1#whole"])
+    def test_one_replys_send_takes_it_alone_and_older_whole_answers_are_marked(self):
+        w = self.md["perReply"]
+        self.assertEqual(w["own"], ["m1#0", "m1#whole"])
+        self.assertEqual(w["bare"], [{"key": "m2#", "passage": "", "text": "", "line": -1}])  # no answer: as it is
+        self.assertEqual(w["older"], [False, True, False])
+        self.assertEqual(w["alone"], [False, False, True])
         self.assertEqual(self.md["wholeKept"], ["m1#whole"])
 
     def test_updates_wait_for_a_box_only_while_its_window_has_the_keyboard(self):
@@ -2146,8 +2153,8 @@ class AreaAnswerPage(unittest.TestCase):
     def test_it_comes_back_after_a_redraw(self):
         r = self.o["redrawn"]
         self.assertEqual((r["frame"], r["area"], r["own"], r["count"]),
-                         ([[1, 2, 3, 4]], "Onaylıyorum", "Only this one needs a test.", "2 answers"))
-        # not "sent": the reply that came under Latest now goes with them (2026-12-02), so the text differs
+                         ([[1, 2, 3, 4]], "Onaylıyorum", "Only this one needs a test.", "2 answers · sent"))
+        # still "sent": the unanswered reply that came under Latest is not part of what would be sent
 
     def test_a_drag_inside_reopens_it_and_one_past_it_extends_it(self):
         self.assertEqual(self.o["inside"], ["m1#1-4", "Onaylıyorum", [[1, 2, 3, 4]]])
@@ -3225,10 +3232,12 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     send: document.getElementById("send").disabled, boxes: [...document.querySelectorAll("#replies .ans")].map(b => b.value)});
   const o = {empty: st()};
   document.getElementById("copy").click();
+  await later(30);
   document.getElementById("send").click();
   await later(50);
   o.emptySent = st();
-  o.plain = [T.copies[0][1], T.sends[0][1]];
+  o.none = [T.copies[0][1], (T.sends || []).length, document.getElementById("say").textContent,
+    document.getElementById("say").classList.contains("err")];
   const type = (n, text) => {
     document.querySelectorAll("#replies .para")[n].click();
     const b = document.querySelectorAll("#replies .ans")[n] || document.querySelector(`#replies .ansrow[data-for="m1#${n}"] .ans`);
@@ -3246,7 +3255,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.getElementById("send").click();
   await later(50);
   o.sent2 = st();
-  o.sends = T.sends.slice(1).map(s => s[1].map(a => [a.key, a.text]));
+  o.sends = T.sends.map(s => s[1].map(a => [a.key, a.text]));
   const b = document.querySelector("#replies .ans");
   b.value = "yes, and more";
   b.dispatchEvent(new Event("input", {bubbles: true}));
@@ -3271,11 +3280,11 @@ class SendKeeps(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_never_off_and_with_no_answer_the_reply_goes_as_it_is(self):
+    def test_never_off_with_no_answer_copy_takes_the_reply_and_send_all_says_so(self):
         self.assertEqual(self.o["empty"], {"count": "No answer yet", "copy": False, "send": False, "boxes": []})
-        self.assertEqual(self.o["emptySent"]["count"], "No answer yet · sent")
+        self.assertEqual(self.o["emptySent"]["count"], "No answer yet")
         plain = [{"key": "m1#", "passage": "", "text": "", "line": -1}]
-        self.assertEqual(self.o["plain"], [plain, plain])
+        self.assertEqual(self.o["none"], [plain, 0, "No reply has an answer yet. Nothing was sent.", True])
 
     def test_a_send_keeps_the_answers_and_a_second_press_pastes_them_again(self):
         self.assertEqual(self.o["typed"], {"count": "2 answers", "copy": False, "send": False, "boxes": ["yes", "no"]})
@@ -3287,44 +3296,68 @@ class SendKeeps(unittest.TestCase):
         self.assertEqual(self.o["edited"]["count"], "2 answers")
 
 
-# The bug (2026-12-02): two replies under Latest, an answer in the first; Send to Session took only the answered one.
-# Now Copy and Send to Session hand both, oldest first; the whole reply's answer last; a pin's reply alone.
-LATEST_TEST = r"""<pre id="tout"></pre><script>
+# Send All to Session and each reply's own Send to Session (asked 2026-12-05): three replies under Latest, answers in
+# some; a reply with none is left out of Send All; with none answered nothing is sent and the bar says so.
+SENDALL_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
-  const reps = [{id: "m1", when: "10:01", text: "Plan A.\n\nShall I build it?"}, {id: "m2", when: "10:05", text: "Done in the background."}];
+  const reps = [{id: "m1", when: "10:01", text: "Plan A.\n\nShall I build it?"}, {id: "m2", when: "10:05", text: "Done in the background."},
+    {id: "m3", when: "10:09", text: "Two things left.\n\nWhich first?"}];
   reply.show({sid: "s1", name: "gameclub", replies: reps, answers: {}, selections: [], note: "",
     pins: [{id: "m1", label: "Plan A.", when: "10:01", text: reps[0].text}]});
   await later(50);
-  const o = {tipNone: document.getElementById("copy").dataset.tip};
-  document.querySelectorAll("#replies .reply")[0].querySelectorAll(".para")[1].click();
-  await later(20);
-  document.activeElement.value = "Yes, build it.";
-  document.activeElement.dispatchEvent(new Event("input", {bubbles: true}));
-  document.activeElement.blur();
-  await later(50);
-  o.count = document.getElementById("count").textContent;
-  o.tip = document.getElementById("copy").dataset.tip;
-  document.getElementById("copy").click();
-  document.getElementById("send").click();
-  await later(50);
+  const R = () => [...document.querySelectorAll("#replies .reply")];
+  const marks = () => R().map(r => r.querySelector(".rsent").textContent);
   const keys = l => l.map(a => [a.key, a.text, a.passage, a.line]);
-  o.copied = keys(T.copies[0][1]);
-  o.sent = keys(T.sends[0][1]);
-  const w = document.getElementById("whole").querySelector(".ans");
-  w.focus();
+  const count = () => document.getElementById("count").textContent, said = () => document.getElementById("say").textContent;
+  const press = i => R()[i].querySelector(".rsend").click();
+  const type = async (r, n, text) => {
+    R()[r].querySelectorAll(".para")[n].click();
+    await later(20);
+    document.activeElement.value = text;
+    document.activeElement.dispatchEvent(new Event("input", {bubbles: true}));
+    document.activeElement.blur();
+    await later(50);
+  };
+  const h = R()[0].querySelector(".rtop"), bs = [".rsend", ".rpin"].map(c => h.querySelector(c).getBoundingClientRect());
+  const w = h.querySelector(".when").getBoundingClientRect(), mid = r => Math.round(r.top + r.height / 2);
+  const o = {head: {buttons: R().map(r => [...r.querySelectorAll(".rtop button")].map(b => b.textContent)),
+    foot: document.getElementById("send").textContent, heights: bs.map(r => r.height), mids: [mid(w), ...bs.map(mid)],
+    gap: Math.round(bs[1].left - bs[0].right)}};
+  document.getElementById("send").click();
+  await later(30);
+  o.nothing = {sends: (T.sends || []).length, said: said(), err: document.getElementById("say").classList.contains("err"),
+    tip: document.getElementById("send").dataset.tip};
+  press(1);  // a reply with no answer: its own button sends it as it is
+  await later(30);
+  o.bare = {sent: keys(T.sends[0][1]), marks: marks(), count: count()};
+  await type(0, 1, "Yes, build it.");
+  await type(2, 1, "The first.");
+  const whole = document.getElementById("whole").querySelector(".ans");
+  whole.focus();
   document.execCommand("insertText", false, "Then ship it.");
-  w.blur();
+  whole.blur();
   await later(400);
+  o.typed = {count: count(), tip: document.getElementById("send").dataset.tip, own: R().map(r => r.querySelector(".rsend").dataset.tip), marks: marks()};
+  press(0);  // one answered reply alone
+  await later(30);
+  o.one = {sent: keys(T.sends[1][1]), marks: marks(), count: count(), boxes: [...document.querySelectorAll("#replies .ans")].map(b => b.value),
+    whole: document.getElementById("whole").querySelector(".ans").value};
+  document.getElementById("send").click();
+  await later(30);
+  o.all = {sent: keys(T.sends[2][1]), marks: marks(), count: count()};
   document.getElementById("copy").click();
-  await later(50);
-  o.whole = keys(T.copies[1][1]);
+  await later(30);
+  o.copied = keys(T.copies[0][1]);
+  await type(0, 1, "Yes, build it today.");  // the box is open with the answer: the click focuses it
+  o.edited = {marks: marks(), count: count()};
   showView("m1");
   await later(50);
-  o.pinTip = document.getElementById("copy").dataset.tip;
-  document.getElementById("copy").click();
-  await later(50);
-  o.pin = keys(T.copies[2][1]);
+  o.pin = {marks: marks(), tip: document.getElementById("send").dataset.tip};
+  document.getElementById("send").click();
+  await later(30);
+  o.pin.sent = keys(T.sends[3][1]);
+  o.pin.after = [marks(), count()];
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -3332,13 +3365,13 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
-class LatestTogether(unittest.TestCase):
-    """Latest holding several replies is one answer to work on: Copy and Send to Session take every reply shown."""
+class SendAll(unittest.TestCase):
+    """Send All to Session takes the answered replies; each reply's own Send to Session that reply alone."""
     o = None
 
     @classmethod
     def setUpClass(cls):
-        cls.o = page_run(LATEST_TEST)
+        cls.o = page_run(SENDALL_TEST, budget=6000)
 
     def panel(self):
         P = panel_methods("seen", "reply_text")
@@ -3346,34 +3379,57 @@ class LatestTogether(unittest.TestCase):
         p.reply_mod, p.reply_seen = ar, {}
         p.seen("s1", "m1", "Plan A.\n\nShall I build it?", None)
         p.seen("s1", "m2", "Done in the background.", None)
+        p.seen("s1", "m3", "Two things left.\n\nWhich first?", None)
         return p
+
+    def text(self, sent):
+        return self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in sent])
 
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_send_and_copy_hand_both_replies_in_order(self):
-        both = [["m1#1", "Yes, build it.", "Shall I build it?", 2], ["m2#", "", "", -1]]
-        self.assertEqual((self.o["sent"], self.o["copied"]), (both, both))
-        self.assertEqual(self.o["count"], "1 answer")
-        self.assertEqual(self.o["tip"], "Copies all 2 replies shown, with your answers inside them, to paste anywhere.")
-        self.assertEqual(self.o["tipNone"], "Copies the 2 replies as they are to paste anywhere.")
+    def test_each_replys_head_has_its_own_button_beside_pin(self):
+        h = self.o["head"]
+        self.assertEqual(h["buttons"], [["Send to Session", "Pin"]] * 3)
+        self.assertEqual(h["foot"], "Send All to Session")
+        self.assertEqual((h["heights"], h["gap"]), ([20, 20], 6))
+        self.assertLessEqual(max(h["mids"]) - min(h["mids"]), 1)
 
-    def test_the_sent_text_holds_both_replies_with_the_answer_under_the_first(self):
-        text = self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in self.o["sent"]])
-        self.assertEqual(text, ar.TOGETHER % "your 2 replies" + '\n\nYour reply, quoted with "> ":\n\n> Plan A.\n>\n'
-                         '> Shall I build it?\n\nMy answer to "Shall I build it?": Yes, build it.\n\n'
-                         'Your reply, quoted with "> ":\n\n> Done in the background.')
+    def test_with_nothing_answered_send_all_says_so_and_sends_nothing(self):
+        self.assertEqual(self.o["nothing"], {"sends": 0, "said": "No reply has an answer yet. Nothing was sent.", "err": True,
+                                             "tip": "No reply has an answer yet, so nothing is pasted."})
 
-    def test_the_whole_reply_answer_goes_last_of_all(self):
-        self.assertEqual(self.o["whole"], [["m1#1", "Yes, build it.", "Shall I build it?", 2], ["m2#whole", "Then ship it.", "", -1]])
-        text = self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in self.o["whole"]])
-        self.assertTrue(text.endswith("> Done in the background.\n\nMy answer to your 2 replies, as a whole: Then ship it."), text)
+    def test_a_reply_with_no_answer_goes_alone_as_it_is_by_its_own_button(self):
+        self.assertEqual(self.o["bare"], {"sent": [["m2#", "", "", -1]], "marks": ["", "sent", ""], "count": "No answer yet"})
 
-    def test_a_pins_reply_goes_alone_as_before(self):
-        self.assertEqual(self.o["pin"], [["m1#1", "Yes, build it.", "Shall I build it?", 2]])
-        self.assertEqual(self.o["pinTip"], "Copies the reply you answered, with your answers inside it, to paste anywhere.")
-        text = self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in self.o["pin"]])
-        self.assertTrue(text.startswith(ar.HEAD % "your reply"), text)
+    def test_one_replys_button_sends_it_alone_and_the_others_keep_their_answers(self):
+        one = self.o["one"]
+        self.assertEqual(one["sent"], [["m1#1", "Yes, build it.", "Shall I build it?", 2]])
+        self.assertEqual((one["marks"], one["count"]), (["sent", "sent", ""], "3 answers"))
+        self.assertEqual((one["boxes"], one["whole"]), (["Yes, build it.", "The first."], "Then ship it."))
+        self.assertTrue(self.text(one["sent"]).startswith(ar.HEAD % "your reply"))
+        self.assertNotIn("Which first?", self.text(one["sent"]))
+        self.assertTrue(self.o["typed"]["own"][1].startswith("Pastes this reply alone, as it is, into the prompt of gameclub"))
+
+    def test_send_all_leaves_out_the_reply_with_no_answer_and_marks_those_sent(self):
+        both = [["m1#1", "Yes, build it.", "Shall I build it?", 2], ["m3#1", "The first.", "Which first?", 2],
+                ["m3#whole", "Then ship it.", "", -1]]
+        a = self.o["all"]
+        self.assertEqual((a["sent"], self.o["copied"]), (both, both))
+        self.assertEqual((a["marks"], a["count"]), (["sent", "sent", "sent"], "3 answers · sent"))
+        self.assertTrue(self.o["typed"]["tip"].startswith("Pastes the 2 replies you answered, with your answers inside them,"))
+        text = self.text(a["sent"])
+        self.assertTrue(text.startswith(ar.TOGETHER % "your 2 replies"), text)
+        self.assertNotIn("Done in the background.", text)
+        self.assertTrue(text.endswith("My answer to your 2 replies, as a whole: Then ship it."), text)
+
+    def test_an_edit_drops_sent_from_that_reply_alone(self):
+        self.assertEqual(self.o["edited"], {"marks": ["", "sent", "sent"], "count": "3 answers"})
+
+    def test_a_pins_send_all_takes_what_is_shown(self):
+        p = self.o["pin"]
+        self.assertEqual(p["sent"], [["m1#1", "Yes, build it today.", "Shall I build it?", 2]])
+        self.assertEqual(p["after"], [["sent"], "1 answer · sent · 2 more under another chip"])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
