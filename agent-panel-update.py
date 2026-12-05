@@ -49,6 +49,9 @@ VERSION_FILE = "claude-plus-fa.version"  # the installed copy of the repo's VERS
 # install.py reads this list; the updater reads it from both the installed and the new release's copy (as data).
 MANIFEST = (
     ("glm.cmd", ".local/bin/glm.cmd", "early"),
+    ("cp-worker.cmd", ".local/bin/cp-worker.cmd", "early"),  # the worker command, for cmd and PowerShell
+    ("cp-worker", ".local/bin/cp-worker", "early"),          # the same for Git Bash
+    ("cp-worker.py", ".claude/hooks/cp-worker.py", "early"),
     ("glm-fallback.py", ".claude/hooks/glm-fallback.py", "early"),
     ("context-guard.py", ".claude/hooks/context-guard.py", "early"),
     ("prompt-recall.py", ".claude/hooks/prompt-recall.py", "early"),

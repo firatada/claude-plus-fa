@@ -397,7 +397,7 @@ class Page(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
             html = f.read()
         code = "\n".join(re.search(p, html).group(0) for p in (r"const aside = [^\n]*", r"const usable = [^\n]*"))
-        code += "\n" + html[html.index("const flagsOf = "):html.index("// how long a new session's card stays marked")]
+        code += "\n" + html[html.index("const creditFlags = "):html.index("// how long a new session's card stays marked")]
         sessions = [{"id": "away", "here": False, "away": {"flag": "Google Drive not running"}},
                     {"id": "gone", "here": False, "away": None}, {"id": "ok", "here": True, "away": None},
                     {"id": "hid", "here": False, "away": {"flag": "drive E: not connected"}, "hidden": True}]

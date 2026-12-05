@@ -60,6 +60,33 @@ def record_limits(limits):
         pass
 
 
+def record_credit(sid, limits):
+    """Work on API credit (cp-worker.py): while this session's own status line shows its 5-hour or weekly limit at
+    100 % (Claude Code caps the figure there) with a reset still ahead, the session still gets replies, so it is on
+    extra usage: <session>.credit.json says which limit and when it resets. Removed once the figure is below 100.
+    cp-worker.py's mode() decides from it, and ends the mode by itself when a new window starts."""
+    if not sid or not isinstance(limits, dict):
+        return
+    path = os.path.join(os.path.expanduser("~"), ".claude", "state", "context", sid + ".credit.json")
+    now, hit = time.time(), None
+    for name in ("five_hour", "seven_day"):
+        v = limits.get(name)
+        try:
+            if float(v.get("used_percentage") or 0) >= 100 and float(v["resets_at"]) > now and \
+                    (hit is None or float(v["resets_at"]) > hit[1]):
+                hit = (name, float(v["resets_at"]))  # both used up: the later reset holds the session longer
+        except (AttributeError, TypeError, KeyError, ValueError):
+            continue
+    try:
+        if hit:
+            with open(path, "w") as f:
+                json.dump({"limit": hit[0], "resets_at": hit[1], "at": now}, f)
+        elif os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def columns():
     """Terminal width: Claude Code does not pass it and stdout is a pipe, so ask the console."""
     try:
@@ -104,6 +131,7 @@ parts.append(bar("ctx", ctx))
 
 limits = data.get("rate_limits") or {}
 record_limits(limits)
+record_credit(data.get("session_id"), limits)
 if "five_hour" in limits:
     h = limits["five_hour"]
     parts.append(bar("5h", h.get("used_percentage"), resets(h.get("resets_at"), "%H:%M")))

@@ -7,6 +7,8 @@
 #   quote-reply.py   -> ~/.claude/hooks     (UserPromptSubmit: ": answer" or ":1 answer :3 answer" quotes the selections)
 #   drive-pause.py   -> ~/.claude/hooks     (UserPromptSubmit + Stop, and a scheduled task while drive_pause is on:
 #                                            Google Drive runs only while Claude Code is idle; off by default)
+#   cp-worker.py     -> ~/.claude/hooks     (UserPromptSubmit: work on API credit while a session is on extra usage;
+#                                            also the worker command cp-worker, ~/.local/bin/cp-worker(.cmd))
 #   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
 #                                            characters, with the clean-up order and the memory.md rules; never blocks)
 #   statusline.py    -> ~/.claude           (bottom bar: context, 5-hour and weekly usage, last prompt)
@@ -146,6 +148,8 @@ def register_hook():
     # the Google Drive pause (drive-pause.py): does nothing unless drive_pause is on
     put_hook(settings, "UserPromptSubmit", None, "drive-pause.py", "prompt", timeout=10)
     put_hook(settings, "Stop", None, "drive-pause.py", "stop", timeout=10)
+    # work on API credit (cp-worker.py): an instruction on each prompt while the session is on extra usage
+    put_hook(settings, "UserPromptSubmit", None, "cp-worker.py", "--hook", timeout=10)
     # the memory.md budget; replaces any earlier entry naming memory-budget.py, so a copy registered by hand
     # before this one shipped is not doubled
     put_hook(settings, "PostToolUse", "Edit|Write|MultiEdit|Bash|PowerShell", "memory-budget.py", timeout=10)

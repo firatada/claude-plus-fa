@@ -217,7 +217,7 @@ class Page(unittest.TestCase):
         cut = lambda a, b: html[html.index(a):html.index(b)]
         code = (cut("// hidden by the user, its folder is gone", "// green under 50 %") +
                 cut("const pct = ", "\n// the search hits") +
-                cut('// "on GLM" / "on Codex"', "// Cards are kept and patched") +
+                cut('// "on extra usage · work on API credit"', "// Cards are kept and patched") +
                 cut("const hm = ", "function keptSaid") +
                 cut("// what a screen reader hears for a card", "// Each second the timers move on") +
                 re.search(r"const figureOf = [^\n]*\n", html).group(0))

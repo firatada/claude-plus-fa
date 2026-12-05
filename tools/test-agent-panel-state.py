@@ -146,7 +146,7 @@ class Page(unittest.TestCase):
         cut = lambda a, b: html[html.index(a):html.index(b)]
         code = (cut("// hidden by the user, its folder is gone", "// green under 50 %") +
                 cut("const pct = ", "\n// the search hits") +
-                cut('// "on GLM" / "on Codex"', "// Cards are kept and patched") +
+                cut('// "on extra usage · work on API credit"', "// Cards are kept and patched") +
                 cut("// what a screen reader hears for a card", "// Each second the timers move on"))
         out = subprocess.run(["node", "-e", code + PAGE_TESTS], capture_output=True, encoding="utf-8", check=True)
         cls.r = json.loads(out.stdout)
@@ -334,7 +334,7 @@ class HeadlessShown(unittest.TestCase):
         ns = pyw_functions("shown", "headless_hours", "cache_view", "cache_stage", "cache_warning_on", "CACHE_LEAD", "keepalive_on", "stretch_rec",
                            "cache_base", "keepalive_fits", "KEEPALIVE_MAX", "KEEPALIVE_MIN_TOKENS",
                            cls_methods=("state",))
-        ns.update(HEADLESS_HOURS=24, local=lambda k: None, read_limits=lambda: {}, where_of=lambda s: s["cwd"],
+        ns.update(HEADLESS_HOURS=24, local=lambda k: None, read_limits=lambda: {}, credit_view=lambda ss, now: {}, where_of=lambda s: s["cwd"],
                   folder_exists=lambda s: s["cwd"] != "C:/gone", away_of=lambda s: None, keep_offer=lambda s: None, ago=lambda t: "", lasted=lambda t: "",
                   user32=type("U", (), {"GetDoubleClickTime": staticmethod(lambda: 500)}))
         ns["time"] = type("T", (), {"time": staticmethod(lambda: self.NOW), "strftime": time.strftime,

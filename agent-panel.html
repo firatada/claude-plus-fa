@@ -923,10 +923,18 @@ function hit(t, q) {
   return out + esc(t.slice(i));
 }
 
-// "on GLM" / "on Codex": the limit fallback moved it there and it is not back on Claude yet (Back to Claude in its menu)
-const flagsOf = s => (s.via ? ["on " + s.via] : []).concat(s.hidden ? ["hidden"] : [], s.headless ? ["headless"] : [],
+// "on extra usage · work on API credit": its limit is used up and it still works, so its turns are paid from extra
+// usage and Claude there sends the work to a worker on the API credit (cp-worker.py; "work on API credit" left out
+// when no API key is found). "on GLM" / "on Codex": the limit fallback moved it there and it is not back on Claude yet
+// (Back to Claude in its menu)
+const creditFlags = c => c ? ["on extra usage"].concat(c.ready ? ["work on API credit"] : []) : [];
+const flagsOf = s => creditFlags(s.credit).concat(s.via ? ["on " + s.via] : [], s.hidden ? ["hidden"] : [], s.headless ? ["headless"] : [],
                                                          s.here ? [] : [s.away ? s.away.flag : "folder deleted"],
                                                          s.failed ? ["did not start"] : []).join(" · ");
+// the flags' tooltip while the session is in that mode: what it means and when it ends
+const creditSaid = c => `Its ${c.limit} limit is used up until ${c.until}, so this session runs on extra usage. ` +
+  (c.ready ? "Claude here keeps its own turns short and has a worker on the API credit do the work (cp-worker)."
+           : `No API key was found in ${c.keyFile}, so the work is not sent to the API credit.`);
 // how long a new session's card stays marked, and how long a failed one stays before it goes (it says why under it)
 const FRESH_MS = 6000, FAILED_MS = 6000;
 const fresh = s => !!s.born && Date.now() - s.born < FRESH_MS;
@@ -985,6 +993,8 @@ function fill(el, s, q) {
     pc.dataset.k = "ctx:" + s.id;
   }
   if (fl.textContent !== flags) fl.textContent = flags;
+  if (s.credit) { fl.dataset.tip = ""; fl.dataset.full = creditSaid(s.credit); }
+  else if ("tip" in fl.dataset) { delete fl.dataset.tip; delete fl.dataset.full; }
   const cw = el.querySelector(".cw"), c = s.cache;
   cw.hidden = !c;
   if (c) {

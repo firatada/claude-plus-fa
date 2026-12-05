@@ -280,7 +280,7 @@ def settings_rows():
     found, on = drive_found(mod), local("drive_pause") is True
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
     minutes = idle_minutes(default)
-    warn, keep, trust = cache_warning_on(), keepalive_on(), trust_on()
+    warn, keep, trust, credit = cache_warning_on(), keepalive_on(), trust_on(), credit_on()
     return [
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
@@ -312,6 +312,13 @@ def settings_rows():
          "value": trust, "blocked": None, "why": None,
          "tip": "Turns it off. No folder is marked any more; folders already marked stay trusted." if trust else
                 "Turns it on. The next session Field Agents opens marks its folder as trusted."},
+        {"key": "work_on_api_credit", "kind": "switch", "label": "Work on API Credit When the Limit Is Used Up",
+         "hint": "When a session's 5-hour or weekly limit is used up and the session runs on extra usage, Claude there "
+                 "keeps its own turns short and has a worker on the API credit do the work (cp-worker). It ends by itself "
+                 "when the limit resets.",
+         "value": credit, "blocked": None, "why": None,
+         "tip": "Turns it off. Sessions on extra usage do all the work there; no card flag." if credit else
+                "Turns it on. A session on extra usage sends its work to the API credit."},
     ]
 
 
@@ -390,6 +397,14 @@ def set_setting(key, value):
         else:
             out = ok("On. Each folder Field Agents opens a session in is marked as trusted." if value else
                      "Off. No folder is marked any more; folders already marked stay trusted.")
+    elif key == "work_on_api_credit":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            out = ok("On. A session on extra usage sends its work to the API credit." if value else
+                     "Off. Sessions on extra usage do all the work there.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -625,6 +640,51 @@ def load_restore(now=None):
 
 
 TERMS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-terminals.py")
+CP_WORKER = (os.path.join(os.path.dirname(os.path.abspath(__file__)), "cp-worker.py"),  # run from the repo
+             os.path.join(CLAUDE, "hooks", "cp-worker.py"))                             # installed
+_credit = []  # cp-worker.py loaded once: [module or None]
+
+
+def credit_py():
+    """cp-worker.py as a module (work on API credit: its mode() and setting), loaded once; None if it is missing."""
+    if not _credit:
+        script, mod = next((f for f in CP_WORKER if os.path.exists(f)), None), None
+        if script:
+            try:
+                spec = importlib.util.spec_from_file_location("cp_worker", script)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            except Exception:
+                mod = None
+        _credit.append(mod)
+    return _credit[0]
+
+
+def credit_on():
+    """Work on API credit: "work_on_api_credit" in claude-plus.local.json, on unless set to false (the settings
+    view's switch)."""
+    return local("work_on_api_credit") is not False
+
+
+def credit_view(sessions, now):
+    """{session id: what its card says} for every open session in the work on API credit mode (cp-worker.py
+    mode(): its limit used up, the session still working on extra usage): the limit's name, when it resets, whether
+    the worker's API key is there and the key file's path (never the key). The key is looked for only when a session
+    is in the mode."""
+    mod = credit_py()
+    if not mod or not credit_on():
+        return {}
+    found = {}
+    for s in sessions:
+        if s["status"] and not s.get("headless"):
+            m = mod.mode(s["id"], now)
+            if m:
+                found[s["id"]] = m
+    if not found:
+        return {}
+    ready, path = mod.key_found()
+    return {sid: {"limit": mod.LIMIT_NAMES.get(m["limit"], m["limit"]), "until": mod.until_text(m), "ready": ready,
+                  "keyFile": path} for sid, m in found.items()}
 TRUST_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-trust.py")
 
 
@@ -8606,6 +8666,7 @@ class Panel:
 
     def state(self):
         lim, now, hours = read_limits(), time.time(), headless_hours()
+        credit = credit_view(self.sessions, now)
         turns, seen, warn, keep = {}, {}, cache_warning_on(), keepalive_on()
 
         def usage(v, fmt):
@@ -8628,6 +8689,7 @@ class Panel:
                              if warn or keep else None,
                              "via": (self.returns.get(s["id"]) or {}).get("via"),
                              "viaOpen": bool((self.returns.get(s["id"]) or {}).get("open")),
+                             "credit": credit.get(s["id"]),
                              "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])],
                              "agents": [{"name": a["name"], "since": int(a["since"] * 1000)}
                                         for a in s.get("agents", [])] if s["status"] else [],
