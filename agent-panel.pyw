@@ -5823,6 +5823,7 @@ class Panel:
         self.head_h = 0  # logical pixels: the reply window's head as its page measured it (ReplyApi.size)
         self.reply_want = reply_wanted()  # [width, height] the user sized it to, None for a side never sized
         self.reply_sizing, self.size_queued = None, False
+        self.size_left = None  # screen px: the reply window's left edge, held while a dragged pair is sized (keep_left())
         self.reply_key, self.head_key, self.reply_box, self.reply_now = None, None, None, None
         self.reply = None
         if self.reply_mod:
@@ -5958,8 +5959,10 @@ class Panel:
                         self.update_strip()  # a row of the strip follows the head's height
                     elif ev == "reply-size":
                         self.size_queued = False
+                        self.keep_left()
                         self.update_strip()  # the reply window at its new size, a full row of the strip as wide
                     elif ev.startswith("reply-sized:"):
+                        self.keep_left()
                         self.update_strip()
                         self.reply_size_save(ev[12:])
                     elif ev == "reply-state":
@@ -8128,13 +8131,19 @@ class Panel:
         head when its tabs wrap or its pin chips come and go. Without one, SHOT_H."""
         return max(SHOT_MIN, self.head_h - 2 * SHOT_PAD) if head and self.head_h else SHOT_H
 
-    def strip_rect(self, n, head=False, anchor=None):
+    def strip_rect(self, n, head=False, anchor=None, paired=None):
         """Screen pixels (x, y, w, h) of a strip of n screenshots (None with none), how many columns they take, and the
         zoom both pages are drawn at (band_fit(): 1 unless the room is too short for them). It grows left from its
         top-right corner (anchor, else strip_anchor()) and wraps into rows below. With head (a session is open) the
-        reply window stands flush with the screen's left edge, its top on the strip's: self.reply_box = (x, y, w,
-        zoom) in screen pixels (None without a head or room), laid out by band_layout(). Only asked while the panel
-        shows: the strip is hidden with it. Sized for the scale of the display its corner is on."""
+        reply window's top is on the strip's: self.reply_box = (x, y, w, zoom) in screen pixels (None without a head
+        or room), laid out by band_layout(). At its first place it stands flush with the screen's left edge; once
+        dragged (paired: by default when the place is the user's) SHOT_GAP left of the strip, so the pair moves as
+        one. Both stay in the work area: the strip whole, the reply window at least its head above REPLY_BELOW, the
+        strip's top then raised to the reply window's, so a drop past the bottom edge never leaves the head under
+        the taskbar or off the screen (2026-12-06). Only asked while the panel shows: the strip is hidden with it.
+        Sized for the scale of the display its corner is on."""
+        if paired is None:
+            paired = anchor is None and bool(self.strip_at)
         right, top, wa = anchor or self.strip_anchor()
         s = self.scale((right - 1, top, 1, 1))
         zoom, room = band_fit((right - wa.left) / s, n, head, self.reply_want[0])  # logical px to the left edge
@@ -8149,7 +8158,15 @@ class Panel:
             rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(y, wb.bottom - h)), w, h)
         self.reply_box = None  # (anchor: the reply window's box at that corner, for home_rects())
         if head and rw > 0:
-            self.reply_box = (wa.left, rect[1] if rect else max(wa.top, top), int(math.ceil(rw * s)), zoom)
+            w = int(math.ceil(rw * s))
+            low = wa.bottom - int(math.ceil((REPLY_BELOW + max(self.head_h or 0, 40)) * s))  # its head shows whole
+            y = max(wa.top, min(rect[1] if rect else top, low))
+            x = wa.left
+            if rect:
+                rect = (rect[0], y, rect[2], rect[3])  # never lower than it was: still wholly in the work area
+                if paired:
+                    x = max(wa.left, rect[0] - int(round(SHOT_GAP * s)) - w)
+            self.reply_box = (x, y, w, zoom)
         return rect, cols, zoom
 
     def update_strip(self):
@@ -8557,6 +8574,7 @@ class Panel:
         t = self.reply_sizing
         if (t and t.is_alive()) or not self.reply_now:
             return
+        self.size_left = self.reply_now[0] if self.strip_at else None
         self.reply_sizing = threading.Thread(target=self.reply_sizing_follow, args=(edge, self.reply_now), daemon=True)
         self.reply_sizing.start()
 
@@ -8564,7 +8582,8 @@ class Panel:
         """While the button is held: the dragged side follows the pointer (resized(): REPLY_MIN_W, REPLY_MIN_H kept);
         the poll loop places the reply window and lays the strip out again on each change ("reply-size"), so a full
         row of the strip stays as wide. The left edge and the top stay where they are: the window stands flush with
-        the screen's left edge, and moves with the strip by its head. Let go, the size it shows is kept."""
+        the screen's left edge at the first place, else hangs from the strip (keep_left()), and moves with the strip by
+        its head. Let go, the size it shows is kept."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
         s = self.scale(start) * self.zooms.get("reply", 1.0)  # the page's own px, as its width and height are kept
         w0, h0 = start[2] / s, start[3] / s
@@ -8585,6 +8604,30 @@ class Panel:
                 time.sleep(0.01)
         self.events.put("reply-sized:" + edge)
 
+    def keep_left(self):
+        """While a dragged pair is sized (size_left set by reply_resize() or reply_unsize()): the strip's corner moves
+        so the reply window's left edge stays where it was, its right edge following the pointer and the strip
+        SHOT_GAP right of it (strip_rect() hangs the reply window from the strip once dragged; without this its right
+        edge would run against the pointer). Kept in claude-plus.local.json once the sizing has ended."""
+        x0 = self.size_left
+        if x0 is None or not self.strip_at:
+            self.size_left = None
+            return
+        keep = self.reply_box
+        for _ in range(3):  # the strip's width can follow the reply window's (a full row): settles in two
+            self.strip_rect(len(self.strip_items), True)
+            box = self.reply_box
+            if not box or box[0] == x0:
+                break
+            self.strip_at = (self.strip_at[0] + x0 - box[0], self.strip_at[1])
+        self.reply_box = keep
+        if not (self.reply_sizing and self.reply_sizing.is_alive()):
+            self.size_left = None
+            try:
+                save_local("shot_strip_at", list(self.strip_at))
+            except OSError:
+                pass
+
     def reply_size_save(self, edge):
         """After a resize: the size the window shows (the screen may have held it narrower or shorter than dragged) is
         kept in claude-plus.local.json, for the sides dragged, and used from then on."""
@@ -8602,6 +8645,8 @@ class Panel:
 
     def reply_unsize(self, edge):
         """A double click on an edge: the sides it sizes forget the user's size (width REPLY_W, height the content's)."""
+        if self.reply_now and self.strip_at:
+            self.size_left = self.reply_now[0]
         for side, key, i in (("r", "reply_width", 0), ("b", "reply_height", 1)):
             if side in edge:
                 self.reply_want[i] = None
@@ -8853,6 +8898,8 @@ class Panel:
         reply = self.reply_hwnd if self.reply_hwnd and user32.IsWindowVisible(self.reply_hwnd) else None
         if reply:
             user32.GetWindowRect(self.reply_hwnd, ctypes.byref(rr))
+            if not strip:
+                top = rr.top  # where it shows, which may be above a place saved lower (strip_rect() keeps it up)
         dx = dy = 0
         held = True
         while held:
@@ -8883,7 +8930,16 @@ class Panel:
                                  (reply and self.reply_hwnd, rr.left + dx, rr.top + dy, homes.get("reply"))])
                 self.strip_at = None
             else:
+                # where they settle: in the work area, the pair SHOT_GAP apart (strip_rect()); they glide there from
+                # the drop, and that place is the one kept, so the next drag starts from what shows
                 self.strip_at = (right + dx, top + dy)
+                to = self.home_rects(bool(strip), bool(reply), self.strip_anchor(), True)
+                self.glide_home([(strip, r.left + dx, r.top + dy, to.get("strip")),
+                                 (reply and self.reply_hwnd, rr.left + dx, rr.top + dy, to.get("reply"))])
+                if to.get("strip"):
+                    self.strip_at = (to["strip"][0] + to["strip"][2], to["strip"][1])
+                elif to.get("reply"):
+                    self.strip_at = (self.strip_at[0], to["reply"][1])
             try:
                 save_local("shot_strip_at", list(self.strip_at) if self.strip_at else None)
             except OSError:
@@ -8891,12 +8947,14 @@ class Panel:
             self.strip_seen = -1  # the poll loop places it again: pulled back onto the screen if it was let go off it
             self.reply_now = None  # ... and the reply window beside it
 
-    def home_rects(self, strip, reply):
+    def home_rects(self, strip, reply, anchor=None, paired=False):
         """{"strip": (x, y, w, h), "reply": (x, y, w, h)} in screen pixels: where the strip (when strip) and the reply
-        window (when reply) stand at their first place, at the sizes they would have there."""
+        window (when reply) stand at their first place, or at anchor (paired: as a dragged pair), at the sizes they
+        would have there."""
         keep = self.reply_box
         try:
-            rect, _, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply, self.strip_anchor(home=True))
+            rect, _, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply,
+                                         anchor or self.strip_anchor(home=True), paired)
             box = self.reply_box
         finally:
             self.reply_box = keep
@@ -8918,8 +8976,9 @@ class Panel:
 
     def glide_home(self, moves):
         """moves: [(hwnd, x, y, rect)]: each window glides from x, y to its rect's corner in 160 ms, easing out (as
-        the column to its dock); at once when Windows animations are off. The poll loop then places it exactly."""
-        moves = [m for m in moves if m[0] and m[3]]
+        the column to its dock); at once when Windows animations are off. A window already there stays put. The
+        poll loop then places it exactly."""
+        moves = [m for m in moves if m[0] and m[3] and (m[1], m[2]) != tuple(m[3][:2])]
         steps = 8 if animations_on() else 0
         for i in range(1, steps + 1):
             t = 1 - (1 - i / steps) ** 3
