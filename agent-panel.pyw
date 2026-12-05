@@ -697,6 +697,13 @@ def limits_on():
     return local("limits_watch") is not False
 
 
+def limits_doc():
+    """The person's own limits doc ("limits_doc" in claude-plus.local.json: a path, ~ allowed), or None: then the notice
+    makes no comparison and offers no Update (agent-panel-limits.py doc_view())."""
+    v = local("limits_doc")
+    return os.path.expanduser(v.strip()) if isinstance(v, str) and v.strip() else None
+
+
 def limits_log(*a):
     append_log(LIMITS_LOG, *a)
 
@@ -4903,6 +4910,18 @@ class Api:
     def sizes_dismiss(self):
         self._p.sizes_dismiss()
 
+    def sizes_doc_plan(self):
+        try:
+            return self._p.sizes_doc_plan()
+        except Exception:
+            return err("Could not read the limits doc.")
+
+    def sizes_doc_write(self):
+        try:
+            return self._p.sizes_doc_write()
+        except Exception:
+            return err("Could not write the limits doc. Nothing was changed.")
+
     def sizes_link(self, key):
         # a size limit's source page in the browser (only the pages agent-panel-limits.py names)
         try:
@@ -7370,6 +7389,13 @@ class Panel:
                             mod.save(new)
                         limits_log("checked; failed: %s; notice: %s" % (", ".join(new.get("failed") or []) or "none",
                                                                         ", ".join(sorted((new.get("notice") or {}).get("changes") or {})) or "none"))
+                        doc = limits_doc()
+                        if doc and not new.get("notice") and not new.get("failed"):
+                            # nothing new and nothing waiting: only the doc's Last checked line, silently
+                            done = mod.doc_touch(doc, time.strftime("%Y-%m-%d", time.localtime(now)),
+                                                 (new.get("cc") or {}).get("version"))
+                            if done:
+                                limits_log(done)
                         self.push()
                 except Exception as e:
                     limits_log("check failed:", repr(e)[:300])
@@ -7381,7 +7407,8 @@ class Panel:
         if not mod or not limits_on():
             return None
         try:
-            return mod.notice_view(mod.load())
+            st = mod.load()
+            return mod.doc_view(mod.notice_view(st), st, limits_doc())
         except Exception:
             return None
 
@@ -7397,6 +7424,33 @@ class Panel:
             except OSError as e:
                 limits_log("could not save limits.json:", repr(e))
         self.push()
+
+    def sizes_doc_plan(self):
+        """Update <doc>: the rows Write would change ({"name", "rows": [{label, unit, old, new}]}), or err() with why
+        nothing may be written (no table, a row missing or twice, already up to date)."""
+        mod, doc = self.lim_mod, limits_doc()
+        if not mod or not doc:
+            return err("No limits doc is set.")
+        with self.lim_lock:
+            plan = mod.doc_plan(doc, ((mod.load().get("notice") or {}).get("changes") or {}))
+        if plan["why"]:
+            return err(plan["why"])
+        return dict(ok(""), name=plan["name"], checked=plan["checked"],
+                  rows=[{k: r[k] for k in ("label", "unit", "old", "new")} for r in plan["rows"]])
+
+    def sizes_doc_write(self):
+        """Write: the doc's Value cells and its Last checked line rewritten from the file as it is now, the one file
+        committed when its repo is clean; ok() or err() with what was written or why not."""
+        mod, doc = self.lim_mod, limits_doc()
+        if not mod or not doc:
+            return err("No limits doc is set.")
+        with self.lim_lock:
+            st = mod.load()
+            got = mod.doc_write(doc, ((st.get("notice") or {}).get("changes") or {}), time.strftime("%Y-%m-%d"),
+                                (st.get("cc") or {}).get("version"))
+        limits_log(got["t"])
+        self.push()
+        return ok(got["t"]) if got["ok"] else err(got["t"])
 
     def sizes_link(self, key):
         """A row's source page in the default browser; None when handed on, else err() for the panel's line."""

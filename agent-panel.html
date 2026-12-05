@@ -397,6 +397,15 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 #sizes .srow { color: var(--muted); }
 #sizes .srow b { font-weight: 400; color: var(--text); }
 #sizes .sact { white-space: nowrap; }
+/* the person's own limits doc (limits_doc): where it differs, a line under the row; Update opens, in place under the
+   notice, the rows Write would change with Write and Cancel; what was written, or why not, stays there until the next
+   press (design.md "A refusal is said where the action was pressed", "No Native Popups") */
+#sizes .sdoc { color: var(--text); padding-left: 10px; }
+#sizes .sconf { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+#sizes .sconf:empty { display: none; }
+#sizes .sconf ul { margin: 2px 0; padding-left: 14px; }
+#sizes .sconf .bad { color: var(--red-deep); }
+#sizes .sconf .good { color: var(--text); }
 #sizes.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
   transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
 @media (prefers-reduced-motion: reduce) { #sizes { animation: none; } #sizes.going { transition: opacity .12s linear; } }
@@ -1525,9 +1534,38 @@ function sizesRow(r) {
   const now = r.new == null ? (r.why || "not found") : `${n0(r.new)} ${r.unit}`;
   return `${esc(r.label)}: <b>${esc(was)}${r.old != null && r.new == null ? " " + esc(r.unit) : ""} → ${esc(now)}</b>`;
 }
+// Update <doc>'s confirm, in place under the notice: null, {step: "reading" | "plan" | "writing" | "done", ...}
+let sizesConf = null;
+function sizesFit() {
+  const el = $("sizes");
+  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--sizesh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+}
+function drawConf(focus) {
+  const box = document.querySelector("#sizes .sconf"), c = sizesConf;
+  if (!box) return;
+  const name = esc((state.sizes && state.sizes.doc && state.sizes.doc.name) || "the limits doc");
+  if (!c) box.innerHTML = "";
+  else if (c.step === "reading") box.innerHTML = `<div role="status">Reading ${name}…</div>`;
+  else if (c.step === "writing") box.innerHTML = `<div role="status">Writing ${name}…</div>`;
+  else if (c.step === "done") {
+    box.innerHTML = `<div class="${c.err ? "bad" : "good"}" role="${c.err ? "alert" : "status"}">${esc(c.t)}</div>`;
+    const d = focus && document.querySelector('#sizes [data-a="dismiss"]');  // the pressed button is gone: the keyboard stays in the notice
+    if (d) d.focus();
+  }
+  else {
+    const p = c.plan;
+    box.innerHTML = `<div>Write changes these rows of ${esc(p.name)}${p.checked ? " and its Last checked line" : ""}:</div><ul>` +
+      p.rows.map(r => `<li>${esc(r.label)}: <b>${esc(n0(r.old))} → ${esc(n0(r.new))}${r.unit ? " " + esc(r.unit) : ""}</b></li>`).join("") +
+      `</ul><span class="sact"><button type="button" class="ub" data-a="write" data-tip data-full="${esc("Writes these numbers into " + p.name + ", and nothing else in it")}">Write</button>` +
+      `<span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="cancel" data-tip data-full="Changes nothing">Cancel</button></span>`;
+    if (focus) box.querySelector('[data-a="cancel"]').focus();
+  }
+  sizesFit();
+}
 function drawSizes() {
   const u = state.sizes, el = $("sizes");
   if (!u || !u.rows || !u.rows.length) {
+    sizesConf = null;
     el.hidden = true; el.className = ""; el.style.maxHeight = ""; sizesKey = ""; sizesGoing = false;
     document.body.style.removeProperty("--sizesh");
     return;
@@ -1538,24 +1576,40 @@ function drawSizes() {
   el.className = ""; el.style.maxHeight = ""; el.hidden = false;
   // each action keeps its dot: it follows the row's last word, never alone on a line of its own
   const dismiss = `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="dismiss" data-tip data-full="Hides this line. It shows again only when a limit changes again">Dismiss</button></span>`;
-  const lines = u.rows.map(r => sizesRow(r) + (r.url ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="source" data-k="${esc(r.key)}" data-tip data-full="${esc("Opens " + r.where + " in your browser")}">Source</button></span>` : ""));
+  const lines = u.rows.map(r => sizesRow(r) + (r.url ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="source" data-k="${esc(r.key)}" data-tip data-full="${esc("Opens " + r.where + " in your browser")}">Source</button></span>` : "") +
+    (r.doc ? `</div><div class="srow sdoc">${esc(r.doc)}` : ""));
   if (u.budget) {
     const b = u.budget, parts = [];
     if (b.old !== b.new) parts.push(`${n0(b.old)} → ${n0(b.new)} characters`);
     if (b.old_lines !== b.new_lines) parts.push(`${n0(b.old_lines)} → ${n0(b.new_lines)} lines`);
     lines.push(`The memory.md budget follows: <b>${esc(parts.join(", "))}</b>`);
   }
-  lines[lines.length - 1] += dismiss;
+  if (u.doc && u.doc.why) lines.push(`<span class="sdoc">${esc(u.doc.why)}</span>`);
+  const update = u.doc && u.doc.update ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="doc" data-tip data-full="${esc("Shows the rows of " + u.doc.name + " that would change, before anything is written")}">Update ${esc(u.doc.name)}</button></span>` : "";
+  lines[lines.length - 1] += update + dismiss;
   el.innerHTML = `<div class="shead" role="status">Claude Code's size limits changed:</div>` +
-    lines.map(l => `<div class="srow">${l}</div>`).join("");
-  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--sizesh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+    lines.map(l => `<div class="srow">${l}</div>`).join("") + `<div class="sconf"></div>`;
+  drawConf(false);
+  sizesFit();
 }
 $("sizes").addEventListener("click", e => {
   const b = e.target.closest(".ub");
   if (!b || !state.sizes || sizesGoing) return;
   tipHide();
   if (b.dataset.a === "source") { if (bridged) api().sizes_link(b.dataset.k).then(r => r && say(null, r.t, r.err)); return; }
+  if (b.dataset.a === "doc" || b.dataset.a === "write") {
+    if (!bridged || (sizesConf && (sizesConf.step === "reading" || sizesConf.step === "writing"))) return;
+    const write = b.dataset.a === "write";
+    sizesConf = {step: write ? "writing" : "reading"}; drawConf();
+    (write ? api().sizes_doc_write() : api().sizes_doc_plan()).then(r => {
+      sizesConf = !write && r && !r.err ? {step: "plan", plan: r} : {step: "done", t: (r && r.t) || "Nothing was changed.", err: !r || r.err};
+      drawConf(true);
+    });
+    return;
+  }
+  if (b.dataset.a === "cancel") { sizesConf = null; drawConf(); const u = document.querySelector('#sizes [data-a="doc"]'); if (u) u.focus(); return; }
   if (b.dataset.a !== "dismiss") return;
+  sizesConf = null;
   const el = $("sizes");
   sizesGoing = true;
   el.style.maxHeight = el.offsetHeight + "px";
@@ -1565,6 +1619,13 @@ $("sizes").addEventListener("click", e => {
     el.hidden = true; document.body.style.removeProperty("--sizesh");
     if (bridged) api().sizes_dismiss();
   }, 130);
+});
+$("sizes").addEventListener("keydown", e => {
+  // Esc in Update's confirm is Cancel
+  if (e.key !== "Escape" || !sizesConf || sizesConf.step !== "plan") return;
+  e.stopPropagation(); e.preventDefault();
+  sizesConf = null; drawConf();
+  const u = document.querySelector('#sizes [data-a="doc"]'); if (u) u.focus();
 });
 // ----- the spending section (agent-panel.pyw spend_of(), cp-worker.py spend_view()): shown while a session works on
 // API credit, above Status. Extra usage's figure is the sessions' own cost as Claude Code counts it, so it says

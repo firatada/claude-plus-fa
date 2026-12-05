@@ -350,3 +350,336 @@ def notice_view(st, version=None):
     if isinstance(was_b, list) and len(was_b) == 2 and list(now_b) != was_b:
         budget = {"old": was_b[0], "new": now_b[0], "old_lines": was_b[1], "new_lines": now_b[1]}
     return {"rows": rows, "budget": budget}
+
+
+# ---------- the person's own limits doc ("limits_doc" in claude-plus.local.json) ----------
+# A markdown file of the person's that keeps the same numbers in a table under "## Current limits" (columns
+# Limit | Value | Unit | Source, one row per number) followed by a line starting "Last checked:". When the notice
+# holds a change, each changed number is compared with its row; Update shows the rows that would change and Write
+# rewrites only those Value cells and the Last checked line (nothing else, the file's line endings kept), then commits
+# that one file when it sits in a git repo. A check that found nothing new rewrites only the Last checked line.
+# A table that cannot be found, a row that cannot be found or matches twice: said, and nothing changed.
+DOC_HEADING = "## Current limits"
+DOC_COLUMNS = ("limit", "value", "unit", "source")
+LAST_CHECKED = "Last checked:"
+GIT_WAIT = 20                 # seconds for one git command
+
+
+def doc_name(path):
+    return os.path.basename(path or "") or "the limits doc"
+
+
+def doc_read(path):
+    """(text, None) or (None, why)."""
+    if not path:
+        return None, "no limits doc is set"
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None, "%s was not found at %s" % (doc_name(path), path)
+    except OSError as e:
+        return None, "%s could not be read (%s)" % (doc_name(path), e.strerror or e)
+    try:
+        return raw.decode("utf-8"), None
+    except UnicodeDecodeError:
+        return None, "%s is not UTF-8 text" % doc_name(path)
+
+
+def cells(line):
+    """A markdown table row's cells as (text, start, end) in the line, or None for a line that is no table row."""
+    s = line.rstrip("\r\n")
+    if not s.strip().startswith("|"):
+        return None
+    bars = [i for i, c in enumerate(s) if c == "|" and (i == 0 or s[i - 1] != "\\")]
+    if len(bars) < 2:
+        return None
+    return [(s[a + 1:b].strip(), a + 1, b) for a, b in zip(bars, bars[1:])]
+
+
+def doc_table(text):
+    """The table under DOC_HEADING: {"rows": [{"line", "cells", "limit", "value", "unit", "source"}], "checked": line
+    index of Last checked or None, "lines": the lines with their ends}, or (None, why) as {"why": ...}."""
+    lines = text.splitlines(keepends=True)
+    head = [i for i, l in enumerate(lines) if l.strip().lower() == DOC_HEADING.lower()]
+    if not head:
+        return {"why": "it has no heading \"%s\"" % DOC_HEADING}
+    if len(head) > 1:
+        return {"why": "it has the heading \"%s\" twice" % DOC_HEADING}
+    end = next((i for i in range(head[0] + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    i = head[0] + 1
+    while i < end and cells(lines[i]) is None:
+        i += 1
+    hdr = cells(lines[i]) if i < end else None
+    cols = [c[0].lower() for c in hdr] if hdr else []
+    if not hdr or cols[:4] != list(DOC_COLUMNS):
+        return {"why": "no table with the columns Limit | Value | Unit | Source under \"%s\"" % DOC_HEADING}
+    i += 1
+    if i >= end or not re.fullmatch(r"[\s|:\-]+", lines[i].rstrip("\r\n")):
+        return {"why": "the table under \"%s\" has no separator row" % DOC_HEADING}
+    rows = []
+    i += 1
+    while i < end and cells(lines[i]) is not None:
+        c = cells(lines[i])
+        if len(c) >= 4:
+            rows.append({"line": i, "cells": c, "limit": c[0][0], "value": c[1][0], "unit": c[2][0],
+                         "source": c[3][0]})
+        i += 1
+    checked = [j for j in range(i, end) if lines[j].lstrip().startswith(LAST_CHECKED)]
+    return {"rows": rows, "checked": checked[0] if len(checked) == 1 else None,
+            "checked_twice": len(checked) > 1, "lines": lines}
+
+
+def norm_label(s):
+    return re.sub(r"[^a-z0-9]+", " ", s.lower().replace("`", "")).strip()
+
+
+def cell_number(s):
+    m = re.search(r"\d[\d,]*", s)
+    return number(m.group(0)) if m else None
+
+
+def spec_of(key):
+    """(label, unit, source words) for a SPECS or CC_SPECS key."""
+    if key in SPECS:
+        label, unit, page = SPECS[key][0], SPECS[key][1], SPECS[key][2]
+        return label, unit, PAGES[page].rsplit("/", 1)[-1]
+    label, unit = CC_SPECS[key]
+    return label, unit, None
+
+
+def doc_row(table, key, old):
+    """(row, None) for the one row that holds key, else (None, why). A row holds key when its Limit names key's label
+    (or the key itself); without such a row, the one row of key's unit and source whose value is the old one (its
+    source names the docs page, or Claude Code for Claude Code's own numbers)."""
+    label, unit, page = spec_of(key)
+    want = {norm_label(label), norm_label(key)}
+    named = [r for r in table["rows"] if norm_label(r["limit"]) in want or "`%s`" % key in r["limit"]]
+    if len(named) == 1:
+        return named[0], None
+    if len(named) > 1:
+        return None, "two rows are named %s" % label
+
+    def same_source(r):
+        src = r["source"].lower()
+        if page:
+            return page in src
+        return "claude code" in src and "code.claude.com" not in src
+    guess = [r for r in table["rows"] if norm_label(r["unit"]) == norm_label(unit) and same_source(r)
+             and old is not None and cell_number(r["value"]) == old]
+    if len(guess) == 1:
+        return guess[0], None
+    if len(guess) > 1:
+        return None, "two rows could be %s" % label
+    return None, "no row for %s" % label
+
+
+def doc_compare(path, changes):
+    """How the doc's table stands against the notice's changes ({key: {old, new}}): {"name", "why" (the doc or its
+    table cannot be used, else None), "rows": {key: {"doc": number in the doc or None, "why": None or why the row is
+    not usable, "differs": bool}}}."""
+    out = {"name": doc_name(path), "path": path, "why": None, "rows": {}}
+    text, why = doc_read(path)
+    table = doc_table(text) if text is not None else {"why": why}
+    if "why" in table:
+        out["why"] = (table["why"] if text is None else "%s: %s" % (out["name"], table["why"]))
+        return out
+    for key, ch in changes.items():
+        row, why = doc_row(table, key, ch.get("old"))
+        if not row:
+            out["rows"][key] = {"doc": None, "why": why, "differs": False}
+            continue
+        v = cell_number(row["value"])
+        new = ch.get("new")
+        out["rows"][key] = {"doc": v, "why": None if v is not None else "its row has no number",
+                            "differs": new is not None and v != new}
+    return out
+
+
+def doc_plan(path, changes):
+    """What Write would do: {"name", "why" (nothing may be written, and why), "rows": [{"key", "label", "unit", "old",
+    "new", "line"}], "checked": bool}. A row that cannot be found or matches twice stops the whole write."""
+    text, why = doc_read(path)
+    if text is None:
+        return {"name": doc_name(path), "why": why, "rows": []}
+    table = doc_table(text)
+    if "why" in table:
+        return {"name": doc_name(path), "why": "%s: %s. Nothing was changed." % (doc_name(path), table["why"]),
+                "rows": []}
+    rows, problems = [], []
+    for key in list(SPECS) + list(CC_SPECS):
+        ch = changes.get(key)
+        if not ch or ch.get("new") is None:
+            continue
+        row, why = doc_row(table, key, ch.get("old"))
+        if not row:
+            problems.append(why)
+            continue
+        v = cell_number(row["value"])
+        if v is None:
+            problems.append("the row for %s has no number" % spec_of(key)[0])
+        elif v != ch["new"]:
+            rows.append({"key": key, "label": row["limit"] or spec_of(key)[0], "unit": row["unit"] or spec_of(key)[1],
+                         "old": v, "new": ch["new"], "line": row["line"]})
+    if len({r["line"] for r in rows}) < len(rows):
+        problems.append("two numbers point at one row")
+    why = None
+    if problems:
+        why = "%s: %s. Nothing was changed." % (doc_name(path), "; ".join(problems))
+    elif not rows:
+        why = "%s already holds these numbers." % doc_name(path)
+    return {"name": doc_name(path), "why": why, "rows": [] if why else rows,
+            "checked": table["checked"] is not None}
+
+
+def with_value(line, cell, new):
+    """The line with the number in its Value cell replaced by new (thousands commas kept when the old had them),
+    everything else on the line as it was."""
+    text, a, b = cell
+    seg = line[a:b]
+    m = re.search(r"\d[\d,]*", seg)
+    fmt = format(new, ",") if "," in m.group(0) else str(new)
+    return line[:a] + seg[:m.start()] + fmt + seg[m.end():] + line[b:]
+
+
+def checked_line(line, today, version=None):
+    """The Last checked line with today's date in place of its date (or as its text when it has none), and the
+    Claude Code version in place of the one it names, if it names one; its line end kept."""
+    body = line.rstrip("\r\n")
+    end = line[len(body):]
+    if re.search(r"\d{4}-\d{2}-\d{2}", body):
+        body = re.sub(r"\d{4}-\d{2}-\d{2}", today, body, count=1)
+    else:
+        lead = body[:body.index(LAST_CHECKED) + len(LAST_CHECKED)]
+        body = lead + " " + today
+    if version:
+        body = re.sub(r"(Claude Code (?:v)?)\d+\.\d+\.\d+", lambda m: m.group(1) + version, body, count=1)
+    return body + end
+
+
+def doc_save(path, text):
+    """The file written whole as bytes, so nothing but the changed characters differs (line ends, a BOM kept)."""
+    tmp = path + ".claude-plus-tmp"
+    with open(tmp, "wb") as f:
+        f.write(text.encode("utf-8"))
+    os.replace(tmp, path)
+
+
+def git(folder, *args, run=None):
+    import subprocess
+    return (run or subprocess.run)(["git", "-C", folder] + list(args), capture_output=True, text=True,
+                                   timeout=GIT_WAIT, stdin=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def git_state(path, run=None):
+    """("none", None) outside a repo; ("clean", None) tracked with no change of the person's own; ("dirty", why)
+    otherwise (changed but not committed, or not tracked)."""
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        r = git(folder, "rev-parse", "--show-toplevel", run=run)
+    except Exception:  # no git, or it did not answer
+        return "none", None
+    if r.returncode != 0:
+        return "none", None
+    name = os.path.basename(path)
+    if git(folder, "ls-files", "--error-unmatch", "--", name, run=run).returncode != 0:
+        return "dirty", "%s is not tracked in its git repo" % name
+    if git(folder, "diff", "--quiet", "HEAD", "--", name, run=run).returncode != 0:
+        return "dirty", "%s had changes of your own not yet committed" % name
+    return "clean", None
+
+
+def git_commit(path, message, run=None):
+    """Commits only that file (its other staged files left as they were). (True, short id) or (False, why)."""
+    folder = os.path.dirname(os.path.abspath(path))
+    name = os.path.basename(path)
+    try:
+        r = git(folder, "commit", "--only", "-m", message, "--", name, run=run)
+        if r.returncode != 0:
+            return False, (r.stderr or r.stdout or "git commit failed").strip().splitlines()[-1][:200]
+        h = git(folder, "rev-parse", "--short", "HEAD", run=run)
+        return True, h.stdout.strip()
+    except Exception as e:
+        return False, repr(e)[:200]
+
+
+def doc_write(path, changes, today, version=None, run=None):
+    """Write: the plan made again from the file as it is now, only its Value cells and the Last checked line rewritten,
+    then the one file committed when its repo allows. {"ok": bool, "t": what to say, "rows": what was written}."""
+    plan = doc_plan(path, changes)
+    if plan["why"]:
+        return {"ok": False, "t": plan["why"], "rows": []}
+    text, why = doc_read(path)
+    if text is None:
+        return {"ok": False, "t": why, "rows": []}
+    table = doc_table(text)
+    lines = table["lines"]
+    state, dirty = git_state(path, run=run)
+    for r in plan["rows"]:
+        row = next(x for x in table["rows"] if x["line"] == r["line"])
+        lines[r["line"]] = with_value(lines[r["line"]], row["cells"][1], r["new"])
+    if table["checked"] is not None:
+        lines[table["checked"]] = checked_line(lines[table["checked"]], today, version)
+    try:
+        doc_save(path, "".join(lines))
+    except OSError as e:
+        return {"ok": False, "t": "%s could not be written (%s). Nothing was changed." %
+                (plan["name"], e.strerror or e), "rows": []}
+    said = "; ".join("%s %s → %s" % (r["label"], format(r["old"], ","), format(r["new"], ",")) for r in plan["rows"])
+    t = "Written to %s: %s%s." % (plan["name"], said,
+                                   "" if table["checked"] is not None else " (no Last checked line to update)")
+    if state == "clean":
+        ok, got = git_commit(path, "%s: %s" % (plan["name"], said.replace("→", "->")), run=run)
+        t += " Committed %s." % got if ok else " Not committed: %s." % got
+    elif state == "dirty":
+        t += " Not committed: %s." % dirty
+    return {"ok": True, "t": t, "rows": plan["rows"]}
+
+
+def doc_touch(path, today, version=None, run=None):
+    """After a check that found nothing new: only the Last checked line rewritten (when the doc and its table and that
+    line are there and the date differs), and committed alone when its repo is clean. Returns what was done, for the
+    log, or None."""
+    text, why = doc_read(path)
+    if text is None:
+        return None
+    table = doc_table(text)
+    if "why" in table or table["checked"] is None:
+        return None
+    lines = table["lines"]
+    new = checked_line(lines[table["checked"]], today, version)
+    if new == lines[table["checked"]]:
+        return None
+    state, _ = git_state(path, run=run)
+    lines[table["checked"]] = new
+    doc_save(path, "".join(lines))
+    done = "Last checked written in %s" % doc_name(path)
+    if state == "clean":
+        ok, got = git_commit(path, "%s: last checked %s" % (doc_name(path), today), run=run)
+        done += "; committed %s" % got if ok else "; not committed: %s" % got
+    return done
+
+
+def doc_view(view, st, path):
+    """The notice's view with the doc's side added: each row's "doc" line where the doc differs from the new number
+    ("md-limits.md says 25,000; Claude Code now uses 30,000") or its row cannot be used, and "doc" {"name", "why",
+    "update"} (update: a row differs; Update then shows the rows, or why nothing may be written). The view
+    unchanged without a path."""
+    if not view or not path:
+        return view
+    changes = (st.get("notice") or {}).get("changes") or {}
+    cmp = doc_compare(path, changes)
+    name = cmp["name"]
+    for r in view["rows"]:
+        d = cmp["rows"].get(r["key"])
+        if not d or cmp["why"]:
+            continue
+        if d["why"]:
+            r["doc"] = "%s: %s" % (name, d["why"])
+        elif d["differs"]:
+            who = "Claude Code now uses" if r["key"] in CC_SPECS else "its page now says"
+            r["doc"] = "%s says %s; %s %s" % (name, format(d["doc"], ","), who, format(r["new"], ","))
+    update = not cmp["why"] and any(d["differs"] for d in cmp["rows"].values())
+    view["doc"] = {"name": name, "why": cmp["why"], "update": update}
+    return view
