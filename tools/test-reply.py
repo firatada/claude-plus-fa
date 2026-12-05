@@ -1124,6 +1124,15 @@ out.esc = [ESC_MS, E({take: true}), E({take: true, text: true, armed: true}), E(
   E({}), E({armed: true})];
 out.quick = [quickInsert("", 0, 0, "Onaylıyorum"), quickInsert("ab", 1, 1, "X"), quickInsert("abcd", 1, 3, "X"),
   quickInsert("ab", 9, 9, "X")];
+// the panel's quick answers as buttons: a bare text its own label, no text left out, no tip a worded one
+out.quickItems = quickItems(["Evet", {label: "Hayır", text: "Hayır.", tip: "Turns it down."}, {text: " Go on "}, {label: "x"}, {text: ""}, null, 5]);
+out.quickItemsBad = [quickItems(undefined), quickItems("Evet")];
+// beside the placeholder while that leaves the text QUICK_ROOM px, else under it
+out.quickBelow = [QUICK_ROOM, quickBelow(760, 370, 0), quickBelow(400, 370, 0), quickBelow(632, 370, 0), quickBelow(631, 370, 0),
+  quickBelow(650, 370, 60)];
+// the history strip's tooltip: the row's time, then the prompt's first words (80 characters at most)
+out.histTip = [histTip("Latest · 10:29", "third  prompt\nhere"), histTip("", "only words"), histTip("10:10", "w".repeat(100)).length,
+  histTip("10:10", "w".repeat(100)).endsWith("…")];
 // the area's copy: what its frame holds, with every answer inside it (the blocks' own first, the area's last), lines
 // counted in the copied text's own lines; a paragraph's box alone; a key not in the reply
 const RC = "Intro.\n\n## Plan\n\n1. one\n2. two\n   more\n\nAfter.";
@@ -3596,11 +3605,17 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     document.activeElement.blur();
     await later(50);
   };
-  const h = R()[0].querySelector(".rtop"), bs = [".rsend", ".rpin"].map(c => h.querySelector(c).getBoundingClientRect());
+  const h = R()[0].querySelector(".rtop"), pin = h.querySelector(".rpin").getBoundingClientRect();
   const w = h.querySelector(".when").getBoundingClientRect(), mid = r => Math.round(r.top + r.height / 2);
+  // each reply's own Send to Session: after its last block, at its right, the primary blue in Pin's small size
+  const foot = r => { const b = r.querySelector(".rfoot .rsend"), br = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    const blocks = [...r.querySelectorAll("[data-n]")], last = blocks[blocks.length - 1].getBoundingClientRect();
+    return {last: r.lastElementChild.classList.contains("rfoot"), below: br.top >= last.bottom, right: Math.round(r.getBoundingClientRect().right - br.right),
+      height: br.height, pad: [cs.paddingLeft, cs.paddingRight], font: [cs.fontSize, cs.fontWeight], bg: cs.backgroundColor, color: cs.color}; };
   const o = {head: {buttons: R().map(r => [...r.querySelectorAll(".rtop button")].map(b => b.textContent)),
-    foot: document.getElementById("send").textContent, heights: bs.map(r => r.height), mids: [mid(w), ...bs.map(mid)],
-    gap: Math.round(bs[1].left - bs[0].right)}};
+    own: R().map(r => [...r.querySelectorAll(".rfoot button")].map(b => b.textContent)),
+    foot: document.getElementById("send").textContent, heights: [pin.height], mids: [mid(w), mid(pin)],
+    feet: R().map(foot), sendAllBg: getComputedStyle(document.getElementById("send")).backgroundColor}};
   document.getElementById("send").click();
   await later(30);
   o.nothing = {sends: (T.sends || []).length, said: said(), err: document.getElementById("say").classList.contains("err"),
@@ -3610,6 +3625,8 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.bare = {sent: keys(T.sends[0][1]), marks: marks(), count: count()};
   await type(0, 1, "Yes, build it.");
   await type(2, 1, "The first.");
+  { const r = R()[2], box = r.querySelector('.ansrow[data-for="m3#1"]'), b = r.querySelector(".rfoot");  // the last block's box: the button under it
+    o.afterBox = {last: r.lastElementChild === b, below: !!box && b.getBoundingClientRect().top >= box.getBoundingClientRect().bottom}; }
   const whole = document.getElementById("whole").querySelector(".ans");
   whole.focus();
   document.execCommand("insertText", false, "Then ship it.");
@@ -3671,7 +3688,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const hr = document.getElementById("hist").getBoundingClientRect(), br = document.getElementById("replies").getBoundingClientRect();
   const head = document.querySelector("#tabs").getBoundingClientRect(), row0 = document.querySelector("#hrows .hw").getBoundingClientRect();
   const o = {start: {list: list(), shown: shown(), shut: document.body.classList.contains("histshut"), width: Math.round(hr.width),
-    beside: br.left >= hr.right, edge: [Math.round(head.left), Math.round(row0.left)], older: (document.getElementById("older") || {}).textContent,
+    beside: br.left >= hr.right, edge: [Math.round(head.left), Math.round(row0.left)], older: document.querySelector("#older .ol").textContent,
     tip: document.querySelector("#hrows .hx:nth-child(2)").dataset.tip, label: document.querySelector("#hrows .hx:nth-child(2)").getAttribute("aria-label"),
     clamp: Math.round(document.querySelector("#hrows .hx:nth-child(2) .hw").getBoundingClientRect().height),
     scrollX: document.documentElement.scrollWidth === document.documentElement.clientWidth}};
@@ -3718,7 +3735,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.getElementById("older").click();
   document.getElementById("older").click();
   await later(30);
-  o.older = {asked: T.olders.slice(), text: document.getElementById("older").textContent};
+  o.older = {asked: T.olders.slice(), text: document.querySelector("#older .ol").textContent};
   reply.show(state({answers: {"m2#1": {text: "Yes, keep it.", passage: "Shall I keep it?"}, "m1b#0": {text: "Fine.", passage: "Second of two."}},
     history: {rows: rows.concat([{id: "u0", when: "24 Nov 18:00", text: "zero", latest: false, replies: ["m0"]}]), more: false}}));
   await later(60);
@@ -3729,6 +3746,35 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(250);
   o.fold = {shut: document.body.classList.contains("histshut"), width: Math.round(document.getElementById("hist").getBoundingClientRect().width),
     saved: T.hist.slice(), tip: histw.dataset.tip, rowsShown: getComputedStyle(document.getElementById("hrows")).display};
+  // folded, the strip still lists the exchanges: a narrow button each with its number, 1 the Latest, the one shown
+  // marked, the unsent dot kept, a tooltip with the row's time and first words; Show Older a narrow button too
+  const rows4 = rows.concat([{id: "u0", when: "24 Nov 18:00", text: "zero", latest: false, replies: ["m0"]}]);
+  const strip = () => $$("#hrows .hx").map(b => [b.querySelector(".hn").textContent, Math.round(b.getBoundingClientRect().width),
+    b.classList.contains("on"), !b.querySelector(".hd").hidden, b.dataset.tip]);
+  reply.show(state({answers: {"m2#1": {text: "Yes, keep it.", passage: "Shall I keep it?"}, "m1b#0": {text: "Fine.", passage: "Second of two."}},
+    history: {rows: rows4, more: true}}));
+  await later(60);
+  const hb = document.getElementById("hist").getBoundingClientRect(), ob = document.getElementById("older");
+  o.strip = {buttons: strip(), inside: $$("#hrows .hx, #older").every(b => { const r = b.getBoundingClientRect(); return r.left >= hb.left && r.right <= hb.right - 1; }),
+    words: getComputedStyle(document.querySelector("#hrows .hx .hw")).display, time: getComputedStyle(document.querySelector("#hrows .hx .ht")).display,
+    older: [ob.querySelector(".os").textContent, getComputedStyle(ob.querySelector(".ol")).display, Math.round(ob.getBoundingClientRect().width), ob.getAttribute("aria-label"), ob.dataset.tip],
+    shown: shown()};
+  $$("#hrows .hx")[0].click();
+  await later(60);
+  o.strip.first = {shown: shown(), on: strip().map(b => b[2])};
+  $$("#hrows .hx")[1].click();
+  await later(60);
+  o.strip.second = {shown: shown(), on: strip().map(b => b[2]), asked: T.exchanges.slice(-1)[0]};
+  // its sent answer changed: the dot on its button, and in its tooltip
+  const sbox = R()[0].querySelector(".ans");
+  sbox.focus();
+  document.execCommand("insertText", false, " Also tidy it.");
+  sbox.blur();
+  await later(400);
+  o.strip.dots = strip().map(b => [b[3], b[4]]);
+  document.getElementById("older").click();  // drawn again with each row pressed
+  await later(30);
+  o.strip.olderAsked = T.olders.length;
   histw.click();
   await later(250);
   o.fold.again = [document.body.classList.contains("histshut"), T.hist.slice()];
@@ -3833,9 +3879,32 @@ class HistoryPage(unittest.TestCase):
 
     def test_the_list_folds_to_a_strip_and_back_and_the_choice_is_kept(self):
         f = self.o["fold"]
-        self.assertEqual((f["shut"], f["width"], f["saved"], f["rowsShown"]), (True, 30, [False], "none"))
+        self.assertEqual((f["shut"], f["width"], f["saved"], f["rowsShown"]), (True, 30, [False], "block"))
         self.assertTrue(f["tip"].startswith("Shows the history list"))
         self.assertEqual(f["again"], [False, [False, True]])
+
+    def test_folded_the_strip_lists_the_exchanges_by_number(self):
+        s = self.o["strip"]
+        b = s["buttons"]
+        self.assertEqual([x[0] for x in b], ["1", "2", "3", "4"])  # digits, 1 the Latest, the open list's order
+        self.assertEqual({x[1] for x in b}, {22})  # narrow, one size
+        self.assertTrue(s["inside"])  # inside the 30 px strip
+        self.assertEqual((s["words"], s["time"]), ("none", "none"))  # the number alone
+        self.assertEqual([x[3] for x in b], [False, False, False, False])  # every answer sent
+        self.assertEqual(b[0][4], "Latest · 10:29\nthird prompt")  # the row's time and first words
+        self.assertEqual(b[1][4], "10:10\nsecond prompt with quite a few words in it to wrap over two lines of the narrow…")  # cut at 80
+        self.assertEqual(b[3][4], "24 Nov 18:00\nzero")
+        d = s["dots"]  # an answer changed after it was sent: the dot on its button
+        self.assertEqual([x[0] for x in d], [False, True, False, False])
+        self.assertTrue(d[1][1].endswith("\nIt holds answers not sent yet."), d[1][1])
+        self.assertEqual(sum(x[2] for x in b), 1)  # the one shown is marked
+        self.assertEqual(s["older"], ["…", "none", 22, "Show Older",
+                                      "Adds the 10 exchanges before these, read from the session's transcript"])
+        self.assertEqual(s["second"]["shown"], ["m2"])  # a click opens that exchange as a row does
+        self.assertEqual(s["second"]["on"], [False, True, False, False])
+        self.assertEqual(s["second"]["asked"], ["s1", "u2"])
+        self.assertEqual(s["first"], {"shown": ["m3"], "on": [True, False, False, False]})
+        self.assertEqual(s["olderAsked"], 2)  # Show Older from the strip asks as the list's does
 
     def test_a_narrow_window_starts_with_it_folded_unless_a_choice_was_kept(self):
         self.assertEqual(self.n["narrow"], [True, 30])
@@ -3878,12 +3947,20 @@ class SendAll(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_each_replys_head_has_its_own_button_beside_pin(self):
+    def test_each_reply_ends_with_its_own_button_pin_stays_on_top(self):
         h = self.o["head"]
-        self.assertEqual(h["buttons"], [["Send to Session", "Pin"]] * 3)
+        self.assertEqual(h["buttons"], [["Pin"]] * 3)
+        self.assertEqual(h["own"], [["Send to Session"]] * 3)
         self.assertEqual(h["foot"], "Send All to Session")
-        self.assertEqual((h["heights"], h["gap"]), ([20, 20], 6))
+        self.assertEqual(h["heights"], [20])
         self.assertLessEqual(max(h["mids"]) - min(h["mids"]), 1)
+
+    def test_its_button_after_the_last_block_primary_and_small(self):
+        for f in self.o["head"]["feet"]:
+            self.assertEqual((f["last"], f["below"], f["right"]), (True, True, 0), f)  # after the last block, at the right
+            self.assertEqual((f["height"], f["pad"], f["font"]), (20, ["7px", "7px"], ["11px", "600"]), f)  # Pin's small size
+            self.assertEqual((f["bg"], f["color"]), (self.o["head"]["sendAllBg"], "rgb(255, 255, 255)"), f)  # Send All's blue
+        self.assertEqual(self.o["afterBox"], {"last": True, "below": True})  # the last block's answer box above it
 
     def test_with_nothing_answered_send_all_says_so_and_sends_nothing(self):
         self.assertEqual(self.o["nothing"], {"sends": 0, "said": "No reply has an answer yet. Nothing was sent.", "err": True,
@@ -4218,15 +4295,22 @@ class VoiceTake(unittest.TestCase):
 
 
 class QuickAnswers(unittest.TestCase):
-    """The quick answers the panel hands the page: the user's "quick_answers" from claude-plus.local.json as they are,
-    else one for Windows' display language ("Uygundur" in Turkish, "I approve" in any other); quick_answers() taken
-    out of agent-panel.pyw by ast."""
+    """The quick answers the panel hands the page (asked 2026-12-06): the user's "quick_answers" from
+    claude-plus.local.json, else Agreed, No, Explain in More Detail and Explain More Simply, each with its label, the
+    text it puts in the box and its tooltip; quick_answers() taken out of agent-panel.pyw by ast."""
 
-    def run_with(self, content, lang="en"):
+    DEFAULT = [
+        {"label": "Agreed", "text": "Agreed.", "tip": "Approves what the reply proposed."},
+        {"label": "No", "text": "No.", "tip": "Turns down what the reply proposed."},
+        {"label": "Explain in More Detail", "text": "I did not follow. Explain it again in more detail, with an example.",
+         "tip": "Asks Claude to explain again in more detail, with an example."},
+        {"label": "Explain More Simply", "text": "I did not follow. Explain it again in the fewest, plainest words.",
+         "tip": "Asks Claude to explain again in the fewest, plainest words."}]
+
+    def run_with(self, content):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
-        keep = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-                and n.name in ("local", "quick_answers", "display_language")]
+        keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("local", "quick_answers")]
         keep += [n for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "QUICK_ANSWERS" for t in n.targets)]
         d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
         try:
@@ -4234,37 +4318,33 @@ class QuickAnswers(unittest.TestCase):
             if content is not None:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(content)
-            ns = {"json": json, "LOCAL": path, "ctypes": ctypes}
+            ns = {"json": json, "LOCAL": path}
             exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
-            if lang == "this PC":  # Windows' own display language, read for real
-                return ns["quick_answers"](), ns["display_language"]()
-            return ns["quick_answers"](lang)
+            return ns["quick_answers"]()
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    def test_the_default_follows_the_display_language(self):
-        self.assertEqual(self.run_with(None, "tr"), ["Uygundur"])
-        for lang in ("en", "de", "fr", ""):  # any other, or none read
-            self.assertEqual(self.run_with(None, lang), ["I approve"], lang)
-        answers, lang = self.run_with(None, "this PC")
-        self.assertIsInstance(lang, str)
-        self.assertEqual(answers, ["Uygundur"] if lang == "tr" else ["I approve"])
+    def test_without_a_list_the_four_defaults_in_order(self):
+        for content in (None, '{"reply_open": true}', "not json", '{"quick_answers": "Onaylıyorum"}'):
+            self.assertEqual(self.run_with(content), self.DEFAULT, content)
 
-    def test_a_list_set_is_used_whatever_the_language(self):
-        self.assertEqual(self.run_with('{"quick_answers": ["Onaylıyorum"]}', "tr"), ["Onaylıyorum"])
-        self.assertEqual(self.run_with('{"quick_answers": ["Uygundur"]}', "en"), ["Uygundur"])
-        self.assertEqual(self.run_with('{"quick_answers": []}', "tr"), [])
-
-    def test_without_a_list_the_default(self):
-        self.assertEqual(self.run_with(None), ["I approve"])  # no file
-        self.assertEqual(self.run_with('{"reply_open": true}'), ["I approve"])  # no key
-        self.assertEqual(self.run_with("not json"), ["I approve"])
-        self.assertEqual(self.run_with('{"quick_answers": "Onaylıyorum"}'), ["I approve"])  # not a list
+    def test_the_default_is_a_copy(self):
+        a = self.run_with(None)
+        a[0]["label"] = "changed"
+        self.assertEqual(self.run_with(None), self.DEFAULT)
 
     def test_the_users_own_list_in_order(self):
-        self.assertEqual(self.run_with('{"quick_answers": ["Onaylıyorum"]}'), ["Onaylıyorum"])
-        self.assertEqual(self.run_with('{"quick_answers": [" Evet ", "", 5, null, "Hayır"]}'), ["Evet", "Hayır"])
-        self.assertEqual(self.run_with('{"quick_answers": []}'), [])  # none: no chip
+        own = [{"label": "Uygundur", "text": "Uygundur", "tip": "Approves what the reply proposed."},
+               {"label": "Anlamadım, kısa anlat", "text": "Anlamadım, en az ve en sade kelimelerle yeniden anlat.",
+                "tip": "Asks Claude to explain again in the fewest, plainest words."}]
+        self.assertEqual(self.run_with(json.dumps({"quick_answers": own})), own)
+        self.assertEqual(self.run_with('{"quick_answers": []}'), [])  # none: no button
+
+    def test_entries_without_a_label_or_tip_and_bare_texts(self):
+        got = self.run_with('{"quick_answers": [" Evet ", {"text": " Devam "}, {"label": "no text"}, {"text": ""}, 5, null, '
+                            '{"label": " Hayır ", "text": "Hayır.", "tip": 3}]}')
+        self.assertEqual(got, [{"label": "Evet", "text": "Evet"}, {"label": "Devam", "text": "Devam"},
+                               {"label": "Hayır", "text": "Hayır."}])
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -4272,6 +4352,19 @@ class QuickInsert(unittest.TestCase):
     def test_the_text_goes_in_at_the_caret(self):
         self.assertEqual(node_markdown()["quick"], [{"value": "Onaylıyorum", "caret": 11}, {"value": "aXb", "caret": 2},
                                                     {"value": "aXd", "caret": 2}, {"value": "abX", "caret": 3}])
+
+    def test_the_panels_list_as_buttons(self):
+        o = node_markdown()
+        self.assertEqual(o["quickItems"], [{"label": "Evet", "text": "Evet", "tip": "Puts “Evet” in the box"},
+                                           {"label": "Hayır", "text": "Hayır.", "tip": "Turns it down."},
+                                           {"label": "Go on", "text": "Go on", "tip": "Puts “Go on” in the box"}])
+        self.assertEqual(o["quickItemsBad"], [[], []])
+
+    def test_beside_the_placeholder_or_under_it(self):
+        self.assertEqual(node_markdown()["quickBelow"], [240, False, True, False, True, True])
+
+    def test_the_strips_tooltip(self):
+        self.assertEqual(node_markdown()["histTip"], ["Latest · 10:29\nthird prompt here", "only words", 86, True])
 
 
 QUICK_TEST = r"""<pre id="tout"></pre><script>
@@ -4350,6 +4443,35 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   press(document.querySelector('#replies .para[data-key="m1#0"]'));
   await later(30);
   o.none = [document.activeElement.closest(".ansrow").querySelectorAll(".quick button").length, getComputedStyle(document.activeElement).paddingRight];
+  document.activeElement.blur();
+  // the four defaults: beside the placeholder in a wide box; on a row of their own under it, wrapping, in a narrow one
+  const DEF = [{label: "Agreed", text: "Agreed.", tip: "Approves what the reply proposed."},
+    {label: "No", text: "No.", tip: "Turns down what the reply proposed."},
+    {label: "Explain in More Detail", text: "I did not follow. Explain it again in more detail, with an example.", tip: "Asks Claude to explain again in more detail, with an example."},
+    {label: "Explain More Simply", text: "I did not follow. Explain it again in the fewest, plainest words.", tip: "Asks Claude to explain again in the fewest, plainest words."}];
+  document.body.style.width = "1100px";
+  reply.show(st(DEF, {}, "s3"));
+  await later(30);
+  press(document.querySelector('#replies .para[data-key="m1#0"]'));
+  await later(30);
+  const dt = document.activeElement, drow = dt.closest(".ansrow"), dq = drow.querySelector(".quick");
+  const geo = () => {
+    const tr = dt.getBoundingClientRect(), qr = dq.getBoundingClientRect(), cs = getComputedStyle(dt), bs = [...dq.children].map(b => b.getBoundingClientRect());
+    const below = drow.classList.contains("qbelow");
+    return {below, labels: [...dq.children].map(b => [b.textContent, b.dataset.quick, b.dataset.tip]), rows: new Set(bs.map(b => Math.round(b.top))).size,
+      inside: bs.every(b => b.left >= tr.left && b.right <= tr.right + .5 && b.top >= tr.top && b.bottom <= tr.bottom + .5),
+      heights: [...new Set(bs.map(b => Math.round(b.height)))], gap: Math.round(bs[1].left - bs[0].right),
+      clear: below ? parseFloat(cs.paddingBottom) >= qr.height + 6 : parseFloat(cs.paddingRight) >= qr.width + 6};
+  };
+  o.wide = geo();
+  document.body.style.width = "470px";
+  dispatchEvent(new Event("resize"));  // the window resized: the boxes are fitted again
+  await later(80);
+  o.narrow = geo();
+  press(dq.children[3]);
+  await later(400);
+  o.defPut = [dt.value, (T.drafts || []).slice(-1)[0][3]];
+  document.body.style.width = "";
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -4370,8 +4492,8 @@ class QuickPage(unittest.TestCase):
 
     def test_an_empty_box_shows_the_chips_inside_its_right_end(self):
         o = self.o["open"]
-        tip = "Puts this text in the box"
-        self.assertEqual(o["chips"], [["Onaylıyorum", -1, tip], ["Later", -1, tip]])  # in order, no Tab stop
+        self.assertEqual(o["chips"], [["Onaylıyorum", -1, "Puts “Onaylıyorum” in the box"],
+                                      ["Later", -1, "Puts “Later” in the box"]])  # in order, no Tab stop
         self.assertTrue(o["shown"] and o["inside"], o)
         self.assertTrue(o["room"], o)  # the placeholder and the caret keep clear of them
         self.assertEqual(len(set(o["same"])), 1)  # side by side, one height
@@ -4408,6 +4530,22 @@ class QuickPage(unittest.TestCase):
 
     def test_an_empty_list_shows_no_chip(self):
         self.assertEqual(self.o["none"], [0, "10px"])
+
+    def test_the_four_defaults_on_one_row_beside_the_placeholder_when_wide(self):
+        w = self.o["wide"]
+        self.assertEqual([x[0] for x in w["labels"]], ["Agreed", "No", "Explain in More Detail", "Explain More Simply"])
+        self.assertEqual(w["labels"][0][1:], ["Agreed.", "Approves what the reply proposed."])
+        self.assertEqual((w["below"], w["rows"], w["inside"], w["clear"]), (False, 1, True, True), w)
+        self.assertEqual((w["heights"], w["gap"]), ([20], 4))  # side by side: one height, Pin's gap
+
+    def test_narrow_they_wrap_under_the_placeholder_inside_the_box(self):
+        n = self.o["narrow"]
+        self.assertTrue(n["below"] and n["rows"] > 1 and n["inside"] and n["clear"], n)
+        self.assertEqual(n["heights"], [20])
+
+    def test_a_default_puts_its_full_text_in(self):
+        t = "I did not follow. Explain it again in the fewest, plainest words."
+        self.assertEqual(self.o["defPut"], [t, t])
 
 class AreaClipboard(unittest.TestCase):
     """The clipboard follows the area (asked 2026-11-25): its blocks, and once its box has an answer, the blocks quoted

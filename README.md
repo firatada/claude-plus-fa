@@ -34,7 +34,7 @@ We list every Claude Code session on your PC at the right edge of the screen: re
 
 <img src="docs/img/reply-window.png" alt="The reply window: session tabs on top, Claude's reply with a table and three questions, answers in blue under the first and the third, and at the bottom the Answer the whole reply box beside Copy and Send All to Session" width="820">
 
-Click a paragraph in Claude's reply and type your answer under it, or use **Answer the whole reply**. **Send All to Session** pastes every reply you answered into its terminal, each answer under the passage it answers; a reply's own **Send to Session** pastes that one alone. Press Enter there to send it.
+Click a paragraph in Claude's reply and type your answer under it, or use **Answer the whole reply**. **Send All to Session** pastes every reply you answered into its terminal, each answer under the passage it answers; a reply's own **Send to Session**, at its end, pastes that one alone. Press Enter there to send it. An empty answer box offers **Agreed**, **No**, **Explain in More Detail** and **Explain More Simply**; set your own with `"quick_answers"` in `~/.claude/claude-plus.local.json`.
 
 ### Answer passages from the terminal
 
@@ -94,7 +94,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - While a session works on API credit, Field Agents shows above Status until when your limit is used up and what your usage credits and the API credit have spent since (an estimate), each with a link to its page. Click an amount and type the balance that page shows: from then on the line says about what is left, and for usage credits what is left of the monthly spend limit. Turn it off in Settings: **Show What Is Left of Usage Credits and API Credit**.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
 - Drag over part of a reply to frame it, then press **Pin** in its answer box: that part stays as a chip under the session tabs, to come back to just it.
-- The reply window lists your earlier prompts in that session at its left, newest first: click one to see Claude's replies to it and answer them as you would the latest ones; **Show Older** loads more. A dot marks a prompt whose answers you have not sent yet. Its arrow folds the list to a thin strip.
+- The reply window lists your earlier prompts in that session at its left, newest first: click one to see Claude's replies to it and answer them as you would the latest ones; **Show Older** loads more. A dot marks a prompt whose answers you have not sent yet. Its arrow folds the list to a thin strip of numbered buttons, 1 the latest.
 - Turn a feature off in `~/.claude/claude-plus.local.json`, which we never change when you install: `"screenshots": false`, `"paste_keys": false`, `"shot_strip": false`, `"reply_window": false`, `"minimize_other_terminals": false`, `"terminals_off_taskbar": false`, `"quick_answers": []`, `"updates": false`.
 - Open or hide Field Agents with `Ctrl+Alt+C`, its tray icon or its desktop icon.
 - A session Field Agents opens does not ask Claude Code whether to trust its folder: we record that folder's trust flag in `~/.claude.json`, for those folders only, never removing it (see [`memory/settings.md`](./memory/settings.md)). Turn it off in Field Agents' Settings: **Open Sessions without the Trust Prompt**; folders already marked stay trusted.
