@@ -10,9 +10,11 @@
 #   - git: in a temp repo, Write and the Last checked update commit only that file (another staged file stays staged);
 #     a doc with changes of the person's own is written but not committed, and says so; outside a repo, no commit;
 #   - memory-budget.py: with limits_doc set, the warning points at "<doc> § Splitting an md that does not fit one read"
-#     instead of the clean-up order; the panel's limits_doc() reads the same key.
+#     instead of the clean-up order; the panel's limits_doc() reads the same key;
+#   - the person's own table: on a temp copy of the doc "limits_doc" names, every watched number's row is found by its
+#     name, and a change of each in turn offers Update and writes that row (skipped without "limits_doc").
 # Run: python -I tools/test-limits-doc.py
-# Every doc is a temp copy (claude-plus-test- prefix); the person's real md-limits.md is never read or written.
+# Every doc under test is a temp copy (claude-plus-test- prefix); the person's own doc is only copied, never written.
 import ast, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -362,6 +364,43 @@ class BudgetPointer(unittest.TestCase):
         with open(local, "w", encoding="utf-8") as f:
             json.dump({"limits_doc": ""}, f)
         self.assertIsNone(ns["limits_doc"]())
+
+
+def own_doc():
+    """The doc "limits_doc" names in the person's claude-plus.local.json, when it is there; else None."""
+    try:
+        with open(os.path.expanduser("~/.claude/claude-plus.local.json"), encoding="utf-8") as f:
+            v = json.load(f).get("limits_doc")
+    except (OSError, ValueError, AttributeError):
+        return None
+    p = os.path.expanduser(v.strip()) if isinstance(v, str) and v.strip() else None
+    return p if p and os.path.isfile(p) else None
+
+
+@unittest.skipUnless(own_doc(), 'no "limits_doc" set on this PC')
+class OwnTable(Base):
+    def test_every_watched_number_has_its_row_by_name(self):
+        with open(own_doc(), "rb") as f:
+            original = f.read()
+        table = lim.doc_table(original.decode("utf-8"))
+        self.assertNotIn("why", table, table.get("why"))
+        keys = list(lim.SPECS) + list(lim.CC_SPECS)
+        self.assertEqual(len(keys), 10)
+        found = {k: lim.doc_row(table, k, None) for k in keys}  # no old value: only the name can find a row
+        self.assertEqual([why for row, why in found.values() if not row], [])
+        for key, (row, _) in found.items():
+            with self.subTest(key):
+                self.doc(original.decode("utf-8"))
+                old = lim.cell_number(row["value"])
+                st = notice(**{key: (old, old + 1)})
+                self.assertTrue(lim.doc_view(lim.notice_view(st), st, self.path)["doc"]["update"])
+                got = lim.doc_write(self.path, st["notice"]["changes"], "2099-01-01")
+                self.assertTrue(got["ok"], got["t"])
+                self.assertEqual([(r["label"], r["old"], r["new"]) for r in got["rows"]],
+                                 [(row["limit"], old, old + 1)])
+                changed = self.changed_lines(original, self.raw())
+                self.assertEqual(len(changed), 2, "that row and the Last checked line")
+                self.assertTrue(changed[1][1].startswith(b"Last checked: 2099-01-01"))
 
 
 if __name__ == "__main__":
