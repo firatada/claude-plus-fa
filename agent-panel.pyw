@@ -1046,6 +1046,17 @@ STRIP = 46             # logical pixels: the top dock's strip, a 34 px tab centr
                        # its bottom edge meets a maximised Chrome's address box (toolbar top y = 40, box top y = 46
                        # at 100 %), so none of Chrome's tab strip shows under it
 SHADE = 8              # logical pixels: the drop shadow under the strip (see Shade)
+HALO_RADIUS = 14       # logical pixels: the corner radius of the panel (its top corners), the strip and the Reply
+                       # window, the panel's cards' own (--r-card); drawn by a window region (round_region())
+HALO_BLUR = 24         # logical pixels: the soft shadow round them (Halo), blurred as CSS box-shadow's blur radius
+HALO_Y = 4             # logical pixels: the shadow sits this much lower than its window
+HALO_PEAK = 0.16       # the shadow's opacity before the blur, so 0.08 right at the window's edge
+HALO_EDGE = 0.10       # the 1 px hairline round each window (black at this opacity), where DWM's border was
+HALO_EVERY = 0.015     # seconds between looks at the three windows' places (watch_halos())
+HALO_CORNERS = {"panel": (1, 1, 0, 0), "strip": (1, 1, 1, 1), "reply": (1, 1, 1, 1)}  # top-left, -right,
+                       # bottom-right, bottom-left: the panel's bottom corners stay square
+HALO_RGB = {"panel": (0xF4, 0xF6, 0xFB), "strip": (0xFF, 0xFF, 0xFF), "reply": (0xFF, 0xFF, 0xFF)}  # each page's
+                       # colour at its corners (--bg, --panel): the half-covered corner pixels outside the region
 DROP_ROOM = 440        # logical pixels under the strip where its menus, tooltips and the set-aside list may open;
                        # the window region shows only the strip and whatever is open there
 TOP_ZONE = 120         # logical pixels: a drag released this close to the top edge docks the panel there
@@ -4332,6 +4343,150 @@ class HomeMark(Shade):
                 self.shown = True
 
 
+# ---------- rounded corners and the soft shadow of the panel, the strip and the Reply window ----------
+# Windows 10 has no rounded-corner preference for a window (DWMWA_WINDOW_CORNER_PREFERENCE is Windows 11's), DWM
+# draws its frame's shadow and border round the whole rectangle whatever the region, and WebView2 draws no
+# see-through pixels. So each window is cut to its shape by a region (whole pixels: a pixel more than half inside
+# the rounded shape stays), its DWM frame is off, and a Halo window of its own draws the rest outside that shape:
+# the shadow, a 1 px hairline, and the corner pixels the region left out at the share of them the shape covers.
+
+_corners = {}
+
+
+def corner_cover(r):
+    """How much of each pixel of a rounded rectangle's top-left r x r corner lies inside it, 0 to 255 (4 x 4
+    samples a pixel), as rows from the top. The one source of both the region and the halo's edge pixels."""
+    if r not in _corners:
+        rows = []
+        for j in range(r):
+            row = []
+            for i in range(r):
+                n = 0
+                for b in range(4):
+                    y = j + (b + 0.5) / 4 - r
+                    for a in range(4):
+                        x = i + (a + 0.5) / 4 - r
+                        n += x * x + y * y <= r * r
+                row.append(int(round(n * 255 / 16)))
+            rows.append(row)
+        _corners[r] = rows
+    return _corners[r]
+
+
+def corner_radius(w, h, s):
+    """HALO_RADIUS at scale s, in pixels, never more than half the window's side."""
+    return max(0, min(int(round(HALO_RADIUS * s)), w // 2, h // 2))
+
+
+def round_insets(r):
+    """For each of a corner's r rows from the window's edge: how many pixels at its side the region leaves out (the
+    pixels less than half inside the rounded shape)."""
+    return [sum(1 for v in row if v < 128) for row in corner_cover(r)]
+
+
+def round_region(w, h, r, corners):
+    """A w x h window's region with the given corners (top-left, top-right, bottom-right, bottom-left) rounded to
+    radius r, built row by row from round_insets() so it matches the halo pixel for pixel. The caller hands it to
+    SetWindowRgn, which owns it from then on."""
+    ins = round_insets(r) if r else []
+    top = r if corners[0] or corners[1] else 0
+    bottom = r if corners[2] or corners[3] else 0
+    rgn = gdi32.CreateRectRgn(0, top, w, h - bottom)
+    rows = [(j, corners[0], corners[1], ins[j]) for j in range(top)]
+    rows += [(h - 1 - j, corners[3], corners[2], ins[j]) for j in range(bottom)]
+    for y, left, right, n in rows:
+        part = gdi32.CreateRectRgn(n if left else 0, y, w - n if right else w, y + 1)
+        gdi32.CombineRgn(rgn, rgn, part, 2)  # RGN_OR
+        gdi32.DeleteObject(part)
+    return rgn
+
+
+def halo_margin(s):
+    """How far past its window a halo reaches, in pixels at scale s: the blur's reach (3 sigma) and the offset."""
+    return int(math.ceil(3 * HALO_BLUR / 2 * s)) + int(round(HALO_Y * s)) + max(1, int(round(s))) + 1
+
+
+def halo_paint(w, h, s, corners, rgb, holes=()):
+    """The halo of a w x h window at scale s: (m, width, height, premultiplied BGRA bytes, top-down), the window
+    standing m pixels in from its top left. Black shadow HALO_BLUR wide, HALO_Y lower, HALO_PEAK strong; a hairline
+    HALO_EDGE strong round the shape; the corner pixels the region leaves out in the page's colour rgb at the share
+    the shape covers them; clear inside the region and over holes ((x, y, w, h) relative to the window: the other
+    two windows, which a shadow must never darken). Pillow does the pixel work."""
+    from PIL import Image, ImageChops, ImageFilter
+    r, t = corner_radius(w, h, s), max(1, int(round(s)))
+    m, dy = halo_margin(s), int(round(HALO_Y * s))
+    W, H = w + 2 * m, h + 2 * m
+
+    def shape(x, y, sw, sh, sr):
+        """The rounded shape's coverage on a W x H canvas, its top left at x, y."""
+        mask = Image.new("L", (W, H), 0)
+        mask.paste(255, (x, y, x + sw, y + sh))
+        if sr:
+            tile = Image.new("L", (sr, sr))
+            tile.putdata([v for row in corner_cover(sr) for v in row])
+            for on, turn, at in zip(corners, (None, Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.ROTATE_180,
+                                              Image.Transpose.FLIP_TOP_BOTTOM),
+                                    ((x, y), (x + sw - sr, y), (x + sw - sr, y + sh - sr), (x, y + sh - sr))):
+                if on:
+                    mask.paste(tile if turn is None else tile.transpose(turn), at)
+        return mask
+
+    cover = shape(m, m, w, h, r)
+    shadow = shape(m, m + dy, w, h, r).point(lambda v: int(round(v * HALO_PEAK)))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(HALO_BLUR / 2 * s))
+    ring = ImageChops.subtract(shape(m - t, m - t, w + 2 * t, h + 2 * t, r + t if r else 0), cover)
+    ring = ring.point(lambda v: int(round(v * HALO_EDGE)))
+    edge = cover.point(lambda v: v if v < 128 else 0)  # the corner pixels outside the region
+    alpha = ImageChops.screen(edge, ImageChops.screen(shadow, ring))  # edge over hairline over shadow
+    alpha.paste(0, mask=cover.point(lambda v: 255 if v >= 128 else 0))  # the window itself shows there
+    bands = [edge.point(lambda v, c=c: int(round(v * c / 255))) for c in (rgb[2], rgb[1], rgb[0])]
+    for hx, hy, hw, hh in holes:
+        box = (max(hx + m, 0), max(hy + m, 0), min(hx + m + hw, W), min(hy + m + hh, H))
+        if box[0] < box[2] and box[1] < box[3]:
+            for band in bands + [alpha]:
+                band.paste(0, box)
+    return m, W, H, Image.merge("RGBA", bands + [alpha]).tobytes()
+
+
+class Halo(Shade):
+    """The soft shadow, hairline and smoothed corners of one of the three windows (the panel on the right, the
+    strip, the Reply window), drawn outside its shape: a window of the Shade's kind (layered with per-pixel alpha,
+    click-through, never activated, owned by the panel, so it rises and sinks with the band), as large as its window
+    plus halo_margin() on every side. Drawn again only when the window's size, scale or the holes change; a move
+    alone moves it."""
+
+    CLASS, TITLE = "ClaudePlusFAAgentPanelHalo", "Field Agents Halo"
+
+    def follow(self, rect, s=1.0, corners=(1, 1, 1, 1), rgb=(255, 255, 255), others=()):
+        """rect: (x, y, w, h) of its window on screen, or None to hide; others: the other two windows' rectangles
+        (only those within reach are kept, so a far one changes nothing)."""
+        with self.lock:
+            if not self.hwnd:
+                return
+            if rect is None:
+                if self.shown:
+                    user32.ShowWindow(self.hwnd, 0)  # SW_HIDE
+                    self.shown = False
+                return
+            x, y, w, h = rect
+            reach = halo_margin(s)
+            holes = tuple((ox - x, oy - y, ow, oh) for ox, oy, ow, oh in others
+                          if ox < x + w + reach and ox + ow > x - reach and oy < y + h + reach and oy + oh > y - reach)
+            key = (w, h, round(s, 4), tuple(corners), tuple(rgb), holes)
+            if key != self.drawn:
+                m, W, H, bits = halo_paint(w, h, s, corners, rgb, holes)
+                self.push(x - m, y - m, W, H, bits)
+                self.drawn, self.at = key, (x, y, m)
+            elif self.at[:2] != (x, y):
+                m = self.at[2]
+                # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE: the picture stays, only its place changes
+                user32.SetWindowPos(self.hwnd, 0, x - m, y - m, 0, 0, 0x0001 | 0x0004 | 0x0010)
+                self.at = (x, y, m)
+            if not self.shown:
+                user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
+                self.shown = True
+
+
 # ---------- the paste key: agent-panel-paste.py, a process of its own ----------
 user32.FindWindowExW.restype = wt.HWND
 user32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
@@ -5660,10 +5815,17 @@ def set_zoom(window, f):
         return False
 
 
+SHAPERS = {}  # window -> shaper(x, y, w, h): its rounded region for a new size, set before the size (Panel.shape_window)
+
+
 def put(hwnd, after, x, y, w, h, flags):
     """SetWindowPos, then once more when the window did not end up at x, y, w, h: moved onto a monitor of another
     scale, Windows tells the window (WM_DPICHANGED) with a rectangle of its own, which a handler may apply on top
-    of ours. The second call lands on the same monitor, so no second change follows."""
+    of ours. The second call lands on the same monitor, so no second change follows. A rounded window (SHAPERS) gets
+    its region for the new size first, so it never shows a frame with square or misplaced corners."""
+    shaper = SHAPERS.get(hwnd)
+    if shaper and not flags & 0x0001:  # not SWP_NOSIZE
+        shaper(x, y, w, h)
     user32.SetWindowPos(hwnd, after, x, y, w, h, flags)
     if flags & 0x0003:  # SWP_NOSIZE or SWP_NOMOVE: nothing to compare
         return
@@ -5745,6 +5907,8 @@ class Panel:
         self.cache = load_cache()
         self.sessions, self.hidden = [], load_hidden()
         self.hwnd, self.icon, self.visible, self.page_ready, self.dragging = None, None, True, False, False
+        self.shaped, self.shape_lock, self.shape = {}, threading.Lock(), "right"  # rounded regions set (shape_window())
+        self.halos = {}  # "panel", "strip", "reply" -> its Halo (watch_halos())
         self.zooms = {}  # the zoom each page is drawn at ("panel", "strip", "reply", "alert", "view", "col"; missing: 1)
         self.panel_zoomed = 0.0  # when the panel's own page was last zoomed (zoom(), rescale())
         self.place_miss = None  # a dock rectangle Windows would not give the panel (keep_placed())
@@ -5810,10 +5974,10 @@ class Panel:
         with open(SHOTS_HTML, encoding="utf-8") as f:
             shtml = f.read()
         # min_size 0 x 0 also because pywebview's default 200 x 100 would hold the strip taller than it is drawn.
-        # shadow=True, as the panel: DWM's frame (square corners, 1 px border, its shadow), so the two read as one
+        # shadow=False: no DWM frame (it would square the corners round the rounded region); its Halo edges it
         self.strip = webview.create_window(SHOTS_TITLE, html=shtml, js_api=StripApi(self), width=360, height=82,
                                            min_size=(0, 0), frameless=True, easy_drag=False, on_top=False,
-                                           hidden=True, focus=False, shadow=True, background_color="#FFFFFF")
+                                           hidden=True, focus=False, shadow=False, background_color="#FFFFFF")
         self.strip_at, self.strip_drag, self.strip_now = strip_at(), None, None
         # the ":" reply's numbered lists, one per session (quote_poll): the clipboard's sequence number last read,
         # the lists ({session id: list}, kept in the hook's LIST file, read back at start so a restart keeps them)
@@ -5887,7 +6051,7 @@ class Panel:
         self.reply_key, self.head_key, self.reply_box, self.reply_now = None, None, None, None
         self.reply = None
         if self.reply_mod:
-            # shadow=True as the strip: DWM's frame, its own edged surface beside the strip's. Not focus=False: the user types
+            # shadow=False as the strip: rounded by its region, edged by its Halo. Not focus=False: the user types
             # into it, so a click activates it (quiet_forms() keeps it from taking the keyboard when it is made). Loaded
             # from its file, not as a string: a file page is a secure context, so it may record the microphone
             # (allow_microphone())
@@ -5895,7 +6059,7 @@ class Panel:
             drop_state()  # from the start, so the first drop on an answer box already has its paths
             self.reply = webview.create_window(REPLY_TITLE, url=rurl, js_api=ReplyApi(self), width=REPLY_W,
                                                height=200, min_size=(0, 0), frameless=True, easy_drag=False,
-                                               on_top=False, hidden=True, shadow=True, background_color="#FFFFFF")
+                                               on_top=False, hidden=True, shadow=False, background_color="#FFFFFF")
         self.pins = strip_pins()
         if self.pins != local("shot_pins") and local("shot_pins") is not None:  # a repeat or a bad entry: written clean
             try:
@@ -5954,6 +6118,7 @@ class Panel:
         self.dock = Edge(self.hwnd, self.opts.get("screen"))
         self.shadow = Shade(self.hwnd)
         self.homemark = HomeMark(self.hwnd)
+        SHAPERS[self.hwnd] = lambda x, y, w, h: self.shape_window("panel", self.hwnd, x, y, w, h)
         until = time.time() + SCALE_WAIT
         while self.rescale() is None and time.time() < until:  # sized by its page's own scale from the first show
             time.sleep(0.05)
@@ -5968,6 +6133,7 @@ class Panel:
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
         threading.Thread(target=self.watch_hover, daemon=True).start()
+        threading.Thread(target=self.watch_halos, daemon=True).start()
         threading.Thread(target=hotkey_loop, args=(self.events,), daemon=True).start()
         threading.Thread(target=self.watch_status, daemon=True).start()
         threading.Thread(target=self.watch_paste, daemon=True).start()
@@ -6194,9 +6360,9 @@ class Panel:
     def frame(self, dock):
         """pywebview's shadow=True forces DWM's frame on (DWMWA_NCRENDERING_POLICY = enabled): its shadow and
         1 px border. DWM draws them round the whole window rectangle and ignores the window region, so on top
-        they traced the hidden 476 px room as a line across the screen. On top the frame is off; on the right
-        it stays on, as it always was."""
-        policy = 1 if dock == "top" else 2  # DWMNCRP_DISABLED, DWMNCRP_ENABLED
+        they traced the hidden 476 px room as a line across the screen, and on the right they would square the
+        rounded top corners. The frame is off on both docks: on the right its Halo draws the shadow and edge."""
+        policy = 1  # DWMNCRP_DISABLED
         if self.nc != policy:
             self.nc = policy
             dwmapi.DwmSetWindowAttribute(self.hwnd, 2, ctypes.byref(ctypes.c_int(policy)), 4)
@@ -6205,8 +6371,13 @@ class Panel:
         """On top the window shows only the strip and what the page has open under it (a menu, a tooltip,
         the set-aside list); clicks anywhere else go to the windows below. On the right it shows whole."""
         self.frame(dock)
+        with self.shape_lock:
+            self.shape = dock
+            self.shaped.pop(self.hwnd, None)  # the top dock's region replaces the rounded one, and back
         if dock != "top":
-            user32.SetWindowRgn(self.hwnd, None, True)
+            r = wt.RECT()
+            user32.GetWindowRect(self.hwnd, ctypes.byref(r))
+            self.shape_window("panel", self.hwnd, r.left, r.top, r.right - r.left, r.bottom - r.top)
             self.shade(None)
             return
         s = self.dock.page_scale("top")
@@ -6233,6 +6404,62 @@ class Panel:
         _, _, work, _, _ = self.dock.monitor()
         s = self.dock.page_scale("top")
         self.shadow.set((work.left, work.top + int(round(STRIP * s)), work.right - work.left), self.rects, s)
+
+    def shape_window(self, key, hwnd, x, y, w, h):
+        """The rounded region of the panel on the right ("panel"), the strip or the Reply window, for its size w x h
+        at x, y: HALO_RADIUS at the scale of that place's display times the page's zoom, on the corners HALO_CORNERS
+        names. Set only when the size or radius changed. Called by put() before a new size, and by watch_halos()
+        when a window's size changed some other way (WM_DPICHANGED)."""
+        if w <= 0 or h <= 0:
+            return
+        r = corner_radius(w, h, self.scale((x, y, w, h)) * self.zooms.get(key, 1.0))
+        with self.shape_lock:
+            if (key == "panel" and self.shape != "right") or self.shaped.get(hwnd) == (w, h, r):
+                return
+            self.shaped[hwnd] = (w, h, r)
+            user32.SetWindowRgn(hwnd, round_region(w, h, r, HALO_CORNERS[key]), True)  # the system owns it now
+
+    def watch_halos(self):
+        """Its own thread: every HALO_EVERY, the panel (on the right), the strip and the Reply window are looked up
+        (shown, where, how large) and each one's Halo follows it: hidden with it, moved with it during a drag or
+        glide, drawn again when its size or scale changes, never over the other two. Without Pillow there is no
+        halo (the corners stay rounded)."""
+        try:
+            import PIL.ImageChops, PIL.ImageFilter  # noqa: F401  (halo_paint() needs them)
+            for key in HALO_CORNERS:
+                self.halos[key] = Halo(self.hwnd)
+        except Exception as e:
+            append_log(PANEL_LOG, "halo: none (%s)" % e)
+            return
+        said = set()  # each failure logged once, not every HALO_EVERY
+        while True:
+            wins = {"panel": self.hwnd if self.shape == "right" else None, "strip": self.strip_hwnd,
+                    "reply": getattr(self, "reply_hwnd", None)}
+            rects = {}
+            for key, hwnd in wins.items():
+                r = wt.RECT()
+                if hwnd and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd) \
+                        and user32.GetWindowRect(hwnd, ctypes.byref(r)) and r.right > r.left and r.bottom > r.top:
+                    rects[key] = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+            others = dict(rects)
+            r = wt.RECT()
+            if self.shape == "top" and user32.IsWindowVisible(self.hwnd) and user32.GetWindowRect(self.hwnd, ctypes.byref(r)):
+                # docked on top the panel has no halo of its own (its Shade), but no other shadow may fall on its strip
+                others["panel"] = (r.left, r.top, r.right - r.left, int(round(STRIP * self.dock.page_scale("top"))))
+            for key, halo in self.halos.items():
+                at = rects.get(key)
+                try:
+                    if at:
+                        self.shape_window(key, wins[key], *at)
+                        halo.follow(at, self.scale(at) * self.zooms.get(key, 1.0), HALO_CORNERS[key], HALO_RGB[key],
+                                    [v for k, v in others.items() if k != key])
+                    else:
+                        halo.follow(None)
+                except Exception as e:  # a failed drawing never stops the others, nor the next look
+                    if (key, str(e)) not in said:
+                        said.add((key, str(e)))
+                        append_log(PANEL_LOG, "halo %s: %s" % (key, e))
+            time.sleep(HALO_EVERY)
 
     def region(self, rects):
         """The page reports what it has open under the strip."""
@@ -8091,6 +8318,8 @@ class Panel:
         self.strip_hwnd = own_window(SHOTS_TITLE, visible=False)
         if self.strip_hwnd:
             self.float_style(self.strip_hwnd)
+            hwnd = self.strip_hwnd
+            SHAPERS[hwnd] = lambda x, y, w, h: self.shape_window("strip", hwnd, x, y, w, h)
             self.strip_ready = True
             self.strip_seen = -1  # the poll loop draws it on its next turn
 
@@ -8281,7 +8510,7 @@ class Panel:
             return
         x, y, w, h = rect
         self.zoom("strip", self.strip, zoom)  # the page drawn smaller when the band had to be (band_fit())
-        # no window region: DWM draws its frame round the whole rectangle and ignores a region (see frame())
+        # put() gives it its rounded region for the new size first; its Halo follows (watch_halos())
         # SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW: the owner keeps it above the panel; the keyboard stays put
         put(self.strip_hwnd, 0, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
         self.place_reply()
@@ -8296,6 +8525,8 @@ class Panel:
         if self.reply_hwnd:
             ex = user32.GetWindowLongW(self.reply_hwnd, -20)
             user32.SetWindowLongW(self.reply_hwnd, -20, (ex | 0x80) & ~0x40000 & ~0x08000000)
+            hwnd = self.reply_hwnd
+            SHAPERS[hwnd] = lambda x, y, w, h: self.shape_window("reply", hwnd, x, y, w, h)
             self.reply_ready, self.reply_key, self.head_key = True, None, None
             self.strip_seen = -1  # the poll loop hands it its head (update_strip()) on its next turn
             self.events.put("reply")
@@ -9762,6 +9993,8 @@ class Panel:
             self.shadow.close()
         if getattr(self, "homemark", None):
             self.homemark.close()
+        for halo in list(getattr(self, "halos", {}).values()):
+            halo.close()
         if getattr(self, "shots", None):
             self.shots.stop()
         if self.paste_proc and self.paste_proc.poll() is None and paste_window():

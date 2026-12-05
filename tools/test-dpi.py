@@ -229,7 +229,7 @@ class Put(unittest.TestCase):
             x, y, w, hh = state["rect"]
             ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = x, y, x + w, y + hh
             return True
-        return take(("put",), user32=types.SimpleNamespace(SetWindowPos=swp, GetWindowRect=rect))["put"], moves, state
+        return take(("put",), ("SHAPERS",), user32=types.SimpleNamespace(SetWindowPos=swp, GetWindowRect=rect))["put"], moves, state
 
     def test_set_again_when_the_scale_change_moved_it(self):
         put, moves, state = self.fake(True)
@@ -256,7 +256,7 @@ class Windows(unittest.TestCase):
     def ns(self, extra=()):
         return take(("band_layout", "band_fit", "reply_height", "put"),
                     ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_MIN", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
-                     "REPLY_MIN_W", "REPLY_BELOW", "ALERT_W", "ALERT_ROWS", "STRIP", "BAND_MAX", "PAGE_EXTRA"),
+                     "REPLY_MIN_W", "REPLY_BELOW", "ALERT_W", "ALERT_ROWS", "STRIP", "BAND_MAX", "PAGE_EXTRA", "SHAPERS"),
                     ("strip_rect", "card_h", "scale", "reply_place") + tuple(extra),
                     MonitorFromRect=lambda ref, flag: 2 if ref._obj.left >= 1920 else 1,
                     monitor_scale=lambda m: {1: 1.0, 2: 1.5}.get(m, 1.0),
@@ -301,7 +301,7 @@ class Windows(unittest.TestCase):
             u = types.SimpleNamespace(GetForegroundWindow=lambda: 7, SetWindowRgn=lambda *a: 1,
                                       SetWindowPos=lambda *a: moves.append(a), GetWindowRect=rect,
                                       IsWindowVisible=lambda h: True)
-            ns = take(("put", "fit_zoom"), ("ALERT_W", "ALERT_ROWS", "STRIP"), ("show_alert",), user32=u,
+            ns = take(("put", "fit_zoom"), ("ALERT_W", "ALERT_ROWS", "STRIP", "SHAPERS"), ("show_alert",), user32=u,
                       gdi32=types.SimpleNamespace(CreateRoundRectRgn=lambda *a: 1),
                       MonitorFromWindow=lambda h, f: mon, GetMonitorInfo=info, MONITORINFO=mi,
                       monitor_scale=lambda m: s, where_of=lambda x: "C:\\x", json=json, os=os, KNOCK="")

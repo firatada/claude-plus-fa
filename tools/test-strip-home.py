@@ -232,7 +232,7 @@ class Place(unittest.TestCase):
         moves = []
         u = type("U", (), {"IsWindowVisible": lambda self, h: False,
                            "SetWindowPos": lambda self, *a: moves.append(a), "ShowWindow": lambda self, *a: None})()
-        ns = take(("put",), (), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
+        ns = take(("put",), ("SHAPERS",), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
         def rect(h, ref):  # put() reads it back: where the last SetWindowPos put it (no monitor of another scale)
             x, y, w, hh = moves[-1][2:6]
             ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = x, y, x + w, y + hh
@@ -253,7 +253,7 @@ class Place(unittest.TestCase):
         moves = []
         u = type("U", (), {"IsWindowVisible": lambda self, h: True,
                            "SetWindowPos": lambda self, *a: moves.append(a), "ShowWindow": lambda self, *a: moves.append(a)})()
-        ns = take(("put",), (), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
+        ns = take(("put",), ("SHAPERS",), ("place_reply",), user32=u, wt=wt, ctypes=ctypes)
         p = ns["P"]()
         p.reply_ready, p.hwnd, p.reply_hwnd, p.reply_shown, p.reply_now, p.reply = True, 1, 2, True, None, None
         p.reply_box, p.head_key, p.reply_sid = (0, 0, 812), {"tabs": []}, "s"

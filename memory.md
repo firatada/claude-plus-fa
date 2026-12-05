@@ -79,7 +79,7 @@ This file is an index: before changing or answering anything about a topic that 
 - Every child process gets a clean environment (`clean_env()`), so sessions it opens never inherit `CLAUDE_CODE_CHILD_SESSION`.
 
 ## Field Agents: window and instance
-- Its window, one instance, the tray click, and how it docks on any display at any scale (per-monitor DPI aware, re-placed when the scale, resolution, displays or taskbar change): [`memory/windows.md`](./memory/windows.md).
+- Its window, its rounded corners and soft shadow (and the strip's and the Reply window's), one instance, the tray click, and how it docks on any display at any scale (per-monitor DPI aware, re-placed when the scale, resolution, displays or taskbar change): [`memory/windows.md`](./memory/windows.md).
 
 ## Field Agents: look
 - Spark theme (`mindmap/design_themes/spark_theme`) as CSS in `agent-panel.html`; fonts Segoe UI; no dark theme. Gold only for rewards.
@@ -125,7 +125,7 @@ This file is an index: before changing or answering anything about a topic that 
 - `options.json` `dock` = `right` (default) or `top`, set by dragging the header or the tray's *Dock on the Right* / *Dock at the Top*; injected as `window.DOCK`.
 - On top the window spans the work area's width, `STRIP` 46 + `DROP_ROOM` 440 logical px tall, clipped by `SetWindowRgn` to the strip plus whatever is open under it (`syncRegion` in the page reports every `.pop`, `.tip`, `.xbox`, `.say`, non-empty `#note` and open `#drop`; `region()` unions them as rounded rects). Clicks outside the region reach the windows below. The region is set before the window grows.
 - `syncRegion` waits for `pywebviewready` (`bridged`).
-- On top DWM's frame is off (`frame()`: `DWMWA_NCRENDERING_POLICY` disabled); on the right it stays on (pywebview `shadow=True`).
+- DWM's frame is off on both docks (`frame()`: `DWMWA_NCRENDERING_POLICY` disabled); on the right the panel's top corners are rounded and its Halo draws its shadow and edge ([`memory/windows.md`](./memory/windows.md) § Rounded corners and the soft shadow); on top the strip keeps its square edge and the `Shade` below.
 - Strip, left to right: grip, hero, count, 210 px search, tabs of 170 x 34 px (`body.top #list .card`: hero 28 px, the title cut, its signs, then the 20 px ctx bar and percent, the card's two lines in order; no age, flags or timer; a working tab breathes as a card), the link *Hidden, Deleted and Headless (n) ▾* opening a 300 px dropdown (`#drop`), Status, the `5h` / `Week` bars (hidden under 1400 px wide, where the search shrinks to 120 px), the hide button last.
 - Every item is `--tab` 34 px high and centred (6 px above and below); the header's hero 32 px, the count pill 18.
 - The row never scrolls: `#list` wraps and clips (`overflow: clip`), and `fit()` gives every tab past the first row `.off` (hidden, out of the Tab order), the oldest dropping off; the alert still announces a waiting session whose tab is hidden.

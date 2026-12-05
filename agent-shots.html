@@ -57,7 +57,7 @@ body {
 button { font: inherit; cursor: pointer; }
 #strip {
   height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 6px 30px 6px 6px;
-}  /* 30 = SHOT_PAD + SHOT_X: the close button's column */  /* no edge of its own: the window's DWM frame draws it, square with its shadow, as the panel's */
+}  /* 30 = SHOT_PAD + SHOT_X: the close button's column */  /* no edge of its own: the window's Halo draws it (hairline and shadow), round its rounded region */
 body.moving, body.moving * { cursor: grabbing !important; }
 /* a card: SHOT_W x --h (150 wide so the top row holds a pinned 2-digit badge, Pin and "Reading…"; --h from
    agent-panel.pyw, 73 for a reply window head of 85). The whole card is the button that opens the preview; its text
