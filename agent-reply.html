@@ -974,8 +974,9 @@ function sendList(answers, sources, order, ends) {
 }
 
 // The replies in what Copy and Send to Session hand the panel. A reply with no answer goes only as "<message id>#"
-// (bareReply(): quoted as it is): by its own Send to Session, or by Copy when no reply shown has an answer. Send All
-// to Session takes the answers alone (asked 2026-12-05: a reply with none, quoted whole, was wasted context). Pure, so
+// (bareReply(): quoted as it is): by its own Send to Session (Send All to Session when it is the one reply shown), or
+// by Copy when no reply shown has an answer. With two or more shown, Send All to Session takes the answers alone
+// (asked 2026-12-05: a reply with none, quoted whole, was wasted context). Pure, so
 // tools/test-reply.py runs them in node.
 function replyOf(key) { return key.slice(0, key.lastIndexOf("#")); }
 function bareReply(id) { return {key: id + "#", passage: "", text: "", line: -1}; }
@@ -1176,7 +1177,8 @@ function count() {
   const what = k > 1 ? `the ${k} replies you answered, with your answers inside them,` : "the reply you answered, with your answers inside it,";
   $("copy").dataset.tip = `Copies ${k ? what : m > 1 ? `the ${m} replies as they are` : "the reply as it is"} to paste anywhere.`;
   const where = S ? `into the prompt of ${S.name}, after what is there. Nothing is sent until you press Enter there.` : "";
-  $("send").dataset.tip = !S ? "" : !k ? "No reply has an answer yet, so nothing is pasted." : `Pastes ${what} ${where}`;
+  $("send").dataset.tip = !S ? "" : k ? `Pastes ${what} ${where}` : m === 1 ? `Pastes the reply as it is ${where}`
+    : "No reply has an answer yet, so nothing is pasted.";
   for (const rep of $("replies").querySelectorAll(".reply")) {
     const id = rep.dataset.id, has = answered.includes(id);
     rep.querySelector(".rsent").textContent = isSent(list, id) ? "sent" : "";
@@ -2632,10 +2634,13 @@ function sendReply(id) {  // a reply's own Send to Session: that reply alone
   paste(oneReply(ordered(), id));
 }
 $("send").addEventListener("click", () => {  // Send All to Session
-  const list = ordered();
-  if (!S || !shownReplies().length) { say(NO_REPLY, true); return; }
+  const list = ordered(), reps = S ? shownReplies() : [];
+  if (!reps.length) { say(NO_REPLY, true); return; }
+  // one reply shown (under Latest, a pin's chip, a History row): this is that reply's own send (asked 2026-12-06),
+  // so with no answer it pastes the reply as it is; only with two or more does no answer mean nothing to send
+  if (!list.length && reps.length === 1) { paste([bareReply(reps[0].id)]); return; }
   if (!list.length) { say(NO_ANSWER, true); return; }
-  paste(markOlder(list, shownReplies()));
+  paste(markOlder(list, reps));
 });
 
 // ---------- the area: a drag anywhere in the replies draws a rectangle; the blocks it touches copy as markdown ----------

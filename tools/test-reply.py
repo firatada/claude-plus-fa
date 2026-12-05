@@ -3524,6 +3524,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.emptySent = st();
   o.none = [T.copies[0][1], (T.sends || []).length, document.getElementById("say").textContent,
     document.getElementById("say").classList.contains("err")];
+  o.bareSent = T.sends[0][1];
   const type = (n, text) => {
     document.querySelectorAll("#replies .para")[n].click();
     const b = document.querySelectorAll("#replies .ans")[n] || document.querySelector(`#replies .ansrow[data-for="m1#${n}"] .ans`);
@@ -3541,7 +3542,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.getElementById("send").click();
   await later(50);
   o.sent2 = st();
-  o.sends = T.sends.map(s => s[1].map(a => [a.key, a.text]));
+  o.sends = T.sends.slice(1).map(s => s[1].map(a => [a.key, a.text]));
   const b = document.querySelector("#replies .ans");
   b.value = "yes, and more";
   b.dispatchEvent(new Event("input", {bubbles: true}));
@@ -3566,11 +3567,12 @@ class SendKeeps(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_never_off_with_no_answer_copy_takes_the_reply_and_send_all_says_so(self):
+    def test_never_off_with_no_answer_copy_and_send_all_take_the_one_reply_as_it_is(self):
         self.assertEqual(self.o["empty"], {"count": "No answer yet", "copy": False, "send": False, "boxes": []})
         self.assertEqual(self.o["emptySent"]["count"], "No answer yet")
         plain = [{"key": "m1#", "passage": "", "text": "", "line": -1}]
-        self.assertEqual(self.o["none"], [plain, 0, "No reply has an answer yet. Nothing was sent.", True])
+        self.assertEqual(self.o["none"], [plain, 1, "Pasted", False])
+        self.assertEqual(self.o["bareSent"], plain)
 
     def test_a_send_keeps_the_answers_and_a_second_press_pastes_them_again(self):
         self.assertEqual(self.o["typed"], {"count": "2 answers", "copy": False, "send": False, "boxes": ["yes", "no"]})
@@ -3658,8 +3660,9 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 """
 
 
-# One reply shown (asked 2026-12-06): no Send to Session of its own, Send All to Session is its one send, Pin stays on
-# the top line; a second reply brings each its own button at its foot back.
+# One reply shown (asked 2026-12-06): no Send to Session of its own, Send All to Session is its one send (with no
+# answer the reply as it is, under Latest, a pin's chip and a History row alike), Pin stays on the top line; a second
+# reply brings each its own button at its foot back, and two replies with no answer send nothing.
 ONE_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -3674,9 +3677,11 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const said = () => document.getElementById("say").textContent;
   const o = {one: {shape: shape(), pinRight: Math.round(rect(".rpin").right), mids: [mid(rect(".when")), mid(rect(".rpin"))],
     foot: document.getElementById("send").textContent}};
-  document.getElementById("send").click();
+  o.bareTip = document.getElementById("send").dataset.tip;
+  document.getElementById("send").click();  // no answer: the reply as it is, as its own send did
   await later(30);
-  o.nothing = {sends: (T.sends || []).length, said: said()};
+  o.bare = {sent: T.sends.slice(-1)[0][1], n: T.sends.length, said: said(), mark: R()[0].querySelector(".rsent").textContent,
+    count: document.getElementById("count").textContent};
   R()[0].querySelectorAll(".para")[1].click();
   await later(20);
   document.activeElement.value = "Yes, build it.";
@@ -3686,7 +3691,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.tip = document.getElementById("send").dataset.tip;
   document.getElementById("send").click();
   await later(30);
-  o.sent = {sent: T.sends[0][1].map(a => [a.key, a.text]), mark: R()[0].querySelector(".rsent").textContent,
+  o.sent = {sent: T.sends.slice(-1)[0][1].map(a => [a.key, a.text]), mark: R()[0].querySelector(".rsent").textContent,
     count: document.getElementById("count").textContent};
   reply.show(st([...one, {id: "m2", when: "10:05", text: "Done."}]));
   await later(50);
@@ -3694,6 +3699,33 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   reply.show(st(one));
   await later(50);
   o.again = shape();
+  // two replies, neither answered: Send All to Session sends nothing, as before
+  reply.show(st([{id: "n1", when: "11:01", text: "One."}, {id: "n2", when: "11:02", text: "Two."}]));
+  await later(50);
+  const before = T.sends.length;
+  document.getElementById("send").click();
+  await later(30);
+  o.several = {sends: T.sends.length - before, said: said(), tip: document.getElementById("send").dataset.tip};
+  // a pin's chip with no answer: its reply as it is
+  reply.show(Object.assign(st(one), {pins: [{id: "p1", label: "Pinned.", when: "09:00", text: "Pinned plan.\n\nOk?"}]}));
+  await later(50);
+  showView("p1");
+  await later(50);
+  document.getElementById("send").click();
+  await later(30);
+  o.pin = {sent: T.sends.slice(-1)[0][1].map(a => [a.key, a.text]), tip: document.getElementById("send").dataset.tip};
+  showView("");
+  await later(30);
+  // a History row's one-reply exchange with no answer: its reply as it is
+  T_API.exchange = (sid, id) => Promise.resolve(id ? {older: {id, replies: [{id: "h1", when: "08:00", text: "Old reply."}]}} : {older: null});
+  reply.show(Object.assign(st(one), {history: {rows: [{id: "x2", when: "08:00", text: "now", latest: true, replies: ["m1"]},
+    {id: "x1", when: "07:59", text: "old prompt", latest: false, replies: ["h1"]}], more: false}, older: null}));
+  await later(50);
+  document.querySelector('#hrows .hx[data-x="x1"]').click();
+  await later(60);
+  document.getElementById("send").click();
+  await later(30);
+  o.hist = {shown: R().map(r => r.dataset.id), sent: T.sends.slice(-1)[0][1].map(a => [a.key, a.text])};
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -4051,7 +4083,7 @@ class OneReply(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.o = page_run(ONE_TEST, budget=6000)
+        cls.o = page_run(ONE_TEST, budget=9000)
 
     def test_no_error(self):
         self.assertNotIn("error", self.o)
@@ -4063,9 +4095,21 @@ class OneReply(unittest.TestCase):
         self.assertLessEqual(abs(one["mids"][0] - one["mids"][1]), 1)
 
     def test_send_all_is_its_send(self):
-        self.assertEqual(self.o["nothing"], {"sends": 0, "said": "No reply has an answer yet. Nothing was sent."})
+        # no answer: the reply as it is (asked 2026-12-06), marked sent; the bar has no answer to count
+        self.assertEqual(self.o["bareTip"], "Pastes the reply as it is into the prompt of gameclub, after what is there. Nothing is sent until you press Enter there.")
+        self.assertEqual(self.o["bare"], {"sent": [{"key": "m1#", "passage": "", "text": "", "line": -1}], "n": 1, "said": "Pasted",
+                                          "mark": "sent", "count": "No answer yet"})
         self.assertTrue(self.o["tip"].startswith("Pastes the reply you answered, with your answers inside it, into the prompt of gameclub"))
         self.assertEqual(self.o["sent"], {"sent": [["m1#1", "Yes, build it."]], "mark": "sent", "count": "1 answer · sent"})
+
+    def test_several_replies_with_no_answer_send_nothing(self):
+        self.assertEqual(self.o["several"], {"sends": 0, "said": "No reply has an answer yet. Nothing was sent.",
+                                             "tip": "No reply has an answer yet, so nothing is pasted."})
+
+    def test_a_pins_chip_and_a_history_row_send_their_one_reply_as_it_is(self):
+        self.assertEqual(self.o["pin"]["sent"], [["p1#", ""]])
+        self.assertTrue(self.o["pin"]["tip"].startswith("Pastes the reply as it is into the prompt of gameclub"))
+        self.assertEqual(self.o["hist"], {"shown": ["h1"], "sent": [["h1#", ""]]})
 
     def test_a_second_reply_brings_each_its_own_button_at_its_foot(self):
         self.assertEqual(self.o["two"]["shape"], [[["Pin"], ["Send to Session"], True]] * 2)

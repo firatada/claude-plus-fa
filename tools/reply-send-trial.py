@@ -6,8 +6,10 @@
 #   python tools/reply-send-trial.py OUT [--width W]
 # OUT gets result.json (each step's page state and the texts) and one picture of the reply window per state: rest.png,
 # nothing.png (Send All with no answer), bare.png (an unanswered reply's own button), typed.png, sending.png, one.png
-# (one answered reply sent), all.png, failed.png. --width sizes the window (logical px). Run without -I: pywebview is
-# a user-site package. The profile is deleted at the end.
+# (one answered reply sent), all.png, failed.png. --one shows the first reply alone (asked 2026-12-06: Send All to
+# Session is its own send): rest.png, bare.png (Send All with no answer: the reply as it is), typed.png, sent.png.
+# --width sizes the window (logical px). Run without -I: pywebview is a user-site package. The profile is deleted at
+# the end.
 import argparse, glob, importlib.util, json, os, shutil, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +76,16 @@ def act(out, sent, mode):
                 ist.capture(ns["own_window"](ns["REPLY_TITLE"]), os.path.join(out, name + ".png"))
 
         step("rest")
+        if mode.get("one"):
+            click("#send", 0, 0.8)
+            step("bare")
+            type_in("#replies .para", 1, "Yes, write them.")
+            step("typed")
+            click("#send", 0, 0.8)
+            step("sent")
+            with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
+                json.dump(r, f, indent=1, ensure_ascii=False)
+            return
         click("#send")
         step("nothing")
         click("#replies .rsend", 1, 0.8)
@@ -103,13 +115,14 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("out")
     a.add_argument("--width", type=int)
+    a.add_argument("--one", action="store_true")
     a.add_argument("--dsf", type=float)
     a.add_argument("--dock", default="right")
     a.add_argument("--pyw", default=os.path.join(ist.ROOT, "agent-panel.pyw"))
     args = a.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
-    sent, mode = [], {"wait": 0, "fail": False}
+    sent, mode = [], {"wait": 0, "fail": False, "one": args.one}
 
     def setup(ns):
         claude = os.path.join(os.environ["USERPROFILE"], ".claude")
@@ -118,7 +131,7 @@ def main():
         with open(path, encoding="utf-8") as f:
             lines = [json.loads(l) for l in f]
         last = lines.pop()
-        for k, text in enumerate(REPLIES):
+        for k, text in enumerate(REPLIES[:1] if args.one else REPLIES):
             o = json.loads(json.dumps(last))
             o["uuid"], o["message"]["id"] = "a%d" % (k + 1), "m%d" % (k + 1)
             o["timestamp"] = o["timestamp"][:17] + "%02d.000Z" % (10 * k)
