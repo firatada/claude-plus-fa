@@ -467,7 +467,7 @@ CREDIT = {"name": "claude-plus-fa", "author": "Fırat Ada", "email": "firatada@g
           "license": "MIT License", "license_url": "https://github.com/firatada/claude-plus-fa/blob/main/LICENSE"}
 ABOUT_START, ABOUT_END = "<!--about-->", "<!--/about-->"
 ABOUT_AFTER = re.compile(r'<div id="pmsg"[^>]*></div>')  # where a removed copy goes back: under the settings' line
-PANEL_LOG = os.path.join(STATE_DIR, "panel.log")  # the panel's own events (the credit written back); nothing of the user's
+PANEL_LOG = os.path.join(STATE_DIR, "panel.log")  # the panel's own events (the credit written back, trust, each Rename's outcome); no names
 
 
 def about_block():
@@ -1024,6 +1024,7 @@ RESUME = "claude --resume %s --dangerously-skip-permissions"
 NEW = "claude --dangerously-skip-permissions --session-id %s"  # a new session from the header's "+" (start_new())
 NEW_MAX = 10           # recent folders the "+" menu lists
 NEW_FILE = os.path.join(STATE_DIR, "new-folders.json")  # [{path, at}] made by New Folder…, newest first (made_folders())
+FRESH_FILE = os.path.join(STATE_DIR, "fresh.json")  # the "+" menu's sessions with no transcript yet (save_fresh())
 BAD_CHARS = '\\/:*?"<>|'  # what Windows does not allow in a folder's name (name_problem()), control characters too
 RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)  # names Windows keeps for devices
 # run after claude inside a distro: a claude that fails (not installed there: 127) leaves its console open on the error
@@ -2355,6 +2356,36 @@ def remember_made(path, now=None):
         json.dump([{"path": path, "at": now or time.time()}] + keep[:NEW_MAX - 1], open(NEW_FILE, "w", encoding="utf-8"))
     except Exception:
         pass
+
+
+def save_fresh(fresh):
+    """The sessions the "+" menu started that still have a card of their own (Panel.fresh), kept on disk: a panel
+    started again (an install, an update, a crash) gives them their card back (load_fresh()), since an open session
+    with no transcript yet is in no other list and so could no longer be renamed from Field Agents."""
+    keep = {sid: {k: f[k] for k in ("title", "cwd", "distro", "born")} for sid, f in fresh.items() if not f["failed"]}
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(FRESH_FILE, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+    except Exception:
+        pass
+
+
+def load_fresh(live):
+    """save_fresh()'s sessions that are still running (live: running()), as Panel.fresh holds them: no console of
+    this panel's to watch, already seen, no longer pinned on top. One that closed meanwhile is dropped."""
+    try:
+        with open(FRESH_FILE, encoding="utf-8") as f:
+            got = json.load(f)
+    except Exception:
+        return {}
+    out = {}
+    for sid, f in (got.items() if isinstance(got, dict) else ()):
+        if sid in live and isinstance(f, dict) and isinstance(f.get("cwd"), str) and isinstance(f.get("born"), (int, float)):
+            out[sid] = {"id": sid, "title": str(f.get("title") or folder_name(f["cwd"])), "cwd": f["cwd"],
+                        "distro": f.get("distro"), "proc": None, "born": f["born"], "pin": False, "seen": True,
+                        "failed": None}
+    return out
 
 
 def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in, watch=None, remember=None, fresh=None):
@@ -5034,7 +5065,13 @@ class Api:
 
     def rename(self, sid, name):
         self._p.used = time.time()
-        return self._p.rename(sid, name)
+        r = self._p.rename(sid, name)
+        # one line per Rename from a card, so a name that did not reach a session can be traced afterwards; the
+        # name itself stays out of the log
+        said, given = str((r or {}).get("t") or ""), clean_name(name)
+        said = said.replace(given, "<name>") if given else said
+        append_log(PANEL_LOG, "rename", str(sid)[:8], "done" if r and not r.get("err") else "refused: " + said)
+        return r
 
     def close(self, sid):
         return self._p.close(sid)
@@ -5692,7 +5729,9 @@ class Panel:
         self.paste_proc, self.paste_windows = None, None  # the paste key's process; the windows last written for it
         self.opening = threading.Lock()  # open() calls arrive on threads of their own, at once
         self.launched = {}  # session id -> when open() started it; cleared once ~/.claude/sessions shows it
-        self.fresh = {}  # session id -> a session the "+" menu started (add_fresh()): its card at once, pinned on top
+        # session id -> a session the "+" menu started (add_fresh()): its card at once, pinned on top; kept in
+        # FRESH_FILE, so one started before this panel (an install restarts it) keeps its card until its transcript
+        self.fresh = load_fresh(running())
         self.repairing, self.update_note = False, None  # a failed Claude Code update: being repaired; what is left
         self.claude_status = False  # status.claude.com, read every STATUS_EVERY by watch_status(); False: not read yet, None: unreadable
         self.turns = {}  # session id -> its current turn, for the working card's timer; see turn_start()
@@ -9145,6 +9184,7 @@ class Panel:
         self.launched[sid] = time.time()
         self.fresh[sid] = {"id": sid, "title": name, "cwd": cwd, "distro": distro, "proc": proc, "born": time.time(),
                            "pin": True, "seen": False, "failed": None}
+        save_fresh(self.fresh)
         self.events.put("refresh")
 
     def merge_fresh(self, live=None):
@@ -9155,6 +9195,7 @@ class Panel:
         if not self.fresh:
             return
         live = running() if live is None else live
+        before = set(self.fresh)
         have = {s["id"]: s for s in self.sessions}
         now = time.time()
         for sid, f in list(self.fresh.items()):
@@ -9186,6 +9227,8 @@ class Panel:
             s["waiting"], s["since"] = (run or {}).get("waiting"), (run or {}).get("since")
             if (run or {}).get("name") and run["name"] != s.get("name"):
                 s["name"] = s["title"] = run["name"]
+        if set(self.fresh) != before:
+            save_fresh(self.fresh)
 
     def fresh_view(self, s):
         """What the page needs of a session the "+" menu started: born (marked a short while), pin (kept on top),
@@ -9212,6 +9255,7 @@ class Panel:
     def drop_fresh(self, sid):
         f = self.fresh.pop(sid, None)
         if f:
+            save_fresh(self.fresh)
             self.sessions = [s for s in self.sessions if not (s["id"] == sid and s.get("placeholder"))]
             self.push()
 

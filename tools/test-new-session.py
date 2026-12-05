@@ -36,7 +36,8 @@ NAMES = ("RESUME", "NEW", "NEW_MAX", "WSL_UNC", "KEEP_OPEN", "PROBE_WAIT", "QUIC
          "CREATE_NEW_CONSOLE", "CREATE_NO_WINDOW", "clean", "folder_exists", "open_session", "where_of", "folder_name",
          "wsl_folder", "claude_in", "new_way", "ended_quickly", "quick_exit_note", "recent_folders", "start_new", "ok",
          "err", "opening", "NEW_FILE", "BAD_CHARS", "RESERVED", "name_problem", "default_parent", "made_folders",
-         "remember_made", "make_folder", "slug", "FRESH_RENAME_WAIT", "FRESH_FAILED_KEEP")
+         "remember_made", "make_folder", "slug", "FRESH_RENAME_WAIT", "FRESH_FAILED_KEEP", "FRESH_FILE",
+         "save_fresh", "load_fresh")
 STATE = tempfile.mkdtemp(prefix="claude-plus-test-newstate-")  # the panel's state folder: new-folders.json
 atexit.register(shutil.rmtree, STATE, True)
 
@@ -98,11 +99,15 @@ def panel():
     ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
           "trust_folder": lambda folder: None,  # the trust flag is agent-panel-trust.py's (test-trust.py), never the real ~/.claude.json here
-          "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE}
+          "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE,
+          # Rename's own helpers (test-rename.py has them); the console is faked per test, nothing is typed anywhere
+          "clean_name": lambda n: " ".join(str(n or "").split()), "PLACEHOLDER": re.compile(r'^Try "[^"]*"$'),
+          "RENAME_WAIT": 0.3, "append_once": lambda path, text: False, "title_lines": lambda sid, name: ""}
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
                      + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
                      + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
-                     + method("fresh_ready", 3) + method("click", 2, "put_away"),
+                     + method("fresh_ready", 3) + method("click", 2, "put_away")
+                     + method("rename", 3, "fresh_ready"),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
     ns["panel_open"] = ns.pop("open")  # the panel's method, out of the way of the builtin open() the functions use
@@ -846,6 +851,91 @@ class Fresh(Base):
         del self.live[sid]
         self.assertEqual(me.fresh_ready(s, wait=1), "It closed before it could be renamed.")
         self.assertIn("WSL", me.fresh_ready(dict(s, distro="Ubuntu"), wait=0))
+
+
+class FreshAfterRestart(Fresh):
+    """A session the "+" menu started keeps its card when the panel starts again before its first prompt (an install
+    restarts the panel): measured 2026-12-05, a new session started at 23:18:48 lost its card when an install
+    restarted the panel 3 min later, so Rename could no longer type /rename into it and its name never changed."""
+
+    def setUp(self):
+        super().setUp()
+        if os.path.exists(P["FRESH_FILE"]):
+            os.remove(P["FRESH_FILE"])
+
+    def restarted(self):
+        """A panel started again: nothing in memory, Panel.fresh read back as __init__ does."""
+        me = self.panel(self.live)
+        me.fresh = P["load_fresh"](self.live)
+        return me
+
+    def screen(self, me, rows):
+        typed = []
+        P["console_rows"] = lambda pid: rows
+        P["prompt_text"] = lambda r: r[1].lstrip("❯  ") if r and len(r) > 1 else None
+        P["console_type"] = lambda pid, text: typed.append((pid, text)) or self.live[pid_sid[pid]].update(
+            name=text[len("/rename "):]) or True
+        P["session_name"] = lambda pid: self.live[pid_sid[pid]].get("name")
+        me.returns, me.opening, me.cache = {}, threading.Lock(), {}
+        pid_sid = {}
+        for sid, o in self.live.items():
+            pid_sid[o["pid"]] = sid
+        return typed
+
+    def test_card_and_rename_after_a_restart(self):
+        me = self.panel()
+        sid = self.start(me, "alpha")[0]["fresh"]
+        self.live[sid] = {"status": "idle", "pid": 4242, "name": None, "waiting": None, "since": None}
+        me.merge_fresh()
+        again = self.restarted()  # no transcript yet: scan() lists nothing for it
+        again.merge_fresh()
+        self.assertEqual([s["id"] for s in again.sessions], [sid])
+        s = again.sessions[0]
+        self.assertEqual((s["title"], s["status"], s["pid"]), ("alpha", "idle", 4242))
+        v = again.fresh_view(s)
+        self.assertTrue(v["noFile"])
+        self.assertNotIn("starting", v)  # it is open, not starting
+        self.assertFalse(v["pin"])  # a restart does not put it back on top
+        rule = "─" * 40
+        typed = self.screen(again, [rule, '❯ Try "how do I log an error?"', rule])
+        r = P["rename"](again, sid, "Alpha Ledger")
+        self.assertFalse(r["err"], r)
+        self.assertEqual(typed, [(4242, "/rename Alpha Ledger")])
+        self.assertEqual(s["title"], "Alpha Ledger")
+
+    def test_closed_meanwhile_or_failed_not_brought_back(self):
+        me = self.panel()
+        a = self.start(me, "alpha")[0]["fresh"]
+        b = self.start(me, "beta")[0]["fresh"]
+        me.fresh[b]["failed"] = time.time()
+        P["save_fresh"](me.fresh)
+        self.live[b] = {"status": "idle", "pid": 6}  # a failed start is never brought back
+        self.assertEqual(P["load_fresh"](self.live), {})  # a is not running any more
+        self.live[a] = {"status": "idle", "pid": 5}
+        self.assertEqual(list(P["load_fresh"](self.live)), [a])
+
+    def test_file_follows_the_cards(self):
+        me = self.panel()
+        sid = self.start(me, "alpha")[0]["fresh"]
+        self.live[sid] = {"status": "idle", "pid": 5}
+        self.assertEqual(list(P["load_fresh"](self.live)), [sid])
+        me.merge_fresh()
+        me.fresh[sid]["pin"] = False
+        me.sessions = [{"id": sid, "cwd": self.dirs["alpha"], "title": "alpha", "status": "idle", "at": time.time()}]
+        me.merge_fresh()  # its transcript is listed: an ordinary card from here on
+        self.assertEqual(P["load_fresh"](self.live), {})
+        other = self.start(me, "beta")[0]["fresh"]
+        self.live[other] = {"status": "idle", "pid": 6}
+        me.drop_fresh(other)
+        self.assertEqual(P["load_fresh"](self.live), {})
+
+    def test_unreadable_file(self):
+        with open(P["FRESH_FILE"], "w", encoding="utf-8") as f:
+            f.write("not json")
+        self.assertEqual(P["load_fresh"]({"x": {}}), {})
+        with open(P["FRESH_FILE"], "w", encoding="utf-8") as f:
+            json.dump({"x": {"cwd": 3}}, f)
+        self.assertEqual(P["load_fresh"]({"x": {}}), {})
 
 
 if __name__ == "__main__":
