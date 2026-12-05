@@ -1179,3 +1179,17 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - First drawn after the version on the same line (*claude-plus-fa v1.0.2 · Up to date · Check for Updates*): the settings view is about 230 px of text wide on the right dock, so the state broke across lines (*Up to / date*, *Checking for / updates…*). Moved to a line of its own under the version, no leading dot: every state then reads whole.
 - Seen in the hidden instance (`tools/about-update-shots-trial.py`, right dock, the release made up, GitHub's ask a stand-in): available, notes open, after Later (the line above Status gone, About unchanged), up to date, checking, checked (a newer release, in both places), a refused check in red with Try Again, downloading, failed. On top the settings view closes in the unfocused hidden window, so only the texts were checked there. Screenshots looked at and deleted.
 - `tools/test-updates.py` 61 (8 new).
+
+## 2026-12-05 Rename reaches the terminal: names and titles on 2.1.337
+- Reported by the maintainer with a screenshot: a card showed a name, the session's Windows Terminal tab another (`✳ ` + its `ai-title`). Asked: a card's Rename renames the session everywhere (Claude Code's name, the tab title), open or closed.
+- Found: that session's transcript held no `custom-title` and no `agent-name` (it was never renamed); its session file said `name` `project-d5`, `nameSource` `derived`, since its start. The card showed that name (`running()` took any `name`), the tab the `ai-title`.
+- Measured on Claude Code 2.1.337 (`tools/name-title-trial.py`, one hidden Claude Code on Haiku in a pseudo console, no window, folder `claude-plus-test-name-*`):
+  - Fresh start: title `✳ Claude Code`, session file `name` `work-02` `derived`, no name on the rule.
+  - After a reply: title `✳ <ai-title>`; `name` still `work-02`.
+  - Session file `name` rewritten from outside to Golf Seven (`nameSource` user): 5 s later the title still the `ai-title`; the file kept Golf Seven.
+  - `custom-title` and `agent-name` Hotel Eight appended while open: 5 s later nothing changed.
+  - `/rename India Nine` typed through the panel's `console_type()`: the session file showed it 0.41 s later, `nameSource` user; title `✳ India Nine`, rule `── India Nine ─`, both lines appended.
+  - Closed, Juliet Ten appended with `append_once(title_lines())`, resumed: title `✳ Juliet Ten`, rule and session file Juliet Ten (`user`).
+  - A session never named, closed and resumed: title `✳ <ai-title>` both times; `name` `work-f8`, then `work-75` (`derived`, new at each start).
+- So the card's Rename already reached the terminal both ways (typed /rename open, the two lines closed); what disagreed was an unnamed open session's card. Chosen: a `derived` name is not the session's name (`running()`; `claude_name()` in `glm-fallback.py`, whose limit window titled itself with it too), so the card, the Reply window tab and the tab matching go by the transcript's title, which is what the tab shows. The refusals while working, asking or with text typed stay (said under the card, the field kept with the name).
+- Tests: `test-rename.py` 27 (2 new: the panel's `running()` and the limit window's `claude_name()` leave a `derived` name out, keep a user's and an older file's without `nameSource`).

@@ -1585,7 +1585,12 @@ def running():
         if o.get("sessionId") and o.get("pid") and alive(o["pid"]) and not is_voice(o) and not is_test_dir(o.get("cwd"))                 and o["sessionId"] not in KEEPING:  # a keep-alive's fork is no session of the user's
             # waitingFor is set while a prompt in the session (a permission question, a dialog) waits
             # for an answer; the status then says "busy" (older versions) or "waiting" (2.1.319)
-            out[o["sessionId"]] = {"status": o.get("status") or "idle", "name": o.get("name"), "pid": o["pid"],
+            # "name" only when the user gave it (/rename, the card): Claude Code 2.1.337 also gives every session a
+            # name of its own at each start ("<folder>-<2 hex>", nameSource "derived", new at every resume) that no
+            # terminal title or prompt shows, so it would put a name on the card the tab never has (trials.md
+            # 2026-12-05); without one the card keeps the transcript's title, which is what the tab shows
+            name = o.get("name") if o.get("nameSource") != "derived" else None
+            out[o["sessionId"]] = {"status": o.get("status") or "idle", "name": name, "pid": o["pid"],
                                    "waiting": o.get("waitingFor") or (o.get("status") == "waiting" or None),
                                    "cwd": o.get("cwd"), "started": o.get("startedAt"),
                                    # stamped at each status change, so while busy it is when the turn began

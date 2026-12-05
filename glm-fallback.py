@@ -1237,10 +1237,12 @@ def reset_time(now, limits=None):
 def claude_name(pid):
     """The name Claude Code gave the session in its process's ~/.claude/sessions/<pid>.json: what its window title
     shows after the status glyph and what the Agent Panel matches window titles against (the card's name for a
-    session the user named). "" when there is none."""
+    session the user named). "" when there is none, and for the name Claude Code 2.1.337 makes up at each start
+    (nameSource "derived"), which no window title shows."""
     try:
         with open(os.path.join(HOME, ".claude", "sessions", "%d.json" % int(pid)), encoding="utf-8") as f:
-            return " ".join(str(json.load(f).get("name") or "").split())
+            o = json.load(f)
+        return "" if o.get("nameSource") == "derived" else " ".join(str(o.get("name") or "").split())
     except (OSError, ValueError, TypeError, AttributeError):
         return ""
 

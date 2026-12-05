@@ -254,5 +254,40 @@ class RenameOpen(Base):
         self.assertEqual(self.s["title"], "Old")
 
 
+class Names(unittest.TestCase):
+    """The name a session goes by is one the user gave: Claude Code 2.1.337 writes a made-up one at every start
+    (nameSource "derived", "<folder>-<2 hex>", new at each resume) that no terminal title shows (trials.md
+    2026-12-05). running() in the panel and claude_name() in the limit window leave it out."""
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="claude-plus-test-rename-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        os.makedirs(os.path.join(self.home, ".claude", "sessions"))
+        for pid, sid, name, source in ((101, "a", "project-d5", "derived"), (102, "b", "Delta Four", "user"),
+                                       (103, "c", "Older", None)):
+            o = {"pid": pid, "sessionId": sid, "cwd": "C:\\work", "status": "idle", "name": name}
+            if source:
+                o["nameSource"] = source
+            with open(os.path.join(self.home, ".claude", "sessions", "%d.json" % pid), "w", encoding="utf-8") as f:
+                json.dump(o, f)
+
+    def test_panel_running(self):
+        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "running"]
+        ns = {"os": os, "json": json, "CLAUDE": os.path.join(self.home, ".claude"), "alive": lambda pid: True,
+              "is_voice": lambda o: False, "is_test_dir": lambda c: False, "KEEPING": set()}
+        exec(compile(ast.Module(body=fn, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+        got = {sid: o["name"] for sid, o in ns["running"]().items()}
+        self.assertEqual(got, {"a": None, "b": "Delta Four", "c": "Older"})
+
+    def test_limit_window_claude_name(self):
+        with open(os.path.join(ROOT, "glm-fallback.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "claude_name"]
+        ns = {"os": os, "json": json, "HOME": self.home}
+        exec(compile(ast.Module(body=fn, type_ignores=[]), "glm-fallback.py", "exec"), ns)
+        self.assertEqual([ns["claude_name"](p) for p in (101, 102, 103, 999)], ["", "Delta Four", "Older", ""])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
