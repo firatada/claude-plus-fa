@@ -60,11 +60,17 @@ def record_limits(limits):
         pass
 
 
-def record_credit(sid, limits):
+def record_credit(sid, limits, cost=None):
     """Work on API credit (cp-worker.py): while this session's own status line shows its 5-hour or weekly limit at
     100 % (Claude Code caps the figure there) with a reset still ahead, the session still gets replies, so it is on
     extra usage: <session>.credit.json says which limit and when it resets. Removed once the figure is below 100.
-    cp-worker.py's mode() decides from it, and ends the mode by itself when a new window starts."""
+    cp-worker.py's mode() decides from it, and ends the mode by itself when a new window starts.
+
+    It also keeps what the session has cost since the mode began, for Field Agents' spending section: `since` (the
+    first refresh at 100 % for this window), `cost0` (Claude Code's cost.total_cost_usd then), `cost` (now) and
+    `carried` (what a counter that started again from nothing had reached: a new process that did not restore it).
+    Spent on extra usage, about: carried + cost - cost0. `spend` keeps rate_limits.spend_limit when Claude Code sends
+    it (a gateway sign-in only)."""
     if not sid or not isinstance(limits, dict):
         return
     path = os.path.join(os.path.expanduser("~"), ".claude", "state", "context", sid + ".credit.json")
@@ -72,15 +78,42 @@ def record_credit(sid, limits):
     for name in ("five_hour", "seven_day"):
         v = limits.get(name)
         try:
-            if float(v.get("used_percentage") or 0) >= 100 and float(v["resets_at"]) > now and \
-                    (hit is None or float(v["resets_at"]) > hit[1]):
+            if float(v.get("used_percentage") or 0) >= 100 and float(v["resets_at"]) > now and                     (hit is None or float(v["resets_at"]) > hit[1]):
                 hit = (name, float(v["resets_at"]))  # both used up: the later reset holds the session longer
         except (AttributeError, TypeError, KeyError, ValueError):
             continue
     try:
         if hit:
+            rec = {"limit": hit[0], "resets_at": hit[1], "at": now}
+            try:
+                cost = float(cost)
+            except (TypeError, ValueError):
+                cost = None
+            try:
+                with open(path) as f:
+                    old = json.load(f)
+                same = old["limit"] == hit[0] and abs(float(old["resets_at"]) - hit[1]) <= 60                     and float(old["resets_at"]) > now
+            except (OSError, ValueError, TypeError, KeyError):
+                old, same = {}, False
+            if same and "since" in old:
+                rec.update(since=old["since"], cost0=old.get("cost0"), cost=old.get("cost"),
+                           carried=old.get("carried") or 0)
+                if cost is not None:
+                    if rec["cost"] is not None and cost < rec["cost"]:
+                        # the counter started again (a new process that did not restore it): keep what it had reached
+                        rec["carried"] = rec["carried"] + rec["cost"] - (rec["cost0"] or 0)
+                        rec["cost0"] = 0
+                    if rec["cost0"] is None:
+                        rec["cost0"] = cost
+                    rec["cost"] = cost
+            else:
+                rec.update(since=now, cost0=cost, cost=cost, carried=0)
+            spend = limits.get("spend_limit")
+            if isinstance(spend, dict):
+                rec["spend"] = {k: spend[k] for k in ("used_usd", "limit_usd", "used_percentage", "resets_at", "period")
+                                if k in spend}
             with open(path, "w") as f:
-                json.dump({"limit": hit[0], "resets_at": hit[1], "at": now}, f)
+                json.dump(rec, f)
         elif os.path.exists(path):
             os.remove(path)
     except OSError:
@@ -131,7 +164,7 @@ parts.append(bar("ctx", ctx))
 
 limits = data.get("rate_limits") or {}
 record_limits(limits)
-record_credit(data.get("session_id"), limits)
+record_credit(data.get("session_id"), limits, (data.get("cost") or {}).get("total_cost_usd"))
 if "five_hour" in limits:
     h = limits["five_hour"]
     parts.append(bar("5h", h.get("used_percentage"), resets(h.get("resets_at"), "%H:%M")))

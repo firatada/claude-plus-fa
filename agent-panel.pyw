@@ -320,6 +320,12 @@ def settings_rows():
          "value": credit, "blocked": None, "why": None,
          "tip": "Turns it off. Sessions on extra usage do all the work there; no card flag." if credit else
                 "Turns it on. A session on extra usage sends its work to the API credit."},
+        {"key": "spend_section", "kind": "switch", "label": "Show What Extra Usage and API Credit Spend",
+         "hint": "While a session works on API credit, a section above Status shows until when the plan limit is used "
+                 "up and what extra usage and the API credit have spent since.",
+         "value": spend_on(), "blocked": None, "why": None,
+         "tip": "Turns it off. No section; the worker's runs are still recorded." if spend_on() else
+                "Turns it on. The section shows while a session works on API credit."},
         {"key": "limits_watch", "kind": "switch", "label": "Watch Claude Code's Size Limits",
          "hint": "Once a week, and after Claude Code updates, reads Claude Code's documentation and the installed Claude "
                  "Code for how much of a file Read returns and how much of CLAUDE.md and MEMORY.md loads. A change shows "
@@ -413,6 +419,14 @@ def set_setting(key, value):
         else:
             out = ok("On. A session on extra usage sends its work to the API credit." if value else
                      "Off. Sessions on extra usage do all the work there.")
+    elif key == "spend_section":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            out = ok("On. The section shows while a session works on API credit." if value else
+                     "Off. No section; the worker's runs are still recorded.")
     elif key == "limits_watch":
         if not isinstance(value, bool):
             out = err("Not saved: that is not on or off.")
@@ -736,6 +750,45 @@ def credit_view(sessions, now):
     ready, path = mod.key_found()
     return {sid: {"limit": mod.LIMIT_NAMES.get(m["limit"], m["limit"]), "until": mod.until_text(m), "ready": ready,
                   "keyFile": path} for sid, m in found.items()}
+
+
+# ----- the spending section: while a session works on API credit, what extra usage and the API credit spent -----
+# cp-worker.py spend_view() does the sums (the status line's records, the worker's runs.jsonl); the page draws it
+# above Status (agent-panel.html drawSpend()). Neither balance can be read without a sign-in, so each row links the
+# page that shows it.
+SPEND_PAGES = {"extra": "https://claude.ai/settings/usage",            # extra usage: spent, monthly limit, left
+               "credit": "https://platform.claude.com/settings/billing"}  # the API credit's balance
+
+
+def spend_on():
+    """The spending section: "spend_section" in claude-plus.local.json, on unless set to false (the settings view's
+    switch); read at every push."""
+    return local("spend_section") is not False
+
+
+def spend_of(credit, now):
+    """The section's figures (cp-worker.py spend_view()) while an open session shown with the work on API credit flag
+    (`credit`, credit_view()) is in the mode and the switch is on; None otherwise, and when they cannot be read."""
+    mod = credit_py()
+    if not credit or not mod or not spend_on() or not hasattr(mod, "spend_view"):
+        return None
+    try:
+        return mod.spend_view(list(credit), now)
+    except Exception:
+        return None
+
+
+def open_spend(which, startfile=None):
+    """A See Balance link in the spending section, in the default browser; None when handed on, else err()."""
+    url = SPEND_PAGES.get(which)
+    if not url:
+        return err("Only the balance pages open here.")
+    try:
+        ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)  # ASFW_ANY: the page was clicked, what opens comes up
+        (startfile or os.startfile)(url)
+    except OSError:
+        return err("Could not open the browser. The page is " + url)
+    return None
 TRUST_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-trust.py")
 
 
@@ -4950,6 +5003,13 @@ class Api:
             return err("Could not open the browser. The page is " + STATUS_PAGE)
         return None
 
+    def spend_link(self, which):
+        # a See Balance link in the spending section: claude.ai's usage page or platform.claude.com's billing
+        try:
+            return open_spend(str(which))
+        except Exception:
+            return err("Could not open this.")
+
     def about_link(self, which):
         # a link in the settings view's About section: the mail app or the license on GitHub (open_credit())
         try:
@@ -8902,6 +8962,7 @@ class Panel:
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
                "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view()}
+        out["spend"] = spend_of(credit, now)  # the spending section above Status, or None
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out

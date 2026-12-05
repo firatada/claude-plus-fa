@@ -16,13 +16,19 @@
 #               stdin) and prints only the worker's final report. ANTHROPIC_API_KEY (glm-fallback.py api_key())
 #               goes into that child's environment only, never printed or logged. One worker per folder: its
 #               session id is kept in ~/.claude/state/cp-worker/workers.json and later calls resume it, so it
-#               keeps its context and its prompt cache; --new starts a fresh one.
+#               keeps its context and its prompt cache; --new starts a fresh one. Each run's cost and tokens go
+#               to ~/.claude/state/cp-worker/runs.jsonl (no key, no brief, no report): what Claude Code's result
+#               reports, less what it restored from the worker's earlier runs (a resume carries the session's
+#               cost-state over), so a line is that run alone.
+#   spending    spend_view() sums it all for Field Agents' section while a session is in the mode: the limit and
+#               its reset, extra usage spent since the mode began (about: the sessions' own cost figures, from the
+#               status line's records) and the API credit the worker spent since then and today.
 #
 # The setting: "work_on_api_credit" in claude-plus.local.json, on unless false (Field Agents' settings view); off
 # means no instruction and no card flag.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
-import hashlib, importlib.util, json, os, shutil, subprocess, sys, time
+import glob, hashlib, importlib.util, json, mmap, os, shutil, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".claude", "state", "context")               # statusline.py writes here
@@ -31,6 +37,8 @@ RETURN_DIR = os.path.join(HOME, ".claude", "state", "glm-return")       # glm-fa
 LOCAL_FILE = os.path.join(HOME, ".claude", "claude-plus.local.json")
 WORKER_DIR = os.path.join(HOME, ".claude", "state", "cp-worker")
 WORKERS = os.path.join(WORKER_DIR, "workers.json")                       # folder -> its worker's session id
+RUNS = os.path.join(WORKER_DIR, "runs.jsonl")                            # one line per worker run: its cost, tokens
+PROJECTS = os.path.join(HOME, ".claude", "projects")                     # the worker's transcript, for its cost-state
 HERE = os.path.dirname(os.path.abspath(__file__))
 FALLBACK = (os.path.join(HERE, "glm-fallback.py"),                       # installed beside it, or the repo
             os.path.join(HOME, ".claude", "hooks", "glm-fallback.py"))
@@ -38,6 +46,10 @@ SETTING = "work_on_api_credit"
 LIMIT_NAMES = {"five_hour": "5-hour", "seven_day": "weekly"}
 NEWER = 60          # seconds: a resets_at this much later than the mode's is a new window
 LOCK_WAIT = 2       # seconds between looks at a folder's worker lock held by another call
+RUNS_KEEP = 40 * 86400  # runs.jsonl keeps this long; older lines go when the file passes RUNS_TRIM bytes
+RUNS_TRIM = 256 * 1024
+TOKENS = (("inputTokens", "input"), ("outputTokens", "output"), ("cacheReadInputTokens", "cache_read"),
+          ("cacheCreationInputTokens", "cache_write"))
 MACHINE = ("<task-notification>", "<system-reminder>", "Keep-alive from claude-plus")  # not prompts of a person
 
 STEER = (
@@ -127,7 +139,8 @@ def mode(sid, now=None):
             pass
     if stopped(sid, now):
         return None
-    return {"limit": limit, "resets_at": resets, "at": at}
+    return {"limit": limit, "resets_at": resets, "at": at, "since": m.get("since"), "cost0": m.get("cost0"),
+            "cost": m.get("cost"), "carried": m.get("carried"), "spend": m.get("spend")}
 
 
 def until_text(m):
@@ -240,18 +253,182 @@ def say(text, key=None):
     sys.stderr.write("cp-worker: " + text.strip() + "\n")
 
 
-def report_of(out):
-    """(result text, session id, is_error) from `claude -p --output-format json` (one object, or a list of events
-    ending in the result)."""
+def result_of(out):
+    """The result object of `claude -p --output-format json` (one object, or a list of events ending in it), or
+    None."""
     try:
         v = json.loads(out)
     except ValueError:
-        return None, None, True
+        return None
     if isinstance(v, list):
         v = next((e for e in reversed(v) if isinstance(e, dict) and e.get("type") == "result"), None)
-    if not isinstance(v, dict):
+    return v if isinstance(v, dict) else None
+
+
+def report_of(out):
+    """(result text, session id, is_error) from `claude -p --output-format json`."""
+    v = result_of(out)
+    if v is None:
         return None, None, True
     return v.get("result"), v.get("session_id"), bool(v.get("is_error")) or v.get("subtype") not in (None, "success")
+
+
+# ---------- what each run cost (runs.jsonl) ----------
+def usage_of(model_usage):
+    """{input, output, cache_read, cache_write} summed over a modelUsage object's models."""
+    out = {k: 0 for _, k in TOKENS}
+    for u in (model_usage or {}).values() if isinstance(model_usage, dict) else ():
+        for src, k in TOKENS:
+            try:
+                out[k] += int(u.get(src) or 0)
+            except (AttributeError, TypeError, ValueError):
+                pass
+    return out
+
+
+def cost_base(session):
+    """What a --resume of `session` starts its counters from: the last cost-state line of its transcript (Claude Code
+    2.1.337 restores it on a resume, -p included, so the result's total_cost_usd and modelUsage run on from there).
+    (cost, tokens); (0, zeros) for a new worker or a transcript without one."""
+    zero = (0.0, usage_of(None))
+    if not session:
+        return zero
+    found = glob.glob(os.path.join(PROJECTS, "*", session + ".jsonl"))
+    if not found:
+        return zero
+    try:
+        with open(found[0], "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            at = len(m)
+            while True:  # the last line whose type is cost-state (the words may stand inside other lines too)
+                at = m.rfind(b'"cost-state"', 0, at)
+                if at < 0:
+                    return zero
+                start = m.rfind(b"\n", 0, at) + 1
+                end = m.find(b"\n", at)
+                try:
+                    line = json.loads(m[start:end if end >= 0 else len(m)].decode("utf-8"))
+                except ValueError:
+                    continue
+                if isinstance(line, dict) and line.get("type") == "cost-state":
+                    return float(line.get("totalCostUSD") or 0), usage_of(line.get("modelUsage"))
+    except (OSError, ValueError, TypeError):
+        return zero
+
+
+def record_run(result, base, folder, ok, now=None):
+    """One line in runs.jsonl for a finished run: when, its worker session, what it cost and its tokens, that run
+    alone (the result's totals less `base`, what the resume restored). Nothing of the key, the brief or the report.
+    Never raises: a run whose cost could not be recorded is still a run that worked."""
+    now = time.time() if now is None else now
+    try:
+        total = float(result.get("total_cost_usd"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    b_cost, b_tok = base
+    tok = usage_of(result.get("modelUsage"))
+    if total + 1e-9 >= b_cost:
+        cost = total - b_cost
+        tok = {k: max(0, v - b_tok.get(k, 0)) for k, v in tok.items()}
+    else:  # the counter did not run on from the transcript's: the result is this run alone
+        cost = total
+    line = {"at": round(now, 3), "session": result.get("session_id"), "folder": os.path.basename(folder.rstrip("\\/")),
+            "cost_usd": round(max(0.0, cost), 6), "tokens": tok, "ok": bool(ok)}
+    try:
+        os.makedirs(WORKER_DIR, exist_ok=True)
+        with open(RUNS, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+        if os.path.getsize(RUNS) > RUNS_TRIM:
+            keep = [r for r in runs() if r["at"] >= now - RUNS_KEEP]
+            with open(RUNS + ".tmp", "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(r) + "\n" for r in keep)
+            os.replace(RUNS + ".tmp", RUNS)
+    except OSError:
+        pass
+    return line
+
+
+def runs():
+    """Every recorded run, oldest first; lines that cannot be read are skipped."""
+    out = []
+    try:
+        with open(RUNS, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    r = json.loads(raw)
+                    r["at"], r["cost_usd"] = float(r["at"]), float(r["cost_usd"])
+                    out.append(r)
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+# ---------- the spending section in Field Agents ----------
+def extra_spent(m):
+    """About what one session spent on extra usage since its mode began (statusline.py record_credit()): Claude Code's
+    own cost figure for it, at API prices. None when the status line never gave one."""
+    try:
+        if m.get("cost") is None or m.get("cost0") is None:
+            return None
+        return max(0.0, float(m.get("carried") or 0) + float(m["cost"]) - float(m["cost0"]))
+    except (TypeError, ValueError):
+        return None
+
+
+def day_start(now):
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
+def when_text(ts, now):
+    """14:00 today, Mon 14:00 on another day."""
+    return time.strftime("%H:%M" if day_start(ts) == day_start(now) else "%a %H:%M", time.localtime(ts))
+
+
+def spend_view(open_ids, now=None):
+    """What Field Agents' spending section says, or None when no open session in `open_ids` is in the mode.
+
+        in mode = every session whose record mode() keeps (open or closed: its spending happened)
+        if none of open_ids is in it: none
+        limit, until = the record whose reset is latest (all are used up until then)
+        since = the earliest mode start among them
+        extra = the sum of extra_spent() of those records (about); known = whether any gave a figure
+        left = the latest record's spend_limit (a gateway sign-in only): used and limit in USD, exact
+        credit = the worker runs since `since`, and since the start of today: cost, runs, tokens
+    """
+    now = time.time() if now is None else now
+    found = {}
+    for path in glob.glob(os.path.join(STATE, "*.credit.json")):
+        sid = os.path.basename(path)[:-len(".credit.json")]
+        m = mode(sid, now)
+        if m:
+            found[sid] = m
+    if not any(sid in found for sid in open_ids):
+        return None
+    last = max(found.values(), key=lambda m: m["resets_at"])
+    since = min(m.get("since") or m["at"] for m in found.values())
+    spent = [x for x in (extra_spent(m) for m in found.values()) if x is not None]
+    newest = max(found.values(), key=lambda m: m["at"])
+    left = None
+    sp = newest.get("spend") or {}
+    try:
+        if sp.get("limit_usd") is not None and sp.get("used_usd") is not None:
+            left = {"used": float(sp["used_usd"]), "limit": float(sp["limit_usd"]),
+                    "left": max(0.0, float(sp["limit_usd"]) - float(sp["used_usd"]))}
+    except (TypeError, ValueError):
+        left = None
+    rs, today = runs(), day_start(now)
+
+    def total(rows):
+        tok = sum(sum((r.get("tokens") or {}).values()) for r in rows if isinstance(r.get("tokens"), dict))
+        return {"usd": round(sum(r["cost_usd"] for r in rows), 6), "runs": len(rows), "tokens": tok}
+    ready, path = key_found()
+    return {"limit": LIMIT_NAMES.get(last["limit"], last["limit"]), "until": until_text(last),
+            "since": when_text(since, now), "sinceAt": since,
+            "extra": round(sum(spent), 6) if spent else None, "extraLeft": left,
+            "credit": total([r for r in rs if r["at"] >= since]), "today": total([r for r in rs if r["at"] >= today]),
+            "ready": ready, "keyFile": path}
 
 
 def worker(args):
@@ -286,6 +463,7 @@ def worker(args):
     lock = take_lock(folder)
     try:
         session = None if new else (workers().get(folder_key(folder)) or {}).get("session")
+        base = cost_base(session)  # what the resume will restore, so the run's own cost can be told apart
         argv = [exe, "-p", "--permission-mode", "bypassPermissions", "--output-format", "json",
                 "--append-system-prompt", WORKER_RULES] + (["--resume", session] if session else [])
         try:
@@ -296,6 +474,7 @@ def worker(args):
             return 1
         out = r.stdout.decode("utf-8", "replace")
         result, sid, failed = report_of(out)
+        record_run(result_of(out), base, folder, not failed and not r.returncode and result is not None)
         if sid and not failed:
             save_worker(folder, sid)
         if failed or r.returncode or result is None:

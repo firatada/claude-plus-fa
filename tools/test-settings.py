@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
-         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on")
+         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -119,7 +119,7 @@ class Settings(unittest.TestCase):
         self.installed()
         r = self.rows()
         self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
-                                  "trust_folders", "work_on_api_credit", "limits_watch"])
+                                  "trust_folders", "work_on_api_credit", "spend_section", "limits_watch"])
         self.assertIs(r["drive_pause"]["value"], False)
         self.assertEqual(r["drive_pause"]["kind"], "switch")
         self.assertIsNone(r["drive_pause"]["blocked"])

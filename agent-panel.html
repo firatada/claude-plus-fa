@@ -366,6 +366,27 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* the words, then the actions: on one line when both fit, else the actions on a line of their own */
 #upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
 #upd .ua { white-space: nowrap; }
+/* The spending section (drawSpend()): while a session works on API credit, the plan limit used up and until when,
+   then one row each for extra usage and the API credit with what they spent since, See Balance where the row's
+   sentence ends. The update line's quiet look, never a pulse; it fades in, and leaving it fades while its height
+   closes, so what is under it slides down (design.md "What opens, appears, leaves or moves is animated"). */
+#spend { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
+  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease);
+  overflow: hidden; box-shadow: var(--spend-lift, 0 0 transparent); }
+#spend[hidden] { display: none; }
+#spend .sh { color: var(--text); font-weight: 600; }
+#spend .srow b { font-weight: 400; color: var(--text); }
+#spend .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer;
+  white-space: nowrap; transition: transform .16s ease-out; }
+#spend .ub:hover { text-decoration: underline; }
+#spend .ub:active { transform: scale(.97); }
+#spend .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+#spend .usep { color: var(--faint); padding: 0 3px 0 0; }
+#spend .sa { white-space: nowrap; }  /* the dot goes with See Balance when the row wraps */
+#spend.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
+  transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  #spend { animation: none; } #spend .ub:active { transform: none; } #spend.going { transition: opacity .12s linear; } }
 /* Claude Code's size limits changed (agent-panel-limits.py): the update line's quiet look, never a pulse; one row
    per change with its source at the row's end, Dismiss where the last sentence ends. Leaving, it fades while its
    height closes, so what is under it slides up (design.md "What opens, appears, leaves or moves is animated"). */
@@ -665,7 +686,8 @@ body.top #usage { flex: none; margin: 0; padding: 0; border: 0; display: flex; g
 body.top .u { grid-template-columns: auto 28px auto; gap: 6px; height: var(--tab); }
 body.top .u span:last-child { min-width: 0; }
 /* a message about the whole panel, and one about a card, float under the strip */
-body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px) + var(--spendh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #spend { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px)); right: 16px; width: 360px; margin: 0; --spend-lift: var(--shadow-pop); }
 body.top #sizes { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top .say { position: fixed; }
@@ -762,6 +784,7 @@ body.top #drop.open {
   <div id="sizes" hidden></div>
   <div id="upd" hidden></div>
   <div id="note"></div>
+  <div id="spend" role="region" aria-label="Spending on extra usage" hidden></div>
   <div id="foot">
     <button id="footer" type="button" data-tip data-full="Lists the sessions kept out of the main list"></button>
     <button id="status" type="button" data-tip><span class="sdot" id="sdot"></span>Status</button>
@@ -869,7 +892,7 @@ function tick(now) {
 // reported, at its laid-out place and corner radius, whenever it changes
 let regionKey = "", bridged = false;
 function syncRegion() {
-  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #upd:not([hidden]), #sizes:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
+  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #upd:not([hidden]), #sizes:not([hidden]), #spend:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, r].map(Math.round);
   }).concat([...document.querySelectorAll(".say.think i")].map(e => {
@@ -1190,6 +1213,7 @@ function holdOrder(els, list) {
 
 function render() {
   headerMascot();
+  drawSpend();
   const q = $("q").value.trim().toLowerCase();
   const all = state.sessions, nAside = all.filter(aside).length, nMain = all.length - nAside;
   const found = all.filter(s => !q || (s.title + "\n" + s.path).toLowerCase().includes(q));
@@ -1541,6 +1565,75 @@ $("sizes").addEventListener("click", e => {
     el.hidden = true; document.body.style.removeProperty("--sizesh");
     if (bridged) api().sizes_dismiss();
   }, 130);
+});
+// ----- the spending section (agent-panel.pyw spend_of(), cp-worker.py spend_view()): shown while a session works on
+// API credit, above Status. Extra usage's figure is the sessions' own cost as Claude Code counts it, so it says
+// "about"; the API credit's is each worker run's own cost as Claude Code reports it. Neither balance can be read
+// without a sign-in, so each row ends in See Balance, the page that shows it. Built once while shown, then only its
+// words change, so a pointer or the keyboard on See Balance keeps its place.
+let spendShown = false, spendGoing = null;
+const usd = v => "$" + Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const SPEND_TIPS = {
+  extra: "Opens Usage on claude.ai in your browser, where extra usage, its monthly limit and what is left are shown",
+  credit: "Opens Billing on platform.claude.com in your browser, where the API credit's balance is shown",
+};
+function spendWords(u) {
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const head = `${cap(u.limit)} limit used up until ${u.until}`;
+  let extra = u.extra == null ? `Extra usage: <b>no figure yet</b> since ${esc(u.since)}`
+    : `Extra usage: <b>about ${usd(u.extra)}</b> since ${esc(u.since)}`;
+  if (u.extraLeft) extra += `, <b>${usd(u.extraLeft.left)}</b> of ${usd(u.extraLeft.limit)} left`;
+  const extraTip = "About: what the sessions on extra usage cost since the limit was used up, as Claude Code counts it " +
+    "at API prices. claude.ai has the exact amount" + (u.extraLeft ? "; what is left is its own figure." : ".");
+  const c = u.credit || {}, t = u.today || {}, runs = n => n === 1 ? "1 run" : `${n} runs`;
+  const credit = u.ready ? `API credit: <b>${usd(c.usd)}</b> since ${esc(u.since)}, <b>${usd(t.usd)}</b> today`
+    : "API credit: <b>not used</b>, no API key";
+  const creditTip = u.ready ? `${runs(c.runs || 0)} by cp-worker since ${u.since} (${Number(c.tokens || 0).toLocaleString("en-US")} ` +
+    `tokens), ${runs(t.runs || 0)} today. Each run's cost as Claude Code reports it, from its tokens at API prices.`
+    : `No API key was found in ${u.keyFile || "the API credit's key file"}, so the work is not sent to the API credit.`;
+  return {head, extra, extraTip, credit, creditTip};
+}
+function drawSpend() {
+  const u = state.spend, el = $("spend");
+  if (!u) {
+    if (!spendShown || spendGoing) return;
+    spendShown = false; tipHide();
+    if (el.hidden) return;
+    el.style.maxHeight = el.offsetHeight + "px";
+    el.offsetHeight;  // the height it closes from
+    el.classList.add("going");
+    spendGoing = setTimeout(() => {
+      spendGoing = null;
+      if (state.spend) return drawSpend();  // came back while it left
+      el.hidden = true; el.className = ""; el.style.maxHeight = ""; el.innerHTML = "";
+      document.body.style.removeProperty("--spendh");
+    }, 130);
+    return;
+  }
+  if (spendGoing) { clearTimeout(spendGoing); spendGoing = null; }
+  const w = spendWords(u);
+  if (!spendShown || !el.querySelector(".sh")) {
+    el.className = ""; el.style.maxHeight = "";
+    el.innerHTML = `<div class="sh"></div>` + ["extra", "credit"].map(k =>
+      `<div class="srow"><span class="sx" data-k="${k}" data-tip></span> <span class="sa"><span class="usep" aria-hidden="true">·</span>` +
+      `<button type="button" class="ub" data-a="${k}" data-tip data-full="${esc(SPEND_TIPS[k])}">See Balance</button></span></div>`).join("");
+    el.hidden = false; spendShown = true;
+    el.style.animation = "none"; el.offsetWidth; el.style.animation = "";  // fades in each time it comes
+  }
+  const sh = el.querySelector(".sh");
+  if (sh.textContent !== w.head) sh.textContent = w.head;
+  for (const [k, html, tip] of [["extra", w.extra, w.extraTip], ["credit", w.credit, w.creditTip]]) {
+    const x = el.querySelector(`.sx[data-k="${k}"]`);
+    if (x.dataset.html !== html) { x.innerHTML = html; x.dataset.html = html; }
+    x.dataset.full = tip;
+  }
+  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--spendh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+}
+$("spend").addEventListener("click", e => {
+  const b = e.target.closest(".ub");
+  if (!b || !state.spend) return;
+  tipHide();
+  if (bridged) api().spend_link(b.dataset.a).then(r => r && say(null, r.t, r.err));
 });
 function sayGone() {
   clearTimeout(sayJob);
