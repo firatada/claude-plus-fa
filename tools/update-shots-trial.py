@@ -1,7 +1,9 @@
 # Trial: the update line in Field Agents, in a hidden test instance (tools/instance-shots-trial.py: its own mutex and
 # event names, a throwaway claude-plus-test- profile, every window cloaked) with a made-up newer release written into
-# its updates.json; nothing asks GitHub. Captures the panel in four states:
+# its updates.json; nothing asks GitHub. Captures the panel in these states:
 #   rest.png      "Update available: v<x> · What's New · Update · Later"
+#   pulse-low.png, pulse-peak.png  the Ready line's pulse held at its start (0 s) and its peak (0.9 s of 1.8 s)
+#   hover.png     the pointer on the line (a pointerenter): the pulse stopped
 #   notes.png     What's New open, the release's notes under the line
 #   updating.png  the install under way (the progress line)
 #   failed.png    the update failed, the version still running named
@@ -54,6 +56,24 @@ def main():
                 "JSON.stringify({line: document.querySelector('#upd') && !document.querySelector('#upd').hidden ? "
                 "document.querySelector('#upd').innerText : null})")
         shot("rest")
+
+        def pulse(name, at):  # the line's pulse held at one moment, then captured
+            result[name] = panel.window.evaluate_js(
+                "(() => { const a = document.getAnimations().filter(a => a.animationName === 'beckon');"
+                " a.forEach(x => { x.pause(); x.currentTime = %d; });"
+                " return JSON.stringify({held: a.length, opacity: getComputedStyle(document.querySelector('#upd'), '::before').opacity}); })()" % at)
+            time.sleep(0.4)
+            inst.capture(panel.hwnd, os.path.join(out, name + ".png"))
+        pulse("pulse-low", 0)
+        pulse("pulse-peak", 900)
+        panel.window.evaluate_js("document.getAnimations().filter(a => a.animationName === 'beckon').forEach(a => a.play());"
+                                 "document.querySelector('#upd').dispatchEvent(new PointerEvent('pointerenter'))")
+        time.sleep(0.6)
+        inst.capture(panel.hwnd, os.path.join(out, "hover.png"))
+        result["hover"] = panel.window.evaluate_js(
+            "JSON.stringify({cls: document.querySelector('#upd').className,"
+            " anim: getComputedStyle(document.querySelector('#upd'), '::before').animationName})")
+        panel.window.evaluate_js("document.querySelector('#upd').dispatchEvent(new PointerEvent('pointerleave'))")
         panel.window.evaluate_js("document.querySelector('#upd .ub[data-a=notes]').click()")
         shot("notes", 1.0)
         panel.window.evaluate_js("document.querySelector('#upd .ub[data-a=notes]').click()")

@@ -45,6 +45,7 @@
   --shadow-pop: 0 10px 30px rgba(10, 26, 64, .16); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
   --glow: 0 4px 14px rgba(27, 77, 245, .35); --glow-red: 0 4px 14px rgba(225, 29, 72, .35);
   --glow-green: 0 0 14px 2px rgba(22, 163, 74, .45);   /* the working card's breath at its peak */
+  --glow-blue: 0 0 14px 2px rgba(27, 77, 245, .35);    /* the update line's pulse at its peak */
   --tip-bg: rgba(10, 26, 64, .88);
   --r-card: 14px; --r-ctl: 10px; --r-pill: 20px; --r-small: 6px;
   --edge: 16px;              /* every box and every heading starts here */
@@ -345,8 +346,21 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* claude-plus-fa's own update: one quiet line above the bottom link (no window, no popup), its actions inline where
    its sentence ends; What's New opens the release's notes under it, short and scrollable */
 #upd { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
-  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease); }
+  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease);
+  position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift); }
 #upd[hidden] { display: none; }
+/* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
+   waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent. A layer
+   under the words fades in and out every 1.8 s, ease-in-out: at its peak the --hit tint, a 2 px --blue border inside
+   the box (on top the window is clipped to the box) and, on the right dock, a soft blue glow; at rest the quiet line.
+   Only the layer's opacity moves, the words never dim; 0.56 Hz, far under 3 Hz. It stops while the pointer is on the
+   line (.hold), and is not there with What's New open, while updating (the progress words are enough) or on a
+   failure (red stays still). Under reduced motion: no pulse, a still 2 px blue border. */
+#upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--hit); box-shadow: inset 0 0 0 2px var(--blue), var(--glow-blue); opacity: 0;
+  transition: opacity .2s var(--ease); }
+#upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
+@keyframes beckon { 50% { opacity: 1; } }
 #upd .ut { color: var(--text); }
 #upd.err .ut { color: var(--red); }
 /* the words, then the actions: on one line when both fit, else the actions on a line of their own */
@@ -571,6 +585,8 @@ body.prefs #prefs {
   .card.ask { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); }
   /* the working card holds its tint with a stronger ring instead of breathing */
   .card.busy { box-shadow: var(--card-shadow), 0 0 0 2.5px var(--green); }
+  /* the update line waiting for the reader holds a stronger border instead of pulsing */
+  #upd.beckon { border-color: var(--blue); box-shadow: var(--upd-lift), inset 0 0 0 1px var(--blue); }
 }
 
 /* ----- the top dock: one strip, --strip high, over the top edge ----- */
@@ -637,7 +653,7 @@ body.top .u { grid-template-columns: auto 28px auto; gap: 6px; height: var(--tab
 body.top .u span:last-child { min-width: 0; }
 /* a message about the whole panel, and one about a card, float under the strip */
 body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; max-width: 420px; margin: 0; }
-body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; box-shadow: var(--shadow-pop); }
+body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top .say { position: fixed; }
 body.top .say::before { display: none; }
 /* the hidden, deleted and headless sessions: a list under the strip, opened by its link */
@@ -1345,7 +1361,7 @@ function announce(text) { $("live").textContent = ""; requestAnimationFrame(() =
 // state.update: null, or {phase, version, from, notes, got, error}. phase: ready (a newer release), wait (a dictation
 // take first), download, verify, save, install (the updater runs; the panel closes and opens again), done, failed.
 // The wait shows its fixed line alone, no changing lines (waiting.md): the panel around it is still in use.
-let updOpen = false, updKey = "";
+let updOpen = false, updKey = "", updHold = false;
 const UPD_TEXT = {
   ready: u => `Update available: v${u.version}`,
   wait: u => `Waiting for the dictation to finish before updating to v${u.version}…`,
@@ -1389,7 +1405,8 @@ function drawUpd() {
   updKey = key;
   const first = el.hidden;
   el.hidden = false;
-  el.className = (u.phase === "failed" ? "err" : "") + (updOpen ? " open" : "");
+  el.className = [u.phase === "failed" && "err", updOpen && "open", u.phase === "ready" && !updOpen && "beckon",
+                  updHold && "hold"].filter(Boolean).join(" ");
   if (first) { el.style.animation = "none"; el.offsetWidth; el.style.animation = ""; }
   const text = UPD_TEXT[u.phase] ? UPD_TEXT[u.phase](u) : "";
   const buttons = acts.map(a => {
@@ -1450,6 +1467,9 @@ $("aupd").addEventListener("click", e => {
   const call = UPD_ACTS[b.dataset.a](state.about)[2];
   if (call && bridged) api()[call]();
 });
+// the pulse rests while the pointer is on the line: it has been seen, and the buttons are being read
+$("upd").addEventListener("pointerenter", () => { updHold = true; $("upd").classList.add("hold"); });
+$("upd").addEventListener("pointerleave", () => { updHold = false; $("upd").classList.remove("hold"); });
 $("upd").addEventListener("click", e => {
   const b = e.target.closest(".ub");
   if (!b || !state.update) return;
