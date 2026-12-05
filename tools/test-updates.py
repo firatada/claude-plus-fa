@@ -141,6 +141,16 @@ class Check(unittest.TestCase):
         self.assertTrue(U.check_due(now, now - 24 * 3600, True))
         self.assertFalse(U.check_due(now, now - 59, True))
 
+    def test_a_failed_check_in_words(self):
+        say = U.check_failure
+        self.assertIn("too many checks", say(urllib.error.HTTPError(U.LATEST_URL, 403, "rate limit", {}, None)))
+        self.assertIn("too many checks", say(urllib.error.HTTPError(U.LATEST_URL, 429, "slow down", {}, None)))
+        self.assertEqual(say(urllib.error.HTTPError(U.LATEST_URL, 502, "bad gateway", {}, None)), "GitHub answered with error 502")
+        self.assertIn("within 20 seconds", say(urllib.error.URLError(TimeoutError("timed out"))))
+        self.assertIn("within 20 seconds", say(TimeoutError("timed out")))
+        self.assertIn("could not be reached", say(urllib.error.URLError(OSError("getaddrinfo failed"))))
+        self.assertEqual(say(ValueError("Expecting value")), "GitHub's answer could not be read")
+
     def test_offered(self):
         self.assertTrue(U.offered("1.1.0", "1.0.0", {}))
         self.assertFalse(U.offered("1.0.0", "1.0.0", {}))
@@ -457,7 +467,7 @@ class Runner(unittest.TestCase):
 
 # ----- the panel's side, taken out of agent-panel.pyw -----
 NAMES = ("load_restore", "RESTORE_MAX", "CLOSED_BY_PRESS")
-METHODS = ("failed_before", "update_view", "update_later", "dismiss_failure", "update_now", "upd_step", "update_run",
+METHODS = ("failed_before", "update_view", "about_view", "ask_github", "check_now", "update_later", "dismiss_failure", "update_now", "upd_step", "update_run",
            "follow_updater", "save_restore", "after_update", "restore_parts")
 
 
@@ -500,7 +510,8 @@ class PanelSide(unittest.TestCase):
         self.ns, cls, self.local = panel_parts(self.d, self.logs)
         p = self.p = cls()
         p.upd_mod, p.version = U, "1.0.0"
-        p.upd_job = p.upd_failed = p.upd_done = p.upd_current = p.view_closed = p.restoring = None
+        p.upd_job = p.upd_failed = p.upd_done = p.upd_current = p.view_closed = p.restoring = p.upd_check = None
+        p.ask_lock = threading.Lock()
         p.updating, p.visible, p.page_ready, p.reply_ready, p.view_ready = False, True, True, True, True
         p.view_at, p.reply_pick, p.strip_now, p.strip_items = None, None, None, []
         p.window, p.reply = Win({"app.snapshot()": '{"q": "loan"}'}), Win()
@@ -527,6 +538,94 @@ class PanelSide(unittest.TestCase):
         self.assertEqual(self.p.update_view(time.time() + 24 * 3600 + 5)["phase"], "ready")
         self.local["updates"] = False
         self.assertIsNone(self.p.update_view(time.time() + 24 * 3600 + 5))
+
+    def test_about_line_whether_or_not_later(self):
+        self.assertEqual(self.p.about_view(), {"phase": "unknown"})  # GitHub never answered: Check for Updates alone
+        self.latest()
+        ready = {"phase": "ready", "version": "1.1.0", "notes": "- New"}
+        self.assertEqual(self.p.about_view(), ready)
+        self.p.update_later()
+        self.assertIsNone(self.p.update_view())
+        self.assertEqual(self.p.about_view(), ready)  # Later hides the line above Status, never the About line
+        self.latest("1.0.0")
+        self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
+        U.save_json(self.ns["UPD_STATE"], {"checked": time.time(), "latest": None})  # no release yet
+        self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
+        self.local["updates"] = False
+        self.assertIsNone(self.p.about_view())
+
+    def test_about_line_own_release_already_installed_is_up_to_date(self):
+        self.local["show_own_releases"] = True
+        self.latest("1.0.0")
+        self.assertTrue(self.p.update_view()["current"])
+        self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
+
+    def test_about_line_follows_the_update_and_its_failure(self):
+        self.latest()
+        self.p.update_later()
+        self.p.upd_job = {"phase": "download", "version": "1.1.0", "notes": "- New", "got": 4096}
+        self.assertEqual(self.p.about_view(), dict(self.p.upd_job, **{"from": "1.0.0"}))
+        self.assertEqual(self.p.about_view(), self.p.update_view())  # the same progress as the line
+        self.local["updates"] = False
+        self.assertEqual(self.p.about_view()["phase"], "download")  # an update under way still shows
+        self.local["updates"] = True
+        self.p.upd_job, self.p.upd_failed = None, {"version": "1.1.0", "error": "the download is not a zip file", "from": "1.0.0"}
+        self.assertEqual(self.p.about_view(), {"phase": "failed", "version": "1.1.0", "from": "1.0.0",
+                                               "error": "the download is not a zip file"})
+
+    def check(self, answer):
+        """Check for Updates with GitHub's answer faked (a release, None, or an exception), its thread run at once."""
+        p, mod = self.p, type("M", (), {})()
+        for k in ("load_json", "save_json", "newer", "plain", "check_failure", "later_on", "offered", "LATER"):
+            setattr(mod, k, getattr(U, k))
+        mod.CHECKING_SHOWN, seen = 0, []
+
+        def fetch():
+            seen.append(p.about_view())  # what the About line says while GitHub is asked
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        mod.fetch_latest, p.upd_mod = fetch, mod
+        self.ns["threading"] = type("T", (), {"Thread": lambda target, daemon: type("t", (), {"start": lambda s: target()})()})
+        p.check_now()
+        return seen
+
+    def test_check_for_updates_asks_now_past_the_hourly_limit(self):
+        self.latest("1.0.0")  # asked a moment ago: the daily check would not ask again within the hour
+        before = U.load_json(self.ns["UPD_STATE"])["checked"]
+        seen = self.check({"version": "1.2.0", "notes": "- Newer", "url": ""})
+        self.assertEqual(seen, [{"phase": "checking"}])
+        self.assertEqual(self.p.about_view(), {"phase": "ready", "version": "1.2.0", "notes": "- Newer"})
+        self.assertEqual(self.p.update_view()["version"], "1.2.0")  # the line above Status offers it too
+        self.assertGreaterEqual(U.load_json(self.ns["UPD_STATE"])["checked"], before)
+        self.assertTrue(any("checked GitHub: latest release v1.2.0" in l for l in self.logs))
+
+    def test_check_for_updates_up_to_date_and_later_kept(self):
+        self.latest("1.0.0")
+        self.p.update_later()
+        self.check({"version": "1.0.0", "notes": "", "url": ""})
+        self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
+        st = U.load_json(self.ns["UPD_STATE"])
+        self.assertTrue(U.later_on(st, time.time()))  # the ask did not undo Later
+
+    def test_check_for_updates_failure_said_in_place_then_cleared(self):
+        self.latest("1.0.0")
+        self.check(urllib.error.HTTPError(U.LATEST_URL, 403, "rate limit", {}, None))
+        view = self.p.about_view()
+        self.assertEqual(view["phase"], "checkfail")
+        self.assertIn("too many checks", view["error"])
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["latest"]["version"], "1.0.0")  # the last answer kept
+        self.check({"version": "1.0.0", "notes": "", "url": ""})  # Try Again
+        self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
+
+    def test_check_for_updates_not_while_updating_checking_or_off(self):
+        for setup in (lambda: setattr(self.p, "upd_job", {"phase": "download", "version": "1.1.0"}),
+                      lambda: setattr(self.p, "upd_check", {"phase": "checking"}),
+                      lambda: self.local.__setitem__("updates", False)):
+            self.p.upd_job = self.p.upd_check = None
+            self.local.clear()
+            setup()
+            self.assertEqual(self.check({"version": "1.2.0", "notes": "", "url": ""}), [])  # GitHub not asked
 
     def test_failure_line_and_failed_before(self):
         U.save_json(os.path.join(self.ns["UPD_DIR"], "progress.json"),

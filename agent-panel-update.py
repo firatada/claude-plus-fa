@@ -38,6 +38,7 @@ INSTALL_WAIT = 600                 # seconds install.py may run (it installs Pyt
 START_WAIT = 90                    # seconds the new panel gets to record that it has started
 DONE_SHOWN = 10                    # seconds "Updated to v<x>." stays in the line
 CURRENT_SHOWN = 5                  # seconds "Already on v<x>." stays in the line (show_own_releases)
+CHECKING_SHOWN = 0.8               # seconds "Checking for updates…" stays at least, so a quick answer is seen as one
 KEEP_OLD = 24 * 3600               # leftovers of an update (download, copies) older than this are deleted at start
 # the files a release's tree must hold, besides VERSION
 EXPECTED = ("install.py", "install.cmd", "uninstall.py", "agent-panel.pyw", "agent-panel.html",
@@ -160,6 +161,19 @@ def fetch_latest(opener=None):
         if e.code == 404:
             return None
         raise
+
+
+def check_failure(e):
+    """What a failed ask (fetch_latest()) says in the About line, after "Could not check: "."""
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code in (403, 429):
+            return "GitHub refused, too many checks from this network. Try again in an hour"
+        return "GitHub answered with error %s" % e.code
+    if isinstance(e, TimeoutError) or "timed out" in str(e):
+        return "GitHub did not answer within %d seconds" % NET_WAIT
+    if isinstance(e, OSError):
+        return "GitHub could not be reached. Check the internet connection"
+    return "GitHub's answer could not be read"
 
 
 def offered(latest, installed, state, own=False):

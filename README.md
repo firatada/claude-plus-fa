@@ -84,7 +84,7 @@ To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your ow
 
 ### Updates
 
-When a new version is out, we say so in one line in Field Agents. Click **Update** and we download it from this page, install it and reopen Field Agents as you left it; your sessions keep running. If the install fails, we put your version back. We check GitHub once a day and send nothing about you; `"updates": false` in `claude-plus.local.json` turns the check off.
+When a new version is out, we say so in one line in Field Agents. Click **Update** and we download it from this page, install it and reopen Field Agents as you left it; your sessions keep running. If the install fails, we put your version back. **Later** hides the line for a day; Settings → About always shows whether a newer version is out, with **Update** there too, or **Check for Updates** to ask now. We check GitHub once a day and send nothing about you; `"updates": false` in `claude-plus.local.json` turns the check off.
 
 ## More
 

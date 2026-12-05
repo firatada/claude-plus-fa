@@ -352,18 +352,18 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* the words, then the actions: on one line when both fit, else the actions on a line of their own */
 #upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
 #upd .ua { white-space: nowrap; }
-#upd .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
-#upd .ub:hover { text-decoration: underline; }
-#upd .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
-#upd .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
-#upd .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
-#upd.open .notes { grid-template-rows: 1fr; }
-#upd .notes > div { min-height: 0; overflow: hidden; }
-#upd .nb { max-height: 160px; overflow-y: auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+:is(#upd, #aupd) .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
+:is(#upd, #aupd) .ub:hover { text-decoration: underline; }
+:is(#upd, #aupd) .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+:is(#upd, #aupd) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
+:is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
+#upd.open .notes, #anotes.open { grid-template-rows: 1fr; }
+:is(#upd, #about) .notes > div { min-height: 0; overflow: hidden; }
+:is(#upd, #about) .nb { max-height: 160px; overflow-y: auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
   color: var(--text); overflow-wrap: anywhere; }
-#upd .nb p { margin: 0 0 4px; }
-#upd .nb h4 { margin: 4px 0 2px; font-size: 11px; font-weight: 600; }
-#upd .nb ul { margin: 0 0 4px; padding-left: 16px; }
+:is(#upd, #about) .nb p { margin: 0 0 4px; }
+:is(#upd, #about) .nb h4 { margin: 4px 0 2px; font-size: 11px; font-weight: 600; }
+:is(#upd, #about) .nb ul { margin: 0 0 4px; padding-left: 16px; }
 #note.err { color: var(--red); border-color: var(--red-tint); }
 /* a standing fact about the whole panel, not a failure of something the reader did */
 #note.warn { color: var(--text); background: var(--amber-tint); border-color: var(--amber-line); }
@@ -471,6 +471,15 @@ body.prefs #prefs {
 .alink:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
 #amsg { color: var(--red); }
 #amsg:not(:empty) { margin-top: 4px; }
+/* the About line's update state (drawAbout()): on its own line under the version (the view is too narrow for both
+   on one, and a state cut across two lines reads badly), the words, then the actions kept together; a newer release
+   or an update under way in the text colour, a failure in red */
+#aupd { display: block; }
+#aupd:empty { display: none; }
+#aupd.new .ut { color: var(--text); }
+#aupd.err .ut { color: var(--red); }
+#aupd .ua { white-space: nowrap; }
+#aupd .ub { white-space: nowrap; }
 #usage { margin: 0 var(--edge); padding: 8px 0 10px; border-top: 1px solid var(--line); }
 .u { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; height: 22px;
      font-size: 11px; color: var(--muted); }
@@ -709,7 +718,8 @@ body.top #drop.open {
   <!--about-->
   <section id="about" aria-labelledby="about-h">
     <h3 id="about-h">About</h3>
-    <p>claude-plus-fa<span id="aver"></span></p>
+    <p>claude-plus-fa<span id="aver"></span><span id="aupd"></span></p>
+    <div id="anotes" class="notes"><div><div class="nb"></div></div></div>
     <p>Made by Fırat Ada · <button type="button" class="alink" data-a="mail" data-tip
       data-full="Opens your mail app">firatada@gmail.com</button></p>
     <p>© 2026 Fırat Ada. <button type="button" class="alink" data-a="license" data-tip
@@ -1348,11 +1358,13 @@ const UPD_TEXT = {
   failed: u => `Update to v${u.version} failed: ${u.error}. You still have v${u.from}.`,
 };
 const UPD_ACTS = {  // [label, what it does (its tooltip), the api call]
-  notes: u => [updOpen ? "Hide Notes" : "What's New", updOpen ? "Hides the notes of v" + u.version : "Shows what changed in v" + u.version, null],
+  notes: (u, open = updOpen) => [open ? "Hide Notes" : "What's New", open ? "Hides the notes of v" + u.version : "Shows what changed in v" + u.version, null],
   update: u => ["Update", u.current ? `You already have v${u.version}; nothing is downloaded, and this line closes`
     : `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it; your sessions keep running`, "update_now"],
   retry: u => ["Try Again", `Downloads v${u.version} again and installs it`, "update_now"],
   later: () => ["Later", "Hides this for 24 hours", "update_later"],
+  check: () => ["Check for Updates", "Asks GitHub now whether a newer version is out", "check_updates"],
+  recheck: () => ["Try Again", "Asks GitHub again whether a newer version is out", "check_updates"],
 };
 function updNotes(md) {  // the release's notes (markdown) as plain blocks: headings, bullets, paragraphs; nothing runs
   let html = "", list = false;
@@ -1391,6 +1403,53 @@ function drawUpd() {
   el.querySelector(".nb").innerHTML = u.notes ? updNotes(u.notes) : "";
   if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--updh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }
+// ----- the same in the About section (agent-panel.pyw about_view()), whether or not Later hides the line: under the
+// version, a newer release (What's New, Update), Up to date or nothing yet asked (Check for Updates), Check for
+// Updates' wait and failure, or the update under way or failed in the line's own words. The check is one ask, NET_WAIT
+// 20 s at most, beside a view still in use: its fixed line alone, no changing lines (waiting.md).
+let aboutOpen = false, aboutKey = "";
+const ABOUT_TEXT = {
+  ready: u => `v${u.version} available`,
+  uptodate: () => "Up to date",
+  unknown: () => "",
+  checking: () => "Checking for updates…",
+  checkfail: u => `Could not check: ${u.error}.`,
+  failed: u => `Update to v${u.version} failed: ${u.error}.`,
+};
+const ABOUT_ACTS = {ready: ["notes", "update"], uptodate: ["check"], unknown: ["check"], checkfail: ["recheck"], failed: ["retry"]};
+function drawAbout() {
+  const u = state.about, el = $("aupd"), notes = $("anotes");
+  if (!u) { el.innerHTML = ""; aboutKey = ""; aboutOpen = false; notes.className = "notes"; return; }
+  if (u.phase !== "ready") aboutOpen = false;
+  const key = JSON.stringify([u, aboutOpen]);
+  if (key === aboutKey) return;
+  aboutKey = key;
+  const job = !ABOUT_TEXT[u.phase], acts = ABOUT_ACTS[u.phase] || [];
+  const text = job ? (UPD_TEXT[u.phase] ? UPD_TEXT[u.phase](u) : "") : ABOUT_TEXT[u.phase](u);
+  // the words keep their node, so a screen reader hears each new state once; an update under way is already heard
+  // from the line above Status
+  if (!el.querySelector(".ut")) el.innerHTML = `<span class="ut" role="status"></span><span class="ua"></span>`;
+  el.className = u.phase === "failed" || u.phase === "checkfail" ? "err" : u.phase === "ready" || job ? "new" : "";
+  const ut = el.querySelector(".ut");
+  ut.setAttribute("aria-live", job ? "off" : "polite");
+  if (ut.textContent !== text) ut.textContent = text;
+  const had = el.contains(document.activeElement) && document.activeElement.dataset.a;  // the keyboard stays on it
+  el.querySelector(".ua").innerHTML = acts.map((a, i) => {
+    const [label, tip] = UPD_ACTS[a](u, aboutOpen);
+    return `${i || text ? `<span class="usep" aria-hidden="true">·</span>` : ""}<button type="button" class="ub" data-a="${a}" data-tip data-full="${esc(tip)}"${a === "notes" ? ` aria-expanded="${aboutOpen}" aria-controls="anotes"` : ""}>${esc(label)}</button>`;
+  }).join("");
+  if (had) { const b = el.querySelector(`.ub[data-a="${had}"]`); if (b) b.focus(); }
+  notes.className = "notes" + (aboutOpen ? " open" : "");
+  notes.querySelector(".nb").innerHTML = u.phase === "ready" ? updNotes(u.notes) : "";
+}
+$("aupd").addEventListener("click", e => {
+  const b = e.target.closest(".ub");
+  if (!b || !state.about) return;
+  tipHide();
+  if (b.dataset.a === "notes") { aboutOpen = !aboutOpen; drawAbout(); return; }
+  const call = UPD_ACTS[b.dataset.a](state.about)[2];
+  if (call && bridged) api()[call]();
+});
 $("upd").addEventListener("click", e => {
   const b = e.target.closest(".ub");
   if (!b || !state.update) return;
@@ -2523,7 +2582,7 @@ function placeHide() {
 // say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after
 // starting), under that session's card, else above the bottom link
 const sayLate = (r, sid) => r && say(sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null, r.t, r.err);
-window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
+window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); drawAbout(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
   say: sayLate,
   // kept across an update's restart (agent-panel.pyw save_restore()): the search typed
   snapshot: () => JSON.stringify({q: $("q").value}),

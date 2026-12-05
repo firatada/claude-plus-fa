@@ -424,12 +424,14 @@ PANEL_LOG = os.path.join(STATE_DIR, "panel.log")  # the panel's own events (the 
 
 def about_block():
     """The About section exactly as agent-panel.html must carry it. The version is not in it: the page fills
-    #aver from window.VERSION, this copy's installed VERSION."""
+    #aver from window.VERSION, this copy's installed VERSION, and #aupd and #anotes from the state's "about"
+    (about_view())."""
     c = {k: str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") for k, v in CREDIT.items()}
     return (ABOUT_START + '\n'
             '  <section id="about" aria-labelledby="about-h">\n'
             '    <h3 id="about-h">About</h3>\n'
-            '    <p>%(name)s<span id="aver"></span></p>\n'
+            '    <p>%(name)s<span id="aver"></span><span id="aupd"></span></p>\n'
+            '    <div id="anotes" class="notes"><div><div class="nb"></div></div></div>\n'
             '    <p>Made by %(author)s · <button type="button" class="alink" data-a="mail" data-tip\n'
             '      data-full="Opens your mail app">%(email)s</button></p>\n'
             '    <p>© %(year)s %(author)s. <button type="button" class="alink" data-a="license" data-tip\n'
@@ -4765,6 +4767,10 @@ class Api:
     def update_later(self):
         self._p.update_later()
 
+    def check_updates(self):
+        self._p.used = time.time()
+        self._p.check_now()
+
     def scaled(self):
         # the page was resized: the scale it is drawn at may have changed (Windows' Text size); read on the poll loop
         self._p.events.put("scale")
@@ -5608,6 +5614,8 @@ class Panel:
         # the preview last closed (picture, when); what the panel an update replaced had open (restore.json)
         self.upd_job, self.upd_failed, self.upd_done, self.updating, self.view_closed = None, None, None, False, None
         self.upd_current = None  # (version, when): Update on a release this copy already is ("Already on v<x>.")
+        self.upd_check = None  # Check for Updates (About): {"phase": "checking"} or {"phase": "checkfail", "error"}
+        self.ask_lock = threading.Lock()  # one ask to GitHub at a time (the daily check, Check for Updates)
         self.upd_failed = self.failed_before()
         self.restoring = load_restore()
         if self.restoring:
@@ -7133,23 +7141,79 @@ class Panel:
             mod.sweep(UPD_DIR)
         while mod and self.version:
             if updates_on():
-                st, now = mod.load_json(UPD_STATE), time.time()
-                if mod.check_due(now, st.get("checked"), not first):
-                    try:
-                        rel = mod.fetch_latest()
-                        st["latest"] = rel
-                        upd_log("checked GitHub: latest release %s, this is v%s" % (
-                            "v" + rel["version"] if rel else "none", self.version))
-                    except Exception as e:
-                        upd_log("check failed:", repr(e)[:300])
-                    st["checked"] = now
-                    try:
-                        mod.save_json(UPD_STATE, st)
-                    except OSError as e:
-                        upd_log("could not save updates.json:", repr(e))
+                if mod.check_due(time.time(), mod.load_json(UPD_STATE).get("checked"), not first):
+                    if not self.ask_github() and (self.upd_check or {}).get("phase") == "checkfail":
+                        self.upd_check = None  # an answer came since Check for Updates failed: the About line says it
                     self.push()
             first = False
             time.sleep(UPD_LOOK)
+
+    def ask_github(self):
+        """One ask for the latest release, the daily check's or Check for Updates', one at a time: the answer and the
+        time into updates.json (read again after the ask, so a Later pressed meanwhile stays). None, or what failed
+        in words (check_failure()); every ask and failure one line in updates.log."""
+        mod = self.upd_mod
+        with self.ask_lock:
+            failed, now = None, time.time()
+            try:
+                rel = mod.fetch_latest()
+                upd_log("checked GitHub: latest release %s, this is v%s" % ("v" + rel["version"] if rel else "none",
+                                                                            self.version))
+            except Exception as e:
+                upd_log("check failed:", repr(e)[:300])
+                failed = mod.check_failure(e)
+            st = mod.load_json(UPD_STATE)
+            if not failed:
+                st["latest"] = rel
+            st["checked"] = now
+            try:
+                mod.save_json(UPD_STATE, st)
+            except OSError as e:
+                upd_log("could not save updates.json:", repr(e))
+        return failed
+
+    def check_now(self):
+        """Check for Updates, in the About section: asks GitHub now, past CHECK_MIN. That limit keeps a panel
+        restarted often from asking at every start; a press is the person asking, one ask at a time, each a real
+        round trip, far under GitHub's 60 unauthenticated asks an hour (a refusal is said in place). The ask counts
+        as the day's check. The About line says "Checking for updates…" (CHECKING_SHOWN at least), then the
+        answer: a newer release, up to date, or what failed."""
+        mod = self.upd_mod
+        if not mod or not self.version or not updates_on() or self.upd_job \
+                or (self.upd_check or {}).get("phase") == "checking":
+            return
+        self.upd_check = {"phase": "checking"}
+        self.push()
+
+        def work():
+            t0 = time.time()
+            failed = self.ask_github()
+            time.sleep(max(0.0, mod.CHECKING_SHOWN - (time.time() - t0)))
+            self.upd_check = {"phase": "checkfail", "error": failed} if failed else None
+            self.push()
+        threading.Thread(target=work, daemon=True).start()
+
+    def about_view(self):
+        """The About line's update state (agent-panel.html drawAbout()), whether or not Later hides the line above
+        Status: an update under way or failed (as the line says it), Check for Updates' checking or failure, a newer
+        release ("ready"), "uptodate" once GitHub has answered, "unknown" before any answer. None when this copy
+        cannot update or "updates" is false (an update under way still shows)."""
+        mod = self.upd_mod
+        if not mod or not self.version:
+            return None
+        if self.upd_job:
+            return dict(self.upd_job, **{"from": self.version})
+        if not updates_on():
+            return None
+        if self.upd_failed:
+            return dict(self.upd_failed, phase="failed")
+        if self.upd_check:
+            return dict(self.upd_check)
+        st = mod.load_json(UPD_STATE)
+        rel = st.get("latest") if isinstance(st.get("latest"), dict) else None
+        if rel and mod.newer(rel.get("version"), self.version):
+            return {"phase": "ready", "version": rel["version"], "notes": rel.get("notes", "")}
+        return {"phase": "uptodate" if "latest" in st else "unknown"}
 
     def update_view(self, now=None):
         """The update line's state for the page (agent-panel.html drawUpd()), or None for no line."""
@@ -8700,7 +8764,7 @@ class Panel:
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
-               "update": self.update_view(now)}
+               "update": self.update_view(now), "about": self.about_view()}
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out
