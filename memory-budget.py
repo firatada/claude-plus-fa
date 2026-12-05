@@ -1,24 +1,68 @@
 # PostToolUse hook: warns when a project's memory.md, or a file under its memory/ folder, passes
-# BUDGET characters, so one Read still returns it whole. It only measures and reminds: it prints
-# the clean-up order and the memory.md rules into Claude's context and never blocks.
-# Files under ~/.claude are skipped (Claude Code's own auto-memory lives there).
+# the budget (budget(): characters and lines), so one Read still returns it whole. It only measures
+# and reminds: it prints the clean-up order and the memory.md rules into Claude's context and never
+# blocks. Files under ~/.claude are skipped (Claude Code's own auto-memory lives there).
+#
+# The budget follows Claude Code's own Read limits as Field Agents last found them (agent-panel-limits.py
+# writes LIMITS; Claude Code's CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS, when set, wins): characters =
+# tokens x CHARS_PER_TOKEN, at most the whole-file size limit / BYTES_PER_CHAR, rounded down to a
+# thousand; lines = Read's lines per call. Nothing stored: BUDGET characters and LINES lines.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
 import json, os, re, sys, time
 
 BUDGET = 50_000
+LINES = 2_000
+CHARS_PER_TOKEN = 2   # measured 2.6 to 3.0 characters a token in our text; 2 keeps about a quarter as margin
+BYTES_PER_CHAR = 2
+LIMITS = os.path.join(os.path.expanduser("~"), ".claude", "state", "agent-panel", "limits.json")
 HOME_CLAUDE = os.path.normcase(os.path.abspath(os.path.expanduser("~/.claude")))
 
-# The same words close context-guard.py's 90 % warning (tools/test-memory-budget.py checks they match).
-RULES = (
-    "How memory.md works: it holds what is true now, one fact on one line in one place, under fixed "
-    "topic headings; no dated narrative, no list of attempts. A change rewrites the line the new fact "
-    "replaces and removes the old value everywhere; it never appends. What leaves memory.md goes "
-    "somewhere first: attempts with their results to trials.md, lessons that outlive the project out "
-    "of the project. Files under memory/ follow the same rules. Each file stays under 50,000 "
-    "characters, so one Read returns it whole. Claude Code's own auto-memory "
-    "(~/.claude/projects/<folder>/memory/) is separate: it is about the person and how they work, "
-    "never a project fact.")
+def budget(env=None, path=LIMITS):
+    """(characters, lines) a memory file may hold so one Read returns it whole (the arithmetic is
+    agent-panel-limits.py budget_of()'s; tools/test-limits.py checks they agree)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            values = json.load(f).get("values") or {}
+    except (OSError, ValueError, AttributeError):
+        values = {}
+
+    def val(k):
+        v = values.get(k) if isinstance(values, dict) else None
+        n = v.get("value") if isinstance(v, dict) else None
+        return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+    env = os.environ if env is None else env
+    try:
+        tokens = int(env.get("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS") or 0)
+    except ValueError:
+        tokens = 0
+    tokens = tokens if tokens > 0 else val("cc_read_tokens") or val("read_tokens")
+    kb = val("cc_read_kb") or val("read_file_kb")
+    if not tokens:
+        chars = BUDGET
+    else:
+        chars = tokens * CHARS_PER_TOKEN
+        if kb:
+            chars = min(chars, kb * 1024 // BYTES_PER_CHAR)
+        chars = max(1000, chars // 1000 * 1000)
+    return chars, val("cc_read_lines") or LINES
+
+
+def rules(chars=BUDGET):
+    """The memory.md rules in short. The same words close context-guard.py's 90 % warning
+    (tools/test-memory-budget.py checks they match)."""
+    return (
+        "How memory.md works: it holds what is true now, one fact on one line in one place, under fixed "
+        "topic headings; no dated narrative, no list of attempts. A change rewrites the line the new fact "
+        "replaces and removes the old value everywhere; it never appends. What leaves memory.md goes "
+        "somewhere first: attempts with their results to trials.md, lessons that outlive the project out "
+        "of the project. Files under memory/ follow the same rules. Each file stays under %s "
+        "characters, so one Read returns it whole. Claude Code's own auto-memory "
+        "(~/.claude/projects/<folder>/memory/) is separate: it is about the person and how they work, "
+        "never a project fact." % format(chars, ","))
+
+
+RULES = rules()
 
 ORDER = (
     "Before going on, bring it under, in this order: delete lines a newer line replaces or that "
@@ -44,9 +88,11 @@ def is_budgeted(path):
 
 
 def size(path):
+    """(characters, lines) of the file, or None."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return len(f.read())
+            text = f.read()
+        return len(text), len(text.splitlines())
     except OSError:
         return None
 
@@ -78,18 +124,24 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         return
-    over, seen = [], set()
+    over, seen, chars, lines = [], set(), None, None
     for p in candidates(data):
         key = os.path.normcase(os.path.abspath(p))
         if key in seen or not is_budgeted(p):
             continue
         seen.add(key)
         n = size(p)
-        if n is not None and n > BUDGET:
-            over.append("%s is %s characters" % (p, format(n, ",")))
+        if n is None:
+            continue
+        if chars is None:
+            chars, lines = budget()
+        if n[0] > chars:
+            over.append("%s is %s characters, over the %s budget" % (p, format(n[0], ","), format(chars, ",")))
+        elif n[1] > lines:
+            over.append("%s has %s lines, over the %s lines one Read returns" % (p, format(n[1], ","), format(lines, ",")))
     if not over:
         return
-    msg = "memory.md budget: %s, over the %s budget. %s %s" % ("; ".join(over), format(BUDGET, ","), ORDER, RULES)
+    msg = "memory.md budget: %s. %s %s" % ("; ".join(over), ORDER, rules(chars))
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
 
 

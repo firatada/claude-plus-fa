@@ -46,7 +46,9 @@ RESUME_STEPS = (
     "document does, the attempts it holds with their results in trials.md")
 
 # The memory.md rules in short, for someone with no CLAUDE.md of their own that states them. The
-# same words close memory-budget.py's warning (tools/test-memory-budget.py checks they match).
+# same words close memory-budget.py's warning (tools/test-memory-budget.py checks they match); the
+# character budget in them is memory-budget.py's budget() (Claude Code's Read limit as last found),
+# read through rules_now(); RULES is the text with the default budget, used when that file is missing.
 RULES = (
     "How memory.md works: it holds what is true now, one fact on one line in one place, under fixed "
     "topic headings; no dated narrative, no list of attempts. A change rewrites the line the new fact "
@@ -56,6 +58,19 @@ RULES = (
     "characters, so one Read returns it whole. Claude Code's own auto-memory "
     "(~/.claude/projects/<folder>/memory/) is separate: it is about the person and how they work, "
     "never a project fact.")
+
+
+def rules_now():
+    """RULES with the budget memory-budget.py (beside this file) computes now; RULES when it cannot."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "memory_budget", os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-budget.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.rules(mod.budget()[0])
+    except Exception:
+        return RULES
 
 
 def own_rule():
@@ -87,7 +102,7 @@ def stop(data):
     rule = own_rule()
     steps = ("run the \"on a context warning from the hook\" steps in %s" % rule) if rule else WARN_STEPS
     sys.stderr.write("Context window is at %d %%. Before anything else, %s, then continue the work.%s"
-                     % (pct, steps, "" if rule else " " + RULES))
+                     % (pct, steps, "" if rule else " " + rules_now()))
     return 2
 
 

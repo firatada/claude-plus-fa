@@ -73,6 +73,7 @@ MANIFEST = (
     ("agent-panel-trust.py", ".claude/agent-panel-trust.py", "panel"),
     ("agent-voice-host.py", ".claude/agent-voice-host.py", "panel"),
     ("agent-panel-update.py", ".claude/agent-panel-update.py", "panel"),
+    ("agent-panel-limits.py", ".claude/agent-panel-limits.py", "panel"),  # Claude Code's size limits, watched
     ("paste_warning.py", ".claude/paste_warning.py", "panel"),
     ("copy_on_select.py", ".claude/copy_on_select.py", "panel"),  # paste_warning.py's reader of the settings file
     ("VERSION", ".claude/claude-plus-fa.version", "panel"),  # VERSION_FILE: written out, the list is read as data

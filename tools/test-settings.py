@@ -11,7 +11,9 @@
 #     writes that file and records the choice; a line without a switch when Windows Terminal is not installed or its
 #     file cannot be read (the module itself: test-paste-warning.py);
 #   - the trust prompt's switch: on by default (absent or anything but false), off saved and read back, its texts in
-#     both states (the off text says folders already marked stay trusted); what it does at an open: test-trust.py.
+#     both states (the off text says folders already marked stay trusted); what it does at an open: test-trust.py;
+#   - the size limits watch's switch: on by default, off saved and read back, its texts, turning it on wakes the watch
+#     (the watch itself: test-limits.py).
 # Run: python -I tools/test-settings.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every path is on a temp folder; subprocess is a fake, so no scheduled task is made and Drive is never touched.
@@ -22,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
-         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on")
+         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -64,7 +66,7 @@ def panel(tmp, proc):
     ns = {"os": os, "json": json, "sys": sys, "importlib": importlib, "subprocess": proc, "threading": fake_threading,
           "LOCAL": os.path.join(tmp, "claude-plus.local.json"), "DRIVE_PY": (os.path.join(tmp, "drive-pause.py"),),
           "PASTE_PY": (os.path.join(ROOT, "paste_warning.py"),),
-          "CREATE_NO_WINDOW": 0x08000000, "task_lock": threading.Lock()}
+          "CREATE_NO_WINDOW": 0x08000000, "task_lock": threading.Lock(), "limits_wake": threading.Event()}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     return ns
 
@@ -117,7 +119,7 @@ class Settings(unittest.TestCase):
         self.installed()
         r = self.rows()
         self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
-                                  "trust_folders", "work_on_api_credit"])
+                                  "trust_folders", "work_on_api_credit", "limits_watch"])
         self.assertIs(r["drive_pause"]["value"], False)
         self.assertEqual(r["drive_pause"]["kind"], "switch")
         self.assertIsNone(r["drive_pause"]["blocked"])
@@ -351,6 +353,30 @@ class Settings(unittest.TestCase):
         self.write_local("{not json")
         self.assertTrue(self.p["set_setting"]("trust_folders", False)["err"])
         self.assertIs(self.p["trust_on"](), True, "an unreadable file leaves the default")
+
+    def test_limits_watch_switch(self):
+        r = self.rows()["limits_watch"]
+        self.assertEqual((r["kind"], r["value"], r["blocked"]), ("switch", True, None))
+        self.assertEqual(r["label"], "Watch Claude Code's Size Limits")
+        self.assertIn("Once a week, and after Claude Code updates", r["hint"])
+        self.assertIn("the memory.md budget follows Read's limit", r["hint"])
+        self.assertEqual(r["tip"], "Turns it off. No checks and no line; the memory.md budget keeps the last limits found.")
+        self.assertFalse(os.path.exists(self.local), "showing the rows writes nothing")
+        self.write_local({"rule": "keep"})
+        out = self.p["set_setting"]("limits_watch", False)
+        self.assertEqual((out["err"], out["t"]), (False, "Off. No checks and no line; the memory.md budget keeps the last limits found."))
+        self.assertEqual(self.read_local(), {"rule": "keep", "limits_watch": False})
+        self.assertFalse(self.p["limits_wake"].is_set())
+        again = panel(self.tmp, Proc())
+        r = {r["key"]: r for r in again["settings_rows"]()}["limits_watch"]
+        self.assertIs(r["value"], False)
+        self.assertEqual(r["tip"], "Turns it on. Checks now if a week has passed, then once a week.")
+        out = self.p["set_setting"]("limits_watch", True)
+        self.assertEqual((out["err"], out["t"]), (False, "On. Claude Code's size limits are checked once a week and after it updates."))
+        self.assertTrue(self.p["limits_wake"].is_set(), "turned on: the watch looks at once")
+        self.assertIs(self.p["limits_on"](), True)
+        for bad in (1, "off", None):
+            self.assertTrue(self.p["set_setting"]("limits_watch", bad)["err"], bad)
 
     def test_installer_never_writes_the_local_settings(self):
         for name in ("install.py", "uninstall.py"):

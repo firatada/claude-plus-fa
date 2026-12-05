@@ -190,6 +190,7 @@ DRIVE_MINUTES = 30     # drive-pause.py IDLE_MINUTES, when that file cannot be l
 MINUTES_MAX = 999      # the idle delay's field takes three digits
 NO_DRIVE = "Google Drive for desktop is not installed on this PC."
 task_lock = threading.Lock()
+limits_wake = threading.Event()  # set by the settings view's switch turned on: the size limits watch looks at once
 
 
 def drive_pause_py():
@@ -280,7 +281,7 @@ def settings_rows():
     found, on = drive_found(mod), local("drive_pause") is True
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
     minutes = idle_minutes(default)
-    warn, keep, trust, credit = cache_warning_on(), keepalive_on(), trust_on(), credit_on()
+    warn, keep, trust, credit, sizes = cache_warning_on(), keepalive_on(), trust_on(), credit_on(), limits_on()
     return [
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
@@ -319,6 +320,13 @@ def settings_rows():
          "value": credit, "blocked": None, "why": None,
          "tip": "Turns it off. Sessions on extra usage do all the work there; no card flag." if credit else
                 "Turns it on. A session on extra usage sends its work to the API credit."},
+        {"key": "limits_watch", "kind": "switch", "label": "Watch Claude Code's Size Limits",
+         "hint": "Once a week, and after Claude Code updates, reads Claude Code's documentation and the installed Claude "
+                 "Code for how much of a file Read returns and how much of CLAUDE.md and MEMORY.md loads. A change shows "
+                 "as a line in Field Agents, and the memory.md budget follows Read's limit.",
+         "value": sizes, "blocked": None, "why": None,
+         "tip": "Turns it off. No checks and no line; the memory.md budget keeps the last limits found." if sizes else
+                "Turns it on. Checks now if a week has passed, then once a week."},
     ]
 
 
@@ -405,6 +413,16 @@ def set_setting(key, value):
         else:
             out = ok("On. A session on extra usage sends its work to the API credit." if value else
                      "Off. Sessions on extra usage do all the work there.")
+    elif key == "limits_watch":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            if value:
+                limits_wake.set()  # a check now when one is due
+            out = ok("On. Claude Code's size limits are checked once a week and after it updates." if value else
+                     "Off. No checks and no line; the memory.md budget keeps the last limits found.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -620,6 +638,37 @@ def own_releases():
 
 def upd_log(*a):
     append_log(UPD_LOG, *a)
+
+
+# ---------- Claude Code's own size limits (agent-panel-limits.py) ----------
+# The Read tool's limits and the CLAUDE.md and MEMORY.md ones, from Claude Code's documentation and the installed
+# Claude Code (read as bytes, never run), checked at most once a week and when Claude Code changes; a change is one
+# quiet line in the panel until dismissed, and the memory.md budget the hooks use follows the stored values.
+# "limits_watch": false in claude-plus.local.json turns it off (the settings view's switch).
+LIMITS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-limits.py")
+LIMITS_LOG = os.path.join(STATE_DIR, "limits.log")      # each check and each value that changed
+LIMITS_LOOK = 300      # seconds between looks whether a check is due (agent-panel-limits.py due())
+
+
+def load_limits():
+    """agent-panel-limits.py as a module; None when it is missing or fails to load (then no check, no line)."""
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_limits", LIMITS_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        limits_log("could not load agent-panel-limits.py:", repr(e))
+        return None
+
+
+def limits_on():
+    """The size limits watch: on unless claude-plus.local.json says "limits_watch": false (read at every look)."""
+    return local("limits_watch") is not False
+
+
+def limits_log(*a):
+    append_log(LIMITS_LOG, *a)
 
 
 def load_restore(now=None):
@@ -4776,6 +4825,16 @@ class Api:
         self._p.used = time.time()
         self._p.check_now()
 
+    def sizes_dismiss(self):
+        self._p.sizes_dismiss()
+
+    def sizes_link(self, key):
+        # a size limit's source page in the browser (only the pages agent-panel-limits.py names)
+        try:
+            return self._p.sizes_link(str(key))
+        except Exception:
+            return err("Could not open this.")
+
     def scaled(self):
         # the page was resized: the scale it is drawn at may have changed (Windows' Text size); read on the poll loop
         self._p.events.put("scale")
@@ -5491,6 +5550,8 @@ class Panel:
         self.peeks = {}  # what peek() read so far, by transcript: last prompts, first prompts, background commands
         # claude-plus-fa's own update (agent-panel-update.py): the module and this copy's version (About shows it)
         self.upd_mod = load_updates()
+        self.lim_mod = load_limits()  # Claude Code's size limits (agent-panel-limits.py); the line's state in its file
+        self.lim_lock = threading.Lock()  # one check or dismiss at a time on limits.json
         self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
         html = keep_credit(HTML)  # the About credit checked, and written back when a copy lost it
         threading.Thread(target=paste_default, daemon=True).start()  # Windows Terminal's long-paste warning, once
@@ -5660,6 +5721,7 @@ class Panel:
             user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
         threading.Thread(target=self.follow_front, daemon=True).start()
         threading.Thread(target=self.watch_releases, daemon=True).start()
+        threading.Thread(target=self.watch_limits, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
         threading.Thread(target=self.watch_hover, daemon=True).start()
@@ -7197,6 +7259,76 @@ class Panel:
             self.upd_check = {"phase": "checkfail", "error": failed} if failed else None
             self.push()
         threading.Thread(target=work, daemon=True).start()
+
+    # ----- Claude Code's own size limits: the watch, the line (agent-panel-limits.py) -----
+    def watch_limits(self):
+        """Its own thread: every LIMITS_LOOK (or at once when the switch is turned on) asks due() whether a check is
+        due (first, weekly, a day after a failed read, or Claude Code changed) and runs it: three pages fetched and
+        the installed Claude Code read as bytes, about 5 s. The values and the notice go to limits.json; a change is
+        pushed to the page. Failures are logged only."""
+        mod = self.lim_mod
+        while mod:
+            limits_wake.clear()
+            if limits_on():
+                try:
+                    st, now = mod.load(), time.time()
+                    path = mod.cc_file()
+                    why = mod.due(st, mod.cc_sig(path) if path else None, now)
+                    if why:
+                        limits_log("check (%s)" % why)
+                        new = mod.check(st, now, cc_path=path or "", log=limits_log)
+                        with self.lim_lock:
+                            # dismissed while it ran: only what this check found new is shown
+                            if "notice" in st and "notice" not in mod.load() and new.get("notice"):
+                                fresh = {k: c for k, c in new["notice"]["changes"].items() if c.get("at") == now}
+                                if fresh:
+                                    new["notice"]["changes"] = fresh
+                                else:
+                                    new.pop("notice")
+                            mod.save(new)
+                        limits_log("checked; failed: %s; notice: %s" % (", ".join(new.get("failed") or []) or "none",
+                                                                        ", ".join(sorted((new.get("notice") or {}).get("changes") or {})) or "none"))
+                        self.push()
+                except Exception as e:
+                    limits_log("check failed:", repr(e)[:300])
+            limits_wake.wait(LIMITS_LOOK)
+
+    def sizes_view(self):
+        """The size limits line's state (agent-panel.html drawSizes()), or None: no notice, or the watch off."""
+        mod = self.lim_mod
+        if not mod or not limits_on():
+            return None
+        try:
+            return mod.notice_view(mod.load())
+        except Exception:
+            return None
+
+    def sizes_dismiss(self):
+        """Dismiss: the line goes; the values found stay, and the budget keeps following them."""
+        mod = self.lim_mod
+        if not mod:
+            return
+        with self.lim_lock:
+            try:
+                mod.save(mod.dismiss(mod.load()))
+                limits_log("notice dismissed")
+            except OSError as e:
+                limits_log("could not save limits.json:", repr(e))
+        self.push()
+
+    def sizes_link(self, key):
+        """A row's source page in the default browser; None when handed on, else err() for the panel's line."""
+        mod = self.lim_mod
+        spec = mod and mod.SPECS.get(key)
+        if not spec:
+            return err("Only a documentation page opens here.")
+        url = mod.PAGES[spec[2]]
+        try:
+            ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)  # ASFW_ANY: the page was clicked, what opens comes up
+            os.startfile(url)
+        except OSError:
+            return err("Could not open the browser. The page is " + url)
+        return None
 
     def about_view(self):
         """The About line's update state (agent-panel.html drawAbout()), whether or not Later hides the line above
@@ -8769,7 +8901,7 @@ class Panel:
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
-               "update": self.update_view(now), "about": self.about_view()}
+               "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view()}
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out

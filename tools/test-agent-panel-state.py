@@ -364,6 +364,7 @@ class HeadlessShown(unittest.TestCase):
             keeping = lambda self: False
             update_view = lambda self, now=None: None  # the update line: tools/test-updates.py
             about_view = lambda self: None  # the About line's update state: tools/test-updates.py
+            sizes_view = lambda self: None  # the size limits line: tools/test-limits.py
             fresh_view = lambda self, s: {}  # a new session's card: tools/test-new-session.py
         self.p = P()
         self.p.sessions, self.p.kept = self.sessions, {}

@@ -366,10 +366,23 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* the words, then the actions: on one line when both fit, else the actions on a line of their own */
 #upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
 #upd .ua { white-space: nowrap; }
-:is(#upd, #aupd) .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
-:is(#upd, #aupd) .ub:hover { text-decoration: underline; }
-:is(#upd, #aupd) .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
-:is(#upd, #aupd) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
+/* Claude Code's size limits changed (agent-panel-limits.py): the update line's quiet look, never a pulse; one row
+   per change with its source at the row's end, Dismiss where the last sentence ends. Leaving, it fades while its
+   height closes, so what is under it slides up (design.md "What opens, appears, leaves or moves is animated"). */
+#sizes { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
+  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--text); animation: rise .16s var(--ease);
+  overflow: hidden; box-shadow: var(--upd-lift, 0 0 transparent); }
+#sizes[hidden] { display: none; }
+#sizes .srow { color: var(--muted); }
+#sizes .srow b { font-weight: 400; color: var(--text); }
+#sizes .sact { white-space: nowrap; }
+#sizes.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
+  transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
+@media (prefers-reduced-motion: reduce) { #sizes { animation: none; } #sizes.going { transition: opacity .12s linear; } }
+:is(#upd, #aupd, #sizes) .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
+:is(#upd, #aupd, #sizes) .ub:hover { text-decoration: underline; }
+:is(#upd, #aupd, #sizes) .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+:is(#upd, #aupd, #sizes) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
 :is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
 #upd.open .notes, #anotes.open { grid-template-rows: 1fr; }
 :is(#upd, #about) .notes > div { min-height: 0; overflow: hidden; }
@@ -652,7 +665,8 @@ body.top #usage { flex: none; margin: 0; padding: 0; border: 0; display: flex; g
 body.top .u { grid-template-columns: auto 28px auto; gap: 6px; height: var(--tab); }
 body.top .u span:last-child { min-width: 0; }
 /* a message about the whole panel, and one about a card, float under the strip */
-body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #sizes { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top .say { position: fixed; }
 body.top .say::before { display: none; }
@@ -745,6 +759,7 @@ body.top #drop.open {
   <!--/about-->
 </section>
 <div id="bottom">
+  <div id="sizes" hidden></div>
   <div id="upd" hidden></div>
   <div id="note"></div>
   <div id="foot">
@@ -854,7 +869,7 @@ function tick(now) {
 // reported, at its laid-out place and corner radius, whenever it changes
 let regionKey = "", bridged = false;
 function syncRegion() {
-  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #upd:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
+  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, #upd:not([hidden]), #sizes:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, r].map(Math.round);
   }).concat([...document.querySelectorAll(".say.think i")].map(e => {
@@ -1477,6 +1492,55 @@ $("upd").addEventListener("click", e => {
   if (b.dataset.a === "notes") { updOpen = !updOpen; drawUpd(); if (onTop()) setTimeout(() => drawUpd(), 220); return; }
   const call = UPD_ACTS[b.dataset.a](state.update)[2];
   if (call && bridged) api()[call]();
+});
+// ----- Claude Code's size limits changed (agent-panel.pyw sizes_view()): one quiet line until Dismiss -----
+let sizesKey = "", sizesGoing = false;
+const n0 = v => typeof v === "number" ? v.toLocaleString("en-US") : "";
+function sizesRow(r) {
+  const was = r.old == null ? "not found" : n0(r.old);
+  const now = r.new == null ? (r.why || "not found") : `${n0(r.new)} ${r.unit}`;
+  return `${esc(r.label)}: <b>${esc(was)}${r.old != null && r.new == null ? " " + esc(r.unit) : ""} → ${esc(now)}</b>`;
+}
+function drawSizes() {
+  const u = state.sizes, el = $("sizes");
+  if (!u || !u.rows || !u.rows.length) {
+    el.hidden = true; el.className = ""; el.style.maxHeight = ""; sizesKey = ""; sizesGoing = false;
+    document.body.style.removeProperty("--sizesh");
+    return;
+  }
+  const key = JSON.stringify(u);
+  if (key === sizesKey) return;  // the same notice: as it stands (shown, or going after Dismiss)
+  sizesKey = key; sizesGoing = false;
+  el.className = ""; el.style.maxHeight = ""; el.hidden = false;
+  // each action keeps its dot: it follows the row's last word, never alone on a line of its own
+  const dismiss = `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="dismiss" data-tip data-full="Hides this line. It shows again only when a limit changes again">Dismiss</button></span>`;
+  const lines = u.rows.map(r => sizesRow(r) + (r.url ? `<span class="sact"><span class="usep" aria-hidden="true">·</span><button type="button" class="ub" data-a="source" data-k="${esc(r.key)}" data-tip data-full="${esc("Opens " + r.where + " in your browser")}">Source</button></span>` : ""));
+  if (u.budget) {
+    const b = u.budget, parts = [];
+    if (b.old !== b.new) parts.push(`${n0(b.old)} → ${n0(b.new)} characters`);
+    if (b.old_lines !== b.new_lines) parts.push(`${n0(b.old_lines)} → ${n0(b.new_lines)} lines`);
+    lines.push(`The memory.md budget follows: <b>${esc(parts.join(", "))}</b>`);
+  }
+  lines[lines.length - 1] += dismiss;
+  el.innerHTML = `<div class="shead" role="status">Claude Code's size limits changed:</div>` +
+    lines.map(l => `<div class="srow">${l}</div>`).join("");
+  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--sizesh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+}
+$("sizes").addEventListener("click", e => {
+  const b = e.target.closest(".ub");
+  if (!b || !state.sizes || sizesGoing) return;
+  tipHide();
+  if (b.dataset.a === "source") { if (bridged) api().sizes_link(b.dataset.k).then(r => r && say(null, r.t, r.err)); return; }
+  if (b.dataset.a !== "dismiss") return;
+  const el = $("sizes");
+  sizesGoing = true;
+  el.style.maxHeight = el.offsetHeight + "px";
+  el.offsetHeight;  // the height it closes from
+  el.classList.add("going");
+  setTimeout(() => {
+    el.hidden = true; document.body.style.removeProperty("--sizesh");
+    if (bridged) api().sizes_dismiss();
+  }, 130);
 });
 function sayGone() {
   clearTimeout(sayJob);
@@ -2602,7 +2666,7 @@ function placeHide() {
 // say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after
 // starting), under that session's card, else above the bottom link
 const sayLate = (r, sid) => r && say(sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null, r.t, r.err);
-window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); drawAbout(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
+window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); drawAbout(); drawSizes(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
   say: sayLate,
   // kept across an update's restart (agent-panel.pyw save_restore()): the search typed
   snapshot: () => JSON.stringify({q: $("q").value}),
