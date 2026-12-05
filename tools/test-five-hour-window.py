@@ -1,13 +1,14 @@
-# The 5h row of Field Agents' usage bars follows the plan: none on Ultra (the 5-hour limit does not apply there),
-# shown on every other plan and whenever the plan cannot be read.
-#   - plan_words() reads oauthAccount's planDisplayName, organizationType and organizationRateLimitTier from a
-#     made-up ~/.claude.json (never the real one): Ultra, Max, Pro, and unknown (no file, no oauthAccount, empty
-#     fields, a torn read that keeps the last answer);
-#   - shows_five_hour() is the one rule (NO_FIVE_HOUR_PLANS);
-#   - Panel.state() sends limits.hide5h;
+# The 5h row of Field Agents' usage bars and the 5h figure in the tray's tooltip follow the limit data, not the plan's
+# name: shown while rate_limits.json carries a five_hour window, left out while it carries another window and none, back
+# when a window appears again, kept when the data cannot tell (only a verified Ultra account has no 5-hour limit).
+#   - five_hour_window() over made-up limit data: present (current, past its reset), absent, absent then present
+#     again, unreadable (no file, a torn read, not an object, no window at all);
+#   - read_limits() on a made-up rate_limits.json (never the real one) feeding it;
+#   - Panel.state() sends limits.hide5h; the tray's key and tooltip drop the 5h figure and bring it back;
 #   - the real page (agent-panel.html) in headless Edge, on both docks: no 5h row when hide5h, both rows otherwise; a
-#     5h row that leaves while the panel is up shrinks out, at once under reduced motion.
-# Run: python -I tools/test-plan-5h.py
+#     5h row that leaves while the panel is up shrinks out, one that comes back grows in, both at once under reduced
+#     motion.
+# Run: python -I tools/test-five-hour-window.py
 import ast
 import html
 import json
@@ -39,73 +40,67 @@ def pyw(*names, cls_methods=()):
     return ns
 
 
-ULTRA = {"planDisplayName": "Ultra", "organizationType": "claude_ultra", "organizationRateLimitTier": "default_claude_ultra"}
-MAX = {"organizationType": "claude_max", "organizationRateLimitTier": "default_claude_max_20x"}  # as measured 2026-12-06
-PRO = {"planDisplayName": "Pro", "organizationType": "claude_pro", "organizationRateLimitTier": "default_claude_pro"}
+NOW = 1796500000.0
+WEEK = {"used_percentage": 3, "resets_at": NOW + 3 * 86400}
+FIVE = {"used_percentage": 37, "resets_at": NOW + 3600}
+NO_WINDOW = {"seven_day": WEEK, "at": NOW}  # as measured on this PC's account, 2026-12-06
+WINDOW = {"five_hour": FIVE, "seven_day": WEEK, "at": NOW}
 
 
-class Plan(unittest.TestCase):
+class Rule(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="claude-plus-test-plan-")
-        self.ns = pyw("plan_words", "shows_five_hour", "NO_FIVE_HOUR_PLANS")
-        self.ns["CLAUDE_JSON"] = self.path = os.path.join(self.d, ".claude.json")
+        self.ns = pyw("five_hour_window", "read_limits")
+        self.d = tempfile.mkdtemp(prefix="claude-plus-test-5h-")
+        self.ns["LIMITS_FILE"] = self.path = os.path.join(self.d, "rate_limits.json")
 
     def tearDown(self):
         shutil.rmtree(self.d, ignore_errors=True)
 
-    def write(self, text, stamp):
-        with open(self.path, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.utime(self.path, (stamp, stamp))  # a new mtime each write, so the memo reads again
+    def window(self, text=None):
+        if text is not None:
+            with open(self.path, "w") as f:
+                f.write(text)
+        return self.ns["five_hour_window"](self.ns["read_limits"]())
 
-    def shows(self, account, stamp=1000):
-        self.write(json.dumps({"numStartups": 3} if account is None else {"oauthAccount": account}), stamp)
-        return self.ns["shows_five_hour"](self.ns["plan_words"]())
+    def test_present(self):
+        self.assertTrue(self.window(json.dumps(WINDOW)))
+        self.assertTrue(self.window(json.dumps({"five_hour": FIVE, "at": NOW})))
 
-    def test_ultra_hides(self):
-        self.assertFalse(self.shows(ULTRA))
+    def test_present_past_its_reset_keeps_the_row(self):
+        self.assertTrue(self.window(json.dumps(dict(WINDOW, five_hour={"used_percentage": 80, "resets_at": NOW - 60}))))
 
-    def test_ultra_by_any_one_field(self):
-        self.assertFalse(self.shows({"planDisplayName": "Ultra"}, 1001))
-        self.assertFalse(self.shows({"organizationType": "claude_ultra"}, 1002))
-        self.assertFalse(self.shows({"organizationRateLimitTier": "default_claude_ultra_x"}, 1003))
+    def test_absent(self):
+        self.assertFalse(self.window(json.dumps(NO_WINDOW)))
 
-    def test_max_shows(self):
-        self.write(json.dumps({"oauthAccount": MAX}), 1000)
-        self.assertEqual(self.ns["plan_words"](), "claude_max default_claude_max_20x")
-        self.assertTrue(self.ns["shows_five_hour"](self.ns["plan_words"]()))
+    def test_absent_then_present_again(self):
+        self.assertTrue(self.window(json.dumps(WINDOW)))
+        self.assertFalse(self.window(json.dumps(NO_WINDOW)))
+        self.assertTrue(self.window(json.dumps(WINDOW)))  # a temporary limit came back: so does the row
 
-    def test_pro_shows(self):
-        self.assertTrue(self.shows(PRO))
+    def test_unreadable_keeps_the_row(self):
+        self.assertTrue(self.window())  # no file
+        self.assertTrue(self.window('{"seven_day": {"used_perc'))  # torn
+        self.assertTrue(self.window("[1, 2]"))  # not an object
+        self.assertTrue(self.window(json.dumps({"at": NOW})))  # no window at all
+        self.assertTrue(self.window(""))
 
-    def test_unknown_shows(self):
-        self.assertTrue(self.ns["shows_five_hour"](self.ns["plan_words"]()))  # no file at all
-        self.assertTrue(self.shows(None, 1001))  # no oauthAccount (API key, GLM)
-        self.assertTrue(self.shows({"organizationType": None, "planDisplayName": ""}, 1002))
-        self.assertEqual(self.ns["plan_words"](), "")
-
-    def test_plan_change_is_read_again(self):
-        self.assertTrue(self.shows(MAX, 1000))
-        self.assertFalse(self.shows(ULTRA, 1001))  # Claude Code fetched the profile again
-
-    def test_torn_read_keeps_the_last(self):
-        self.assertFalse(self.shows(ULTRA, 1000))
-        self.write('{"oauthAccount": {"planDisp', 1001)  # Claude Code half way through writing it
-        self.assertFalse(self.ns["shows_five_hour"](self.ns["plan_words"]()))
-
-    def test_credentials_are_not_read(self):
+    def test_no_plan_is_read(self):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             src = f.read()
-        body = src[src.index("def plan_words("):src.index("def shows_five_hour(")]
-        self.assertNotIn("credentials", body.split('"""')[2])  # the docstring names it; the code never opens it
+        for gone in ("plan_words", "shows_five_hour", "NO_FIVE_HOUR_PLANS"):
+            self.assertNotIn(gone, src)
+        body = src[src.index("def five_hour_window("):]
+        body = body[:body.index("\n\n\n")].split('"""')[2]
+        self.assertNotIn("CLAUDE_JSON", body)
+        self.assertNotIn("ultra", body.lower())
 
 
 class StateSendsIt(unittest.TestCase):
     """Panel.state() carries limits.hide5h from the rule, with no sessions and stubs for everything else."""
 
-    def state(self, plan):
-        ns = pyw("shows_five_hour", "NO_FIVE_HOUR_PLANS", cls_methods=("state",))
-        ns.update(plan_words=lambda: plan, read_limits=lambda: {}, headless_hours=lambda: 24, credit_view=lambda ss, now: {},
+    def state(self, lim):
+        ns = pyw("five_hour_window", cls_methods=("state",))
+        ns.update(read_limits=lambda: lim, headless_hours=lambda: 24, credit_view=lambda ss, now: {},
                   cache_warning_on=lambda: False, keepalive_on=lambda: False, spend_of=lambda c, now: None,
                   user32=type("U", (), {"GetDoubleClickTime": staticmethod(lambda: 500)}))
 
@@ -120,10 +115,44 @@ class StateSendsIt(unittest.TestCase):
         return P().state()["limits"]
 
     def test_flag(self):
-        self.assertTrue(self.state("ultra claude_ultra")["hide5h"])
-        self.assertFalse(self.state("claude_max default_claude_max_20x")["hide5h"])
-        self.assertFalse(self.state("claude_pro")["hide5h"])
-        self.assertFalse(self.state("")["hide5h"])
+        self.assertFalse(self.state(WINDOW)["hide5h"])
+        self.assertTrue(self.state(NO_WINDOW)["hide5h"])
+        self.assertIsNone(self.state(NO_WINDOW)["five_hour"])
+        self.assertFalse(self.state({})["hide5h"])
+
+
+class Tray(unittest.TestCase):
+    """The tray's key and tooltip: the 5h figure while there is a window, none while there is not, back after."""
+
+    def ns(self, lim):
+        ns = pyw("five_hour_window", "five_hour", "tray_key", "tray_tip")
+        ns.update(read_limits=lambda: lim, tray_size=lambda: 16, light_taskbar=lambda: False)
+        ns["time"] = type("T", (), {"time": staticmethod(lambda: NOW), "strftime": time.strftime,
+                                    "localtime": time.localtime})
+        return ns
+
+    def tip(self, lim, count):
+        ns = self.ns(lim)
+        return ns["tray_tip"](ns["tray_key"](None if count is None else count > 0), count)
+
+    def test_window(self):
+        reset = time.strftime("%H:%M", time.localtime(FIVE["resets_at"]))
+        self.assertEqual(self.tip(WINDOW, 2), "Field Agents: 2 working · 5h 37 %%, resets %s" % reset)
+        self.assertEqual(self.tip(dict(WINDOW, five_hour={"used_percentage": 9, "resets_at": NOW - 1}), 0),
+                         "Field Agents: all idle · 5h no figure yet")
+
+    def test_no_window(self):
+        self.assertEqual(self.tip(NO_WINDOW, 2), "Field Agents: 2 working")
+        self.assertEqual(self.tip(NO_WINDOW, 0), "Field Agents: all idle")
+        self.assertEqual(self.tip(NO_WINDOW, None), "Field Agents")
+        self.assertEqual(self.ns(NO_WINDOW)["tray_key"](True)[3:], (False, None, None))
+
+    def test_absent_then_present_again(self):
+        self.assertEqual(self.tip(NO_WINDOW, 1), "Field Agents: 1 working")
+        self.assertTrue(self.tip(WINDOW, 1).startswith("Field Agents: 1 working · 5h 37 %, resets "))
+
+    def test_unreadable_keeps_the_figure(self):
+        self.assertEqual(self.tip({}, 0), "Field Agents: all idle · 5h no figure yet")
 
 
 STUB = r"""<script>
@@ -144,12 +173,12 @@ MEASURE = r"""<script>
   };
   const rows = () => [...document.querySelectorAll("#usage .u")].map(u => u.firstElementChild.textContent);
   const out = {};
-  for (const [name, hide] of [["max", false], ["ultra", true], ["unknown", false]]) {
+  for (const [name, hide] of [["window", false], ["none", true], ["unreadable", false]]) {
     app.update(Object.assign({}, base, {limits: lim(hide)}));
     await settle();
     out[name] = rows();
   }
-  // shown, then the plan turns into Ultra while the panel is up: the 5h row shrinks out, then is gone
+  // shown, then the data loses its window while the panel is up: the 5h row shrinks out, then is gone
   app.update(Object.assign({}, base, {limits: lim(false)}));
   await settle();
   const five = document.querySelector("#usage .u");
@@ -157,6 +186,13 @@ MEASURE = r"""<script>
   out.leaving = {animating: five.getAnimations().length, stillThere: five.isConnected, rows: rows()};
   await settle();
   out.left = rows();
+  // a window appears again: the 5h row is back, growing in; the Week row does not move in from nothing
+  app.update(Object.assign({}, base, {limits: lim(false)}));
+  const [back, week] = document.querySelectorAll("#usage .u");
+  out.coming = {rows: rows(), animating: back.getAnimations().length, week: week.getAnimations().length};
+  await settle();
+  out.back = rows();
+  out.backClean = back.style.overflow === "";
   parent.document.getElementById("tout").textContent = JSON.stringify(out);
 })().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>"""
@@ -196,14 +232,20 @@ def edge_page(dock, reduced=False):
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class Page(unittest.TestCase):
     def check(self, o, animated):
-        self.assertEqual(o["max"], ["5h", "Week"])
-        self.assertEqual(o["ultra"], ["Week"])
-        self.assertEqual(o["unknown"], ["5h", "Week"])
+        self.assertEqual(o["window"], ["5h", "Week"])
+        self.assertEqual(o["none"], ["Week"])
+        self.assertEqual(o["unreadable"], ["5h", "Week"])
         self.assertEqual(o["left"], ["Week"])
+        self.assertEqual(o["coming"]["rows"], ["5h", "Week"])
+        self.assertEqual(o["back"], ["5h", "Week"])
+        self.assertEqual(o["coming"]["week"], 0)
+        self.assertTrue(o["backClean"])
         if animated:
             self.assertEqual((o["leaving"]["animating"], o["leaving"]["stillThere"]), (1, True))
+            self.assertEqual(o["coming"]["animating"], 1)
         else:
             self.assertEqual((o["leaving"]["animating"], o["leaving"]["rows"]), (0, ["Week"]))
+            self.assertEqual(o["coming"]["animating"], 0)
 
     def test_right_dock(self):
         self.check(edge_page("right"), True)

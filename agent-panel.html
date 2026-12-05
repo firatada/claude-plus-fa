@@ -1358,7 +1358,7 @@ function render() {
       $("sect").focus({preventScroll: true});
     }
   }
-  const L = state.limits || {}, hide5h = !!L.hide5h;  // no 5h row on a plan the 5-hour limit does not apply to
+  const L = state.limits || {}, hide5h = !!L.hide5h;  // no 5h row while the limit data carries no five-hour window
   const usage = [["5h", L.five_hour], ["Week", L.seven_day]].filter(([n]) => n !== "5h" || !hide5h).map(([n, v]) => {
     if (!state.ready) return `<div class="u"><span>${n}</span><span class="bar sk"></span><span></span></div>`;
     const val = v && v.pct != null ? pct(v.pct) + (v.note ? `<span class="rt">  ·  ${esc(v.note)}</span>` : "") : "no figure yet";
@@ -1367,15 +1367,27 @@ function render() {
   }).join("");
   const ub = $("usage");
   if (ub.dataset.html !== usage) {
-    // the 5h row leaving while the panel is up (the plan became one without it) shrinks out first
-    const gone = state.ready && usageHid === false && hide5h ? ub.querySelector(".u") : null;
+    // the 5h row leaving while the panel is up (the data lost its five-hour window) shrinks out first; coming back
+    // (a window appeared again) it grows in; at once under reduced motion
+    const moving = state.ready && usageHid !== null && usageHid !== hide5h && !still.matches;
+    const dim = onTop() ? "width" : "height", snap = "cubic-bezier(0.23, 1, 0.32, 1)";
+    const gone = moving && hide5h ? ub.querySelector(".u") : null;
     ub.dataset.html = usage;
-    if (gone && !still.matches) {
-      const dim = onTop() ? "width" : "height", from = gone.getBoundingClientRect()[dim] + "px";
+    if (gone) {
+      const from = gone.getBoundingClientRect()[dim] + "px";
       gone.style.overflow = "hidden";
-      gone.animate([{opacity: 1, [dim]: from}, {opacity: 0, [dim]: "0px"}], {duration: 160, easing: "ease-in"})
+      gone.animate([{opacity: 1, [dim]: from}, {opacity: 0, [dim]: "0px"}], {duration: 160, easing: snap})
         .onfinish = () => { ub.innerHTML = ub.dataset.html; };
-    } else ub.innerHTML = usage;
+    } else {
+      ub.innerHTML = usage;
+      const back = moving && !hide5h ? ub.querySelector(".u") : null;
+      if (back) {
+        const to = back.getBoundingClientRect()[dim] + "px";
+        back.style.overflow = "hidden";
+        back.animate([{opacity: 0, [dim]: "0px"}, {opacity: 1, [dim]: to}], {duration: 200, easing: snap})
+          .onfinish = () => { back.style.overflow = ""; };
+      }
+    }
   }
   if (state.ready) usageHid = hide5h;
   claudeStatus(state.claude);

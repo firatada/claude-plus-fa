@@ -1414,38 +1414,6 @@ def chrome_default(_memo={}):
     return _memo[key]
 
 
-# The plans the 5-hour limit does not apply to: Field Agents shows no 5h row on them (the Week row stays). Matched,
-# lower case, inside plan_words(); this is the one place the rule lives.
-NO_FIVE_HOUR_PLANS = ("ultra",)
-
-
-def plan_words(_memo={}):
-    """The account's plan as Claude Code last fetched it from Anthropic's profile (once a day): oauthAccount's
-    planDisplayName, organizationType and organizationRateLimitTier in ~/.claude.json, lower case, joined by spaces;
-    "" when none can be read. .credentials.json's subscriptionType is not used: it is written at sign-in and never
-    refreshed. Read again only when the file changes; a read that fails (Claude Code writing it) keeps the last."""
-    try:
-        key = os.path.getmtime(CLAUDE_JSON)
-    except OSError:
-        return ""
-    if _memo.get("key") != key:
-        try:
-            with open(CLAUDE_JSON, encoding="utf-8") as f:
-                acc = json.load(f).get("oauthAccount")
-            acc = acc if isinstance(acc, dict) else {}
-            _memo.update(key=key, words=" ".join(str(acc[k]).lower() for k in (
-                "planDisplayName", "organizationType", "organizationRateLimitTier") if acc.get(k)))
-        except (OSError, ValueError, AttributeError):
-            return _memo.get("words", "")
-    return _memo["words"]
-
-
-def shows_five_hour(plan):
-    """Whether the panel shows the 5h row: not on a plan in NO_FIVE_HOUR_PLANS; on every other plan and when the plan
-    cannot be read (plan "")."""
-    return not any(p in plan for p in NO_FIVE_HOUR_PLANS)
-
-
 def command_line(pid):
     """A process's command line ("" when it cannot be read)."""
     if not pid:
@@ -1826,6 +1794,16 @@ def read_limits():
         return v if isinstance(v, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def five_hour_window(lim):
+    """Whether the limit data Claude Code last sent (read_limits()) carries a five-hour window; the panel's 5h row
+    and the tray tooltip's 5h figure follow it, the one rule for both. No only when the data holds another window
+    (seven_day) and no five_hour key: the API reports no 5-hour window for the account (a verified Ultra account has
+    none; an unverified one has a temporary one). Yes when five_hour is there, even past its reset, and when the data
+    cannot tell (rate_limits.json missing, unreadable or holding no window), so the row is kept. The plan's name is
+    not read: it does not say whether the window applies."""
+    return "five_hour" in lim or "seven_day" not in lim
 
 
 def claude_status():
@@ -4657,28 +4635,31 @@ def working(s):
 
 def tray_key(busy=None):
     """What the tray's picture shows: (icon size, any session working: True, False, or None before the first
-    scan, drawn as working, light taskbar, 5h percent or None while there is no current figure, reset time)."""
-    u = five_hour(read_limits(), time.time())
-    return (tray_size(), busy, light_taskbar()) + (
+    scan, drawn as working, light taskbar, whether the limit data carries a 5h window (five_hour_window()), 5h
+    percent or None while there is no current figure, reset time)."""
+    lim = read_limits()
+    u = five_hour(lim, time.time())
+    return (tray_size(), busy, light_taskbar(), five_hour_window(lim)) + (
         (None, None) if u is None else (int(round(max(0, min(100, u[0])))), u[1]))
 
 
 def tray_image(key):
     """The picture for a tray_key(): the 5h figure, or the hero's head while there is none; on a white tile, or the
     head greyed, while no session works."""
-    n, busy, light, pct, _ = key
+    n, busy, light, _, pct, _ = key
     if pct is None:
         return resting(logo_image(n)) if busy is False else logo_image(n)
     return usage_image(pct, n, rest=busy is False, light=light)
 
 
 def tray_tip(key, count=None):
-    """The tooltip: how many sessions work (count; None before the first scan says nothing), then the 5h figure."""
-    pct, reset = key[-2:]
-    five = "5h no figure yet" if pct is None else "5h %d %%, resets %s" % (pct, reset)
-    if count is None:
-        return "Field Agents: " + five
-    return "Field Agents: %s · %s" % ("%d working" % count if count else "all idle", five)
+    """The tooltip: how many sessions work (count; None before the first scan says nothing), then the 5h figure;
+    none while the limit data carries no 5h window."""
+    window, pct, reset = key[-3:]
+    parts = [] if count is None else ["%d working" % count if count else "all idle"]
+    if window:
+        parts.append("5h no figure yet" if pct is None else "5h %d %%, resets %s" % (pct, reset))
+    return "Field Agents" + (": " + " · ".join(parts) if parts else "")
 
 
 def load_opts():
@@ -9122,7 +9103,7 @@ class Panel:
                             for s in self.sessions if shown(s, now, hours)],
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
                           "seven_day": usage(lim.get("seven_day"), "%a %H:%M"),
-                          "hide5h": not shows_five_hour(plan_words())},
+                          "hide5h": not five_hour_window(lim)},
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
