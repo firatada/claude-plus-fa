@@ -1414,6 +1414,38 @@ def chrome_default(_memo={}):
     return _memo[key]
 
 
+# The plans the 5-hour limit does not apply to: Field Agents shows no 5h row on them (the Week row stays). Matched,
+# lower case, inside plan_words(); this is the one place the rule lives.
+NO_FIVE_HOUR_PLANS = ("ultra",)
+
+
+def plan_words(_memo={}):
+    """The account's plan as Claude Code last fetched it from Anthropic's profile (once a day): oauthAccount's
+    planDisplayName, organizationType and organizationRateLimitTier in ~/.claude.json, lower case, joined by spaces;
+    "" when none can be read. .credentials.json's subscriptionType is not used: it is written at sign-in and never
+    refreshed. Read again only when the file changes; a read that fails (Claude Code writing it) keeps the last."""
+    try:
+        key = os.path.getmtime(CLAUDE_JSON)
+    except OSError:
+        return ""
+    if _memo.get("key") != key:
+        try:
+            with open(CLAUDE_JSON, encoding="utf-8") as f:
+                acc = json.load(f).get("oauthAccount")
+            acc = acc if isinstance(acc, dict) else {}
+            _memo.update(key=key, words=" ".join(str(acc[k]).lower() for k in (
+                "planDisplayName", "organizationType", "organizationRateLimitTier") if acc.get(k)))
+        except (OSError, ValueError, AttributeError):
+            return _memo.get("words", "")
+    return _memo["words"]
+
+
+def shows_five_hour(plan):
+    """Whether the panel shows the 5h row: not on a plan in NO_FIVE_HOUR_PLANS; on every other plan and when the plan
+    cannot be read (plan "")."""
+    return not any(p in plan for p in NO_FIVE_HOUR_PLANS)
+
+
 def command_line(pid):
     """A process's command line ("" when it cannot be read)."""
     if not pid:
@@ -9089,7 +9121,8 @@ class Panel:
                              **self.fresh_view(s)}
                             for s in self.sessions if shown(s, now, hours)],
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
-                          "seven_day": usage(lim.get("seven_day"), "%a %H:%M")},
+                          "seven_day": usage(lim.get("seven_day"), "%a %H:%M"),
+                          "hide5h": not shows_five_hour(plan_words())},
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,

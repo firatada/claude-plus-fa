@@ -850,6 +850,7 @@ const api = () => window.pywebview.api;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 let state = {sessions: [], limits: {}}, showHidden = false, scrollToAside = false, revealing = false, lastKey = null;
+let usageHid = null;  // whether the usage rows last drawn left out the 5h one; null before the first real state
 // docked at the top (a strip of tabs) or on the right (the column); agent-panel.pyw sets it at load and on a drag
 const onTop = () => document.body.classList.contains("top");
 
@@ -1357,14 +1358,26 @@ function render() {
       $("sect").focus({preventScroll: true});
     }
   }
-  const L = state.limits || {};
-  const usage = [["5h", L.five_hour], ["Week", L.seven_day]].map(([n, v]) => {
+  const L = state.limits || {}, hide5h = !!L.hide5h;  // no 5h row on a plan the 5-hour limit does not apply to
+  const usage = [["5h", L.five_hour], ["Week", L.seven_day]].filter(([n]) => n !== "5h" || !hide5h).map(([n, v]) => {
     if (!state.ready) return `<div class="u"><span>${n}</span><span class="bar sk"></span><span></span></div>`;
     const val = v && v.pct != null ? pct(v.pct) + (v.note ? `<span class="rt">  ·  ${esc(v.note)}</span>` : "") : "no figure yet";
     const tipText = v && v.pct != null ? "" : ' data-tip data-full="Claude Code reports it with its next reply"';
     return `<div class="u"><span>${n}</span>${bar(v && v.pct)}<span data-k="u:${n}"${tipText}>${val}</span></div>`;
   }).join("");
-  if ($("usage").dataset.html !== usage) { $("usage").innerHTML = usage; $("usage").dataset.html = usage; }
+  const ub = $("usage");
+  if (ub.dataset.html !== usage) {
+    // the 5h row leaving while the panel is up (the plan became one without it) shrinks out first
+    const gone = state.ready && usageHid === false && hide5h ? ub.querySelector(".u") : null;
+    ub.dataset.html = usage;
+    if (gone && !still.matches) {
+      const dim = onTop() ? "width" : "height", from = gone.getBoundingClientRect()[dim] + "px";
+      gone.style.overflow = "hidden";
+      gone.animate([{opacity: 1, [dim]: from}, {opacity: 0, [dim]: "0px"}], {duration: 160, easing: "ease-in"})
+        .onfinish = () => { ub.innerHTML = ub.dataset.html; };
+    } else ub.innerHTML = usage;
+  }
+  if (state.ready) usageHid = hide5h;
   claudeStatus(state.claude);
   if (state.error !== standing) { standing = state.error || null; showNote(); if (standing) announce(standing); }
   if (top && showHidden) {
