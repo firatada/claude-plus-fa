@@ -86,10 +86,10 @@ class Drag(unittest.TestCase):
 
     HOME = (1632, 0)
 
-    def run_drag(self, offset, start=None, scale=1.0, reply=True, placed=True):
+    def run_drag(self, offset, start=None, scale=1.0, reply=True, placed=True, strip=True, settle=None):
         saved, marks, glides = {}, [], []
         right, top = start or self.HOME
-        rects = {1: (right - 498, top, right, top + 97)}
+        rects = {1: (right - 498, top, right, top + 97)} if strip else {}
         if reply:
             rects[2] = (0, top, 812, top + 400)
         p0 = (1500, top + 40)
@@ -100,7 +100,7 @@ class Drag(unittest.TestCase):
         homes = {"strip": (first[0] - 498, first[1], 498, 97), "reply": (0, first[1], 812, 400)}
 
         def anchor(self, home=False):
-            return (first if home else (right, top)) + (None,)
+            return (first if home else (self.strip_at or (right, top))) + (None,)
         ns = take(("near_home",), ("SNAP_HOME", "SHOT_MOVE"), ("strip_follow",), user32=u, wt=wt, ctypes=ctypes,
                   time=type("T", (), {"sleep": staticmethod(lambda t: None)}),
                   save_local=lambda k, v: saved.__setitem__(k, v))
@@ -108,10 +108,18 @@ class Drag(unittest.TestCase):
         P.scale = lambda self, at=None: scale
         P.strip_anchor = anchor
         P.view_close = lambda self: None
-        P.home_rects = lambda self, s, r: {k: v for k, v in homes.items() if (s if k == "strip" else r)}
+        def rects_at(self, s, r, at=None, paired=False):
+            """The first places; at a dropped place (at), where strip_rect() would settle them: settle(at) or there."""
+            if at is None:
+                got = homes
+            else:
+                got = settle(at) if settle else {"strip": (at[0] - 498, at[1], 498, 97), "reply": (0, at[1], 812, 400)}
+            return {k: v for k, v in got.items() if (s if k == "strip" else r)}
+        P.home_rects = rects_at
         P.home_mark = lambda self, h: marks.append(sorted(h) if h else None)
         P.glide_home = lambda self, moves: glides.append(moves)
         p = P()
+        p.strip_at = None
         p.strip_hwnd, p.reply_hwnd, p.reply_now = 1, 2, (0, top, 812, 400) if placed else None
         d = {"n": 1, "moved": False}
         p.strip_follow(d)
@@ -137,7 +145,9 @@ class Drag(unittest.TestCase):
             p, saved, marks, glides, d = self.run_drag(off)
             self.assertEqual(p.strip_at, (1632 + off[0], off[1]), off)
             self.assertEqual(saved["shot_strip_at"], [1632 + off[0], off[1]])
-            self.assertEqual(glides, [])
+            self.assertEqual(len(glides), 1)  # asked to settle: the strip already stands where it settles
+            to = {m[0]: m[3] for m in glides[0] if m[0]}
+            self.assertEqual(to[1][:2], (1632 + off[0] - 498, off[1]))
             self.assertNotIn(["reply", "strip"], marks)  # never near: no outline
             self.assertTrue(all(m is None for m in marks))
 
@@ -167,6 +177,30 @@ class Drag(unittest.TestCase):
     def test_a_hidden_reply_window_stays_put_whatever_reply_now_says(self):
         p, *_ = self.run_drag((200, 150), reply=False, placed=True)
         self.assertEqual({h for h, _, _ in self.moves}, {1})
+
+    def test_a_drop_past_the_bottom_settles_in_the_work_area_and_that_place_is_kept(self):
+        # reported 2026-12-06: dragged down past the screen's bottom edge, the place kept was the drop's (top 1011 on
+        # a 1040 px work area); the pair glides to where strip_rect() keeps it and that place is the one saved
+        def settle(at):
+            y = min(at[1], 1040 - 164)
+            return {"strip": (at[0] - 812, y, 812, 164), "reply": (0, y, 812, 1032 - y)}
+        p, saved, _, glides, _ = self.run_drag((0, 1011), settle=settle)
+        self.assertEqual(p.strip_at, (1632, 876))
+        self.assertEqual(saved["shot_strip_at"], [1632, 876])
+        to = {m[0]: (m[1:3], m[3][:2]) for m in glides[0] if m[0]}
+        self.assertEqual(to[1], ((1134, 1011), (820, 876)))  # from the drop to its settled place
+        self.assertEqual(to[2], ((0, 1011), (0, 876)))
+
+    def test_the_reply_window_alone_starts_from_where_it_shows(self):
+        # no strip shown: the drag starts from the reply window's top, not from a place saved lower; its drop
+        # settles with the head above the taskbar (strip_rect()) and that top is kept
+        def settle(at):
+            return {"reply": (0, min(at[1], 1040 - 93), 812, 93)}
+        p, saved, _, glides, _ = self.run_drag((0, 1000), start=(1632, 300), strip=False, settle=settle)
+        self.assertEqual(p.strip_at, (1632, 947))
+        self.assertEqual([m[0] for m in glides[0] if m[0] and m[3]], [2])
+        p, saved, _, glides, _ = self.run_drag((0, -200), start=(1632, 947), strip=False, settle=settle)
+        self.assertEqual(p.strip_at, (1632, 747))  # back up by what the pointer moved
 
     def test_at_125_percent_the_distance_is_in_logical_px(self):
         p, *_ = self.run_drag((50, 0), scale=1.25)
@@ -238,8 +272,8 @@ class Place(unittest.TestCase):
         ns = take((), (), ("home_rects",))
         P = ns["P"]
 
-        def rect(self, n, head, anchor):
-            self.reply_box = (0, anchor[1], 812) if head else None
+        def rect(self, n, head, anchor, paired=None):
+            self.reply_box = ((anchor[0] - 498 - 8 - 812 if paired else 0), anchor[1], 812) if head else None
             return ((anchor[0] - 498, anchor[1], 498, 85) if n else None), 3, 1.0
         P.strip_rect = rect
         P.strip_anchor = lambda self, home=False: (1632, 0, None) if home else (1900, 300, None)
@@ -249,6 +283,10 @@ class Place(unittest.TestCase):
         self.assertEqual(p.home_rects(True, True), {"strip": (1134, 0, 498, 85), "reply": (0, 0, 812, 300)})
         self.assertEqual(p.home_rects(False, True), {"reply": (0, 0, 812, 300)})
         self.assertEqual(p.reply_box, (0, 300, 812))  # the box the panel placed the window by is untouched
+        # at a dragged place (strip_follow()'s settle): that anchor, laid out as a pair
+        self.assertEqual(p.home_rects(True, True, (1900, 300, None), True),
+                         {"strip": (1402, 300, 498, 85), "reply": (582, 300, 812, 300)})
+        self.assertEqual(p.reply_box, (0, 300, 812))
 
 
 class Switches(unittest.TestCase):
