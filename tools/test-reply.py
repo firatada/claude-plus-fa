@@ -3647,11 +3647,53 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.edited = {marks: marks(), count: count()};
   showView("m1");
   await later(50);
-  o.pin = {marks: marks(), tip: document.getElementById("send").dataset.tip};
+  o.pin = {marks: marks(), tip: document.getElementById("send").dataset.tip, own: document.querySelectorAll("#replies .rsend, #replies .rfoot").length};
   document.getElementById("send").click();
   await later(30);
   o.pin.sent = keys(T.sends[3][1]);
   o.pin.after = [marks(), count()];
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+# One reply shown (asked 2026-12-06): no Send to Session of its own, Send All to Session is its one send, Pin stays on
+# the top line; a second reply brings each its own button at its foot back.
+ONE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const one = [{id: "m1", when: "10:01", text: "Plan A.\n\nShall I build it?"}];
+  const st = reps => ({sid: "s1", name: "gameclub", replies: reps, answers: {}, selections: [], note: "", pins: []});
+  reply.show(st(one));
+  await later(50);
+  const R = () => [...document.querySelectorAll("#replies .reply")];
+  const shape = () => R().map(r => [[...r.querySelectorAll(".rtop button")].map(b => b.textContent),
+    [...r.querySelectorAll(".rfoot button")].map(b => b.textContent), !!r.querySelector(".rfoot")]);
+  const rect = q => R()[0].querySelector(q).getBoundingClientRect(), mid = r => Math.round(r.top + r.height / 2);
+  const said = () => document.getElementById("say").textContent;
+  const o = {one: {shape: shape(), pinRight: Math.round(rect(".rpin").right), mids: [mid(rect(".when")), mid(rect(".rpin"))],
+    foot: document.getElementById("send").textContent}};
+  document.getElementById("send").click();
+  await later(30);
+  o.nothing = {sends: (T.sends || []).length, said: said()};
+  R()[0].querySelectorAll(".para")[1].click();
+  await later(20);
+  document.activeElement.value = "Yes, build it.";
+  document.activeElement.dispatchEvent(new Event("input", {bubbles: true}));
+  document.activeElement.blur();
+  await later(400);
+  o.tip = document.getElementById("send").dataset.tip;
+  document.getElementById("send").click();
+  await later(30);
+  o.sent = {sent: T.sends[0][1].map(a => [a.key, a.text]), mark: R()[0].querySelector(".rsent").textContent,
+    count: document.getElementById("count").textContent};
+  reply.show(st([...one, {id: "m2", when: "10:05", text: "Done."}]));
+  await later(50);
+  o.two = {shape: shape(), pinRight: Math.round(rect(".rpin").right)};
+  reply.show(st(one));
+  await later(50);
+  o.again = shape();
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -3714,14 +3756,14 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   // back to it: the box is open with the answer; its own Send to Session sends it from there
   document.querySelector('#hrows .hx[data-x="u2"]').click();
   await later(60);
-  o.back = {boxes: $$("#replies .ans").map(t => t.value), count: count()};
-  R()[0].querySelector(".rsend").click();
+  o.back = {boxes: $$("#replies .ans").map(t => t.value), count: count(), own: $$("#replies .rsend, #replies .rfoot").length};
+  document.getElementById("send").click();  // one reply: Send All to Session is its send
   await later(60);
   o.sent = {sends: T.sends.map(([sid, l]) => [sid, l.map(a => [a.key, a.text, a.passage, a.line])]), list: list(), marks: R().map(r => r.querySelector(".rsent").textContent), count: count()};
   // a row with two replies: Send All to Session takes the answered one
   document.querySelector('#hrows .hx[data-x="u1"]').click();
   await later(60);
-  o.two = {shown: shown(), whole: document.getElementById("whole").dataset.for};
+  o.two = {shown: shown(), whole: document.getElementById("whole").dataset.for, own: R().map(r => !!r.querySelector(".rfoot .rsend"))};
   R()[1].querySelector(".para").click();
   await later(20);
   document.execCommand("insertText", false, "Fine.");
@@ -3863,6 +3905,8 @@ class HistoryPage(unittest.TestCase):
         self.assertEqual(self.o["back"]["boxes"][0], "Yes, keep it.")
 
     def test_sending_from_an_older_exchange(self):
+        self.assertEqual(self.o["back"]["own"], 0)  # one reply: Send All to Session is its send
+        self.assertEqual(self.o["two"]["own"], [True, True])
         s = self.o["sent"]
         self.assertEqual(s["sends"], [["s1", [["m2#1", "Yes, keep it.", "Shall I keep it?", 2]]]])
         self.assertEqual(s["marks"], ["sent"])
@@ -3995,8 +4039,37 @@ class SendAll(unittest.TestCase):
 
     def test_a_pins_send_all_takes_what_is_shown(self):
         p = self.o["pin"]
+        self.assertEqual(p["own"], 0)  # one reply shown: no Send to Session of its own
         self.assertEqual(p["sent"], [["m1#1", "Yes, build it today.", "Shall I build it?", 2]])
         self.assertEqual(p["after"], [["sent"], "1 answer · sent · 2 more under another chip"])
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class OneReply(unittest.TestCase):
+    """One reply shown has no Send to Session of its own: Send All to Session sends it; Pin stays on its top line."""
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(ONE_TEST, budget=6000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_one_reply_has_pin_alone_and_no_button_at_its_foot(self):
+        one = self.o["one"]
+        self.assertEqual((one["shape"], one["foot"]), ([[["Pin"], [], False]], "Send All to Session"))
+        self.assertEqual(one["pinRight"], self.o["two"]["pinRight"])
+        self.assertLessEqual(abs(one["mids"][0] - one["mids"][1]), 1)
+
+    def test_send_all_is_its_send(self):
+        self.assertEqual(self.o["nothing"], {"sends": 0, "said": "No reply has an answer yet. Nothing was sent."})
+        self.assertTrue(self.o["tip"].startswith("Pastes the reply you answered, with your answers inside it, into the prompt of gameclub"))
+        self.assertEqual(self.o["sent"], {"sent": [["m1#1", "Yes, build it."]], "mark": "sent", "count": "1 answer · sent"})
+
+    def test_a_second_reply_brings_each_its_own_button_at_its_foot(self):
+        self.assertEqual(self.o["two"]["shape"], [[["Pin"], ["Send to Session"], True]] * 2)
+        self.assertEqual(self.o["again"], [[["Pin"], [], False]])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

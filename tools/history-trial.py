@@ -27,6 +27,7 @@ STATE = """JSON.stringify({
          b.classList.contains("on"), !b.querySelector(".hd").hidden]),
   older: (document.getElementById("older") || {}).textContent || null,
   replies: [...document.querySelectorAll("#replies .reply")].map(r => r.dataset.id),
+  sends: [...document.querySelectorAll("#replies .reply")].map(r => !!r.querySelector(".rsend")),
   count: document.getElementById("count").textContent,
   win: [innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight]})"""
 

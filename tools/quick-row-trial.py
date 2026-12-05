@@ -33,7 +33,9 @@ STATE = """JSON.stringify((() => {
   const row = document.querySelector("#replies .ansrow"), t = row && row.firstChild, q = row && row.querySelector(".quick");
   const bs = q ? [...q.children].map(b => b.getBoundingClientRect()) : [], tr = t ? t.getBoundingClientRect() : null;
   const rs = [...document.querySelectorAll("#replies .reply")].map(r => {
-    const b = r.querySelector(".rfoot .rsend"), br = b.getBoundingClientRect(), cs = getComputedStyle(b);
+    const b = r.querySelector(".rfoot .rsend");
+    if (!b) return null;  // one reply shown: Send All to Session is its send
+    const br = b.getBoundingClientRect(), cs = getComputedStyle(b);
     return {last: r.lastElementChild.classList.contains("rfoot"), height: br.height, bg: cs.backgroundColor};
   });
   return {win: [innerWidth, innerHeight], shut: document.body.classList.contains("histshut"),

@@ -1010,7 +1010,10 @@ function draw() {
       (b.rowSrc || []).forEach((s, j) => { sources[`${r.id}#${n}.${j + 1}`] = s; ends[`${r.id}#${n}.${j + 1}`] = b.rowAt[j]; });
     });
     const tip = on ? "Unpins this reply: its chip under the tabs goes" : "Keeps this reply as a chip under the tabs, after newer prompts and restarts";
-    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}<div class="rfoot"><button type="button" class="rsend">Send to Session</button></div></div>`;
+    // a reply's own Send to Session only beside another reply (asked 2026-12-06): one reply alone has Send All to
+    // Session as its one send
+    const own = reps.length > 1 ? `<div class="rfoot"><button type="button" class="rsend">Send to Session</button></div>` : "";
+    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}${own}</div>`;
   }).join("");
   // every block (code blocks and rules too) knows its place in its reply, for the area's Copy (areaMarkdown());
   // the area itself goes: the blocks it touched are not drawn any more
@@ -1177,7 +1180,8 @@ function count() {
   for (const rep of $("replies").querySelectorAll(".reply")) {
     const id = rep.dataset.id, has = answered.includes(id);
     rep.querySelector(".rsent").textContent = isSent(list, id) ? "sent" : "";
-    rep.querySelector(".rsend").dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
+    const own = rep.querySelector(".rsend");
+    if (own) own.dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
   }
   histDots();
   size();
