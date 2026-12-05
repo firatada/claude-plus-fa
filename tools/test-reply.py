@@ -210,6 +210,204 @@ class Replies(Base):
         self.assertEqual(self.replies(t), ["B."])
 
 
+class HistoryRead(Base):
+    """The history list's reader (asked 2026-12-06): a session's exchanges, newest first, read from the transcript's
+    end back a block at a time, never the whole file for the first page; Show Older reads on back; new lines join on
+    the way Transcript reads them."""
+
+    def setUp(self):
+        super().setUp()
+        self.block = ar.BLOCK
+
+    def tearDown(self):
+        ar.BLOCK = self.block
+        super().tearDown()
+
+    def big(self, n=30, filler=120000):
+        """n exchanges, each a prompt, a tool call with a large result (filler bytes), a narration that ended in
+        tool_use and a reply in two text blocks of one message."""
+        for k in range(n):
+            self.add(user("prompt %d" % k, k * 2), part("t%d" % k, TOOL, "tool_use", k * 2),
+                     tool_result(k * 2), part("n%d" % k, text("looking %d" % k), "tool_use", k * 2))
+            with open(self.path, "ab") as f:  # a big tool output, as a real session has
+                f.write(json.dumps({"type": "user", "uuid": "big%d" % k, "toolUseResult": {"stdout": "x"},
+                                    "message": {"content": [{"type": "tool_result", "tool_use_id": "t",
+                                                             "content": "y" * filler}]}}).encode() + b"\n")
+            self.add(part("m%d" % k, text("reply %d a" % k), "end_turn", k * 2 + 1),
+                     part("m%d" % k, text("reply %d b" % k), "end_turn", k * 2 + 1))
+
+    def test_the_first_page_is_read_from_the_end_without_reading_the_whole_file(self):
+        self.big()
+        size = os.path.getsize(self.path)
+        h = ar.History(self.path, typed)
+        h.older(ar.PAGE + 1)
+        self.assertGreaterEqual(len(h.x), ar.PAGE + 1)
+        self.assertGreater(h.low, size // 3)  # 11 of 30 exchanges: about a third read, from the end back
+        self.assertFalse(h.done)
+        self.assertEqual([e["text"] for e in h.x[:3]], ["prompt 29", "prompt 28", "prompt 27"])
+        self.assertEqual(h.replies(1), [{"id": "m28", "at": ar.stamp(ts(57)), "text": "reply 28 a\n\nreply 28 b"}])
+
+    def test_show_older_reads_on_back_a_page_at_a_time_to_the_start(self):
+        self.big()
+        h = ar.History(self.path, typed)
+        h.older(11)
+        low = h.low
+        h.older(21)
+        self.assertLess(h.low, low)
+        self.assertGreaterEqual(len(h.x), 21)
+        h.older(100)
+        self.assertTrue(h.done)
+        self.assertEqual(len(h.x), 30)
+        self.assertEqual(h.x[-1]["text"], "prompt 0")
+        self.assertEqual([r["text"] for r in h.replies(29)], ["reply 0 a\n\nreply 0 b"])  # narration is no reply
+        self.assertEqual(h.find(h.x[5]["id"]), 5)
+
+    def test_one_call_reads_at_most_look_bytes_and_the_next_goes_on(self):
+        self.big(n=12)
+        h = ar.History(self.path, typed)
+        h.older(100, look=ar.BLOCK)
+        self.assertFalse(h.done)
+        n = len(h.x)
+        h.older(100)
+        self.assertTrue(h.done)
+        self.assertEqual(len(h.x), 12)
+        self.assertLess(n, 12)
+
+    def test_lines_cut_by_a_block_and_a_line_longer_than_a_block_are_read_whole(self):
+        ar.BLOCK = 512  # every few lines a block starts inside one; the filler is longer than a block
+        self.big(n=8, filler=3000)
+        h = ar.History(self.path, typed)
+        h.older(100)
+        self.assertTrue(h.done)
+        self.assertEqual([e["text"] for e in h.x], ["prompt %d" % k for k in range(7, -1, -1)])
+        for i, k in enumerate(range(7, -1, -1)):
+            self.assertEqual([r["text"] for r in h.replies(i)], ["reply %d a\n\nreply %d b" % (k, k)])
+        # the same as reading forward: the newest exchange's replies are Transcript's
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        self.assertEqual(h.replies(0), t.replies())
+
+    def test_it_starts_where_transcript_stopped_and_reads_on_as_it_does(self):
+        self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2))
+        end = os.path.getsize(self.path)
+        self.add(user("two", 3))  # typed while the session works: Transcript has not read it yet
+        h = ar.History(self.path, typed)
+        h.older(11, end)
+        self.assertEqual([e["text"] for e in h.x], ["one"])
+        self.add(part("m2", text("r2"), "end_turn", 4))
+        self.assertTrue(h.refresh(os.path.getsize(self.path)))
+        self.assertEqual([e["text"] for e in h.x], ["two", "one"])
+        self.assertEqual([r["text"] for r in h.replies(0)], ["r2"])
+        self.add(part("m3", text("r3"), "end_turn", 5))
+        h.refresh(os.path.getsize(self.path))
+        self.assertEqual([r["text"] for r in h.replies(0)], ["r2", "r3"])
+        self.assertFalse(h.refresh(os.path.getsize(self.path)))
+
+    def test_a_shorter_file_starts_afresh_and_a_line_seen_twice_counts_once(self):
+        a = part("m1", text("r1"), "end_turn", 2)
+        self.add(user("one", 1), a, a)
+        h = ar.History(self.path, typed)
+        h.older(11)
+        self.assertEqual([r["text"] for r in h.replies(0)], ["r1"])
+        open(self.path, "w").close()
+        self.add(user("new", 1))
+        self.assertTrue(h.refresh(os.path.getsize(self.path)))
+        h.older(11, os.path.getsize(self.path))
+        self.assertEqual([e["text"] for e in h.x], ["new"])
+
+    def test_a_queued_prompt_and_a_pasted_one_start_an_exchange_and_tool_results_do_not(self):
+        self.add(user("one", 1), tool_result(2), part("m1", text("r1"), "end_turn", 3),
+                 {"type": "attachment", "uuid": "q1", "timestamp": ts(4),
+                  "attachment": {"type": "queued_command", "prompt": "queued two"}},
+                 part("m2", text("r2"), "end_turn", 5))
+        h = ar.History(self.path, typed)
+        h.older(11)
+        self.assertEqual([e["text"] for e in h.x], ["queued two", "one"])
+        self.assertEqual(h.x[0]["id"], "q1")
+
+
+def history_panel():
+    """The panel's history methods on a stand-in panel (taken out of agent-panel.pyw by ast)."""
+    with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    panel = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
+    names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen")
+    keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t}}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+    import queue
+    p = type("P", (), {n: ns[n] for n in names})()
+    p.reply_mod, p.reply_seen, p.hists, p.hist_n, p.reply_x = ar, {}, {}, {}, None
+    p.hlock, p.events = threading.Lock(), queue.Queue()
+    return p
+
+
+class HistoryPanel(Base):
+    """The rows the reply window is handed, Show Older's rows, and an exchange shown in place of Latest."""
+
+    def test_rows_newest_first_the_first_latest_with_its_reply_ids_and_more(self):
+        for k in range(14):
+            self.add(user("prompt %d" % k, k * 2), part("m%d" % k, text("reply %d" % k), "end_turn", k * 2 + 1))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        p = history_panel()
+        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
+        p.tabs = [x]
+        h = p.history_rows(x)
+        self.assertEqual(len(h["rows"]), 10)
+        self.assertTrue(h["more"])
+        self.assertEqual(h["rows"][0]["latest"], True)
+        self.assertEqual([(r["text"], r["replies"]) for r in h["rows"][:2]], [("prompt 13", ["m13"]), ("prompt 12", ["m12"])])
+        p.hist_n["s1"] = 20  # Show Older
+        h = p.history_rows(x)
+        self.assertEqual((len(h["rows"]), h["more"]), (14, False))
+        self.assertEqual(h["rows"][-1]["text"], "prompt 0")
+        # an older exchange shown in place of Latest: its replies, noted as handed for Send to Session
+        r = p.reply_exchange("s1", h["rows"][3]["id"])
+        self.assertEqual(r["older"]["replies"], [{"id": "m10", "text": "reply 10", "when": ar.when_of(ar.stamp(ts(21)))}])
+        self.assertEqual(p.reply_seen[("s1", "m10")][0], "reply 10")
+        self.assertEqual(p.older_of("s1")["id"], h["rows"][3]["id"])
+        self.assertIsNone(p.older_of("s2"))
+        self.assertEqual(p.reply_exchange("s1", ""), {"older": None})
+        self.assertIsNone(p.older_of("s1"))
+        self.assertTrue(p.reply_exchange("s1", "gone")["err"])
+
+    def test_an_answer_lives_while_the_list_holds_its_exchange(self):
+        # Drafts' rule with the listed exchanges counted as shown: an answer to a listed exchange's reply outlives a
+        # newer prompt as a pinned reply's does; one to an exchange past the list goes as before
+        for k in range(14):
+            self.add(user("prompt %d" % k, k * 2), part("m%d" % k, text("reply %d" % k), "end_turn", k * 2 + 1))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        p = history_panel()
+        s = {"id": "s1", "path": self.path}
+        listed = p.listed_ids(s, t)
+        self.assertEqual(listed, {"m%d" % k for k in range(4, 13)})  # rows 2 to 10; m13 is Latest's
+        d = ar.Drafts(os.path.join(self.dir, "drafts.json"))
+        d.put("s1", "m10#0", "reply 10", "keep this")
+        d.put("s1", "m2#0", "reply 2", "past the list")
+        d.expire("s1", time.time() + 60, ar.shown_ids(t.replies(), []) | listed)  # a newer prompt typed
+        self.assertEqual(set(d.get("s1")), {"m10#0"})
+        p.hist_n["s1"] = 20  # Show Older: the older exchanges are listed too
+        self.assertIn("m2", p.listed_ids(s, t))
+
+    def test_while_the_session_works_the_list_waits_for_the_transcript(self):
+        self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        p = history_panel()
+        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
+        p.tabs = [x]
+        p.history_rows(x)
+        self.add(user("two", 3))  # a prompt typed: the session works, Transcript is not read (read False)
+        x["read"] = False
+        self.assertEqual([r["text"] for r in p.history_rows(x)["rows"]], ["one"])
+        t.read()
+        x["read"] = True
+        self.assertEqual([r["text"] for r in p.history_rows(x)["rows"]], ["two", "one"])
+
+
+
 class Drafts(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
@@ -2319,7 +2517,8 @@ class AreaPinPage(unittest.TestCase):
         self.assertEqual(p["call"][:3], ["s1", "m1#1-4", "pin"])
         self.assertTrue(p["call"][3].startswith("2. **Bunlara ne diyorduk?** Planda karar şöyle:\n\n- **Nesne:**"))
         self.assertTrue(p["call"][5])  # the whole reply's text goes with it
-        self.assertEqual(p["chips"], [[False, "Latest", ""], [True, "2. Bunlara ne diyorduk? Planda karar şöyle:", "10:00"]])
+        # the chip shows its pin and time alone (asked 2026-12-06); the words are in its tooltip, below
+        self.assertEqual(p["chips"], [[False, "Latest", ""], [True, "10:00", ""]])
         self.assertTrue(p["on"] and p["focus"])
         self.assertEqual(p["tip"], "Shows this pinned part alone, in its frame: 2. Bunlara ne diyorduk? Planda karar şöyle:")
 
@@ -3362,6 +3561,219 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
 """
+
+
+# The history list in the real page (asked 2026-12-06): rows newest first, Latest on top; a row's click shows its
+# exchange's replies with the same answer boxes, Send to Session and Send All to Session; an answer typed there stays
+# when another row is shown and puts a dot on its row until it is sent; Show Older asks the panel and waits; the
+# button folds the list and the choice goes to the panel; another session shows its own list; a pin's chip shows its
+# time alone, its words in its tooltip.
+HISTORY_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const OLD = {u2: [{id: "m2", when: "10:10", text: "Older reply.\n\nShall I keep it?"}],
+               u1: [{id: "m1a", when: "25 Nov 09:01", text: "First of two."}, {id: "m1b", when: "25 Nov 09:02", text: "Second of two."}]};
+  T.exchanges = []; T.olders = []; T.hist = [];
+  T_API.exchange = (sid, id) => { T.exchanges.push([sid, id]); return Promise.resolve(id ? {older: {id, replies: OLD[id]}} : {older: null}); };
+  T_API.older = sid => { T.olders.push(sid); return Promise.resolve(null); };
+  T_API.history_open = on => { T.hist.push(on); return Promise.resolve(null); };
+  const rows = [{id: "u3", when: "10:29", text: "third prompt", latest: true, replies: ["m3"]},
+                {id: "u2", when: "10:10", text: "second prompt with quite a few words in it to wrap over two lines of the narrow list", latest: false, replies: ["m2"]},
+                {id: "u1", when: "25 Nov 09:00", text: "first", latest: false, replies: ["m1a", "m1b"]}];
+  const state = (extra) => Object.assign({sid: "s1", name: "gameclub", replies: [{id: "m3", when: "10:30", text: "Latest reply.\n\nAnything else?"}],
+    answers: {}, selections: [], note: "", pins: [], history: {rows, more: true}, older: null}, extra || {});
+  reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:30", on: true, full: "gameclub"}], meta: {name: "gameclub", where: "C:\\x", line: ""}, open: true, hist: null});
+  reply.show(state());
+  await later(80);
+  const $$ = q => [...document.querySelectorAll(q)];
+  const R = () => $$("#replies .reply");
+  const list = () => $$("#hrows .hx").map(b => [b.querySelector(".ht").textContent, b.querySelector(".hw").textContent, b.classList.contains("on"), !b.querySelector(".hd").hidden]);
+  const shown = () => R().map(r => r.dataset.id);
+  const count = () => document.getElementById("count").textContent;
+  const hr = document.getElementById("hist").getBoundingClientRect(), br = document.getElementById("replies").getBoundingClientRect();
+  const head = document.querySelector("#tabs").getBoundingClientRect(), row0 = document.querySelector("#hrows .hw").getBoundingClientRect();
+  const o = {start: {list: list(), shown: shown(), shut: document.body.classList.contains("histshut"), width: Math.round(hr.width),
+    beside: br.left >= hr.right, edge: [Math.round(head.left), Math.round(row0.left)], older: (document.getElementById("older") || {}).textContent,
+    tip: document.querySelector("#hrows .hx:nth-child(2)").dataset.tip, label: document.querySelector("#hrows .hx:nth-child(2)").getAttribute("aria-label"),
+    clamp: Math.round(document.querySelector("#hrows .hx:nth-child(2) .hw").getBoundingClientRect().height),
+    scrollX: document.documentElement.scrollWidth === document.documentElement.clientWidth}};
+  // a row: its exchange in place of Latest
+  document.querySelector('#hrows .hx[data-x="u2"]').click();
+  await later(60);
+  o.row = {asked: T.exchanges.slice(), shown: shown(), list: list(), text: R()[0].textContent.includes("Shall I keep it?")};
+  // an answer typed in it: kept, counted, a dot on its row
+  R()[0].querySelectorAll(".para")[1].click();
+  await later(20);
+  document.execCommand("insertText", false, "Yes, keep it.");
+  document.activeElement.blur();
+  await later(400);
+  o.typed = {drafts: (T.drafts || []).slice(-1), list: list(), count: count()};
+  // Latest again (its row): the answer stays, counted as in another exchange, the dot stays
+  document.querySelector('#hrows .hx[data-x=""]').click();
+  await later(60);
+  o.latest = {shown: shown(), list: list(), count: count(), asked: T.exchanges.slice(-1)[0]};
+  // the panel's next state: the store holds the answer typed there
+  reply.show(state({answers: {"m2#1": {text: "Yes, keep it.", passage: "Shall I keep it?"}}}));
+  await later(60);
+  o.stored = {list: list(), count: count()};
+  // back to it: the box is open with the answer; its own Send to Session sends it from there
+  document.querySelector('#hrows .hx[data-x="u2"]').click();
+  await later(60);
+  o.back = {boxes: $$("#replies .ans").map(t => t.value), count: count()};
+  R()[0].querySelector(".rsend").click();
+  await later(60);
+  o.sent = {sends: T.sends.map(([sid, l]) => [sid, l.map(a => [a.key, a.text, a.passage, a.line])]), list: list(), marks: R().map(r => r.querySelector(".rsent").textContent), count: count()};
+  // a row with two replies: Send All to Session takes the answered one
+  document.querySelector('#hrows .hx[data-x="u1"]').click();
+  await later(60);
+  o.two = {shown: shown(), whole: document.getElementById("whole").dataset.for};
+  R()[1].querySelector(".para").click();
+  await later(20);
+  document.execCommand("insertText", false, "Fine.");
+  document.activeElement.blur();
+  await later(400);
+  document.getElementById("send").click();
+  await later(60);
+  o.two.sent = T.sends.slice(-1)[0][1].map(a => [a.key, a.text]);
+  o.two.list = list();
+  // Show Older: asked once, the button waits, the new rows come with the state
+  document.getElementById("older").click();
+  document.getElementById("older").click();
+  await later(30);
+  o.older = {asked: T.olders.slice(), text: document.getElementById("older").textContent};
+  reply.show(state({answers: {"m2#1": {text: "Yes, keep it.", passage: "Shall I keep it?"}, "m1b#0": {text: "Fine.", passage: "Second of two."}},
+    history: {rows: rows.concat([{id: "u0", when: "24 Nov 18:00", text: "zero", latest: false, replies: ["m0"]}]), more: false}}));
+  await later(60);
+  o.older.after = [list().length, !!document.getElementById("older"), shown()];
+  // fold and open the list: the choice goes to the panel
+  const histw = document.getElementById("histw");
+  histw.click();
+  await later(250);
+  o.fold = {shut: document.body.classList.contains("histshut"), width: Math.round(document.getElementById("hist").getBoundingClientRect().width),
+    saved: T.hist.slice(), tip: histw.dataset.tip, rowsShown: getComputedStyle(document.getElementById("hrows")).display};
+  histw.click();
+  await later(250);
+  o.fold.again = [document.body.classList.contains("histshut"), T.hist.slice()];
+  // another session: its own list, Latest shown, the panel told to stop sending the exchange
+  reply.head({tabs: [{sid: "s2", name: "other", dot: "open", when: "", on: true, full: "other"}], meta: {name: "other", where: "C:\\y", line: ""}, open: true, hist: true});
+  reply.show({sid: "s2", name: "other", replies: [{id: "z1", when: "11:00", text: "Hello."}], answers: {}, selections: [], note: "", pins: [],
+    history: {rows: [{id: "v1", when: "11:00", text: "hi", latest: true, replies: ["z1"]}], more: false}, older: null});
+  await later(60);
+  o.other = {list: list(), shown: shown(), asked: T.exchanges.slice(-1)[0]};
+  // a pin's chip: its pin and its time; its words in its tooltip
+  reply.show({sid: "s2", name: "other", replies: [{id: "z1", when: "11:00", text: "Hello."}], answers: {}, selections: [], note: "",
+    pins: [{id: "z0", label: "Old words here", when: "25 Nov 15:33", text: "Old words here and more."}, {id: "z9", label: "Today", when: "09:15", text: "Today words."}],
+    history: {rows: [{id: "v1", when: "11:00", text: "hi", latest: true, replies: ["z1"]}], more: false}, older: null});
+  await later(60);
+  o.chips = $$("#chips .chip").map(c => [c.querySelector(".go").textContent, c.querySelector(".go").dataset.tip, c.querySelector(".go").getAttribute("aria-label")]);
+  o.chipW = Math.round(document.querySelectorAll("#chips .chip")[1].getBoundingClientRect().width);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+NARROW_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.hist = [];
+  T_API.history_open = on => { T.hist.push(on); return Promise.resolve(null); };
+  reply.head({tabs: [{sid: "s1", name: "x", dot: "open", when: "", on: true, full: "x"}], meta: null, open: true, hist: null});
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: "Hi."}], answers: {}, selections: [], note: "", pins: [],
+    history: {rows: [{id: "u1", when: "10:00", text: "hi", latest: true, replies: ["m1"]}], more: false}, older: null});
+  await later(60);
+  const o = {narrow: [document.body.classList.contains("histshut"), Math.round(document.getElementById("hist").getBoundingClientRect().width)]};
+  // a choice kept wins over the width
+  reply.head({tabs: [{sid: "s1", name: "x", dot: "open", when: "", on: true, full: "x"}], meta: null, open: true, hist: true});
+  await later(250);
+  o.kept = document.body.classList.contains("histshut");
+  o.saved = T.hist.slice();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class HistoryPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        # reduced motion: headless --dump-dom never runs a transition, so the list's width would read its start value
+        cls.o = page_run(HISTORY_TEST, "820,700", budget=8000, flags=("--force-prefers-reduced-motion",))
+        cls.n = page_run(NARROW_TEST, "600,600", budget=3000, flags=("--force-prefers-reduced-motion",))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertNotIn("error", self.n)
+
+    def test_the_list_at_the_left_newest_first_latest_on_top(self):
+        st = self.o["start"]
+        self.assertEqual(st["list"], [["Latest · 10:29", "third prompt", True, False],
+                                      ["10:10", "second prompt with quite a few words in it to wrap over two lines of the narrow list", False, False],
+                                      ["25 Nov 09:00", "first", False, False]])
+        self.assertEqual((st["shown"], st["shut"], st["width"], st["beside"]), (["m3"], False, 172, True))
+        self.assertEqual(st["edge"][0], st["edge"][1])  # the rows' text on the head's left edge
+        self.assertEqual(st["older"], "Show Older")
+        self.assertEqual(st["clamp"], 32)  # two lines, cut
+        self.assertTrue(st["tip"].startswith("second prompt with quite") and st["tip"].endswith("\nShows Claude's replies to your prompt of 10:10."))
+        self.assertTrue(st["label"].startswith("10:10, second prompt"))
+        self.assertTrue(st["scrollX"])
+
+    def test_a_row_shows_its_exchange_in_place_of_latest(self):
+        r = self.o["row"]
+        self.assertEqual((r["asked"], r["shown"], r["text"]), ([["s1", "u2"]], ["m2"], True))
+        self.assertEqual([x[2] for x in r["list"]], [False, True, False])
+
+    def test_an_answer_typed_there_is_saved_and_marks_its_row_until_sent(self):
+        t = self.o["typed"]
+        self.assertEqual(t["drafts"], [["s1", "m2#1", "Shall I keep it?", "Yes, keep it."]])
+        self.assertEqual([x[3] for x in t["list"]], [False, True, False])
+        self.assertTrue(t["count"].startswith("1 answer"))
+
+    def test_it_stays_when_another_row_is_shown(self):
+        l = self.o["latest"]
+        self.assertEqual((l["shown"], l["asked"]), (["m3"], ["s1", ""]))
+        self.assertEqual([x[2:] for x in l["list"]], [[True, False], [False, True], [False, False]])
+        self.assertEqual(l["count"], "No answer yet · 1 more in another exchange")
+        self.assertEqual([x[3] for x in self.o["stored"]["list"]], [False, True, False])
+        self.assertEqual(self.o["back"]["boxes"][0], "Yes, keep it.")
+
+    def test_sending_from_an_older_exchange(self):
+        s = self.o["sent"]
+        self.assertEqual(s["sends"], [["s1", [["m2#1", "Yes, keep it.", "Shall I keep it?", 2]]]])
+        self.assertEqual(s["marks"], ["sent"])
+        self.assertEqual([x[3] for x in s["list"]], [False, False, False])  # sent: no dot
+        two = self.o["two"]
+        self.assertEqual((two["shown"], two["whole"]), (["m1a", "m1b"], "m1b#whole"))
+        self.assertEqual(two["sent"], [["m1b#0", "Fine."]])
+        self.assertEqual([x[3] for x in two["list"]], [False, False, False])
+
+    def test_show_older_asks_once_and_waits_for_the_rows(self):
+        o = self.o["older"]
+        self.assertEqual((o["asked"], o["text"]), (["s1"], "Loading…"))
+        self.assertEqual(o["after"], [4, False, ["m1a", "m1b"]])
+
+    def test_the_list_folds_to_a_strip_and_back_and_the_choice_is_kept(self):
+        f = self.o["fold"]
+        self.assertEqual((f["shut"], f["width"], f["saved"], f["rowsShown"]), (True, 30, [False], "none"))
+        self.assertTrue(f["tip"].startswith("Shows the history list"))
+        self.assertEqual(f["again"], [False, [False, True]])
+
+    def test_a_narrow_window_starts_with_it_folded_unless_a_choice_was_kept(self):
+        self.assertEqual(self.n["narrow"], [True, 30])
+        self.assertEqual((self.n["kept"], self.n["saved"]), (False, []))
+
+    def test_another_session_shows_its_own_list_and_latest(self):
+        o = self.o["other"]
+        self.assertEqual((o["list"], o["shown"], o["asked"]), ([["Latest · 11:00", "hi", True, False]], ["z1"], ["s2", ""]))
+
+    def test_a_pins_chip_shows_its_time_alone_and_its_words_in_its_tooltip(self):
+        c = self.o["chips"]
+        self.assertEqual(c[0][0], "Latest")
+        self.assertEqual(c[1], ["25 Nov 15:33", "Shows this pinned reply: Old words here and more.", "Pinned reply of 25 Nov 15:33: Old words here"])
+        self.assertEqual(c[2][:2], ["09:15", "Shows this pinned reply: Today words."])
+        self.assertLess(self.o["chipW"], 130)
+
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

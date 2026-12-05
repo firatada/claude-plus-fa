@@ -164,6 +164,151 @@ class Transcript:
                 if m["stop"] == "end_turn" and m["texts"]]
 
 
+# ---------- the history list: a session's earlier exchanges ----------
+# An exchange is one prompt the user typed and Claude's replies to it (asked 2026-12-06). The reply window lists a
+# session's exchanges at its left, newest first, PAGE at a time; Show Older adds PAGE more. They are read from the
+# transcript's end back, BLOCK bytes at a time, never the whole file at once: a call stops once it knows the exchanges
+# asked for, at the file's start, or after LOOK bytes (the next press goes on from there). Nothing goes to a model.
+PAGE = 10              # exchanges a page of the history list holds
+BLOCK = 1048576        # bytes read at a time, from the end back
+LOOK = 32 * 1048576    # bytes one call reads back at most
+PROMPT_CUT = 300       # characters of a prompt kept for its row (the row shows its first words, its tooltip more)
+
+
+def _new_msg():
+    return {"texts": [], "stop": None, "at": None}
+
+
+def replies_of(msgs):
+    """[{"id", "at", "text"}] of an exchange's messages, as Transcript.replies() gives them."""
+    return [{"id": mid, "at": m["at"], "text": "\n\n".join(m["texts"])} for mid, m in msgs.items()
+            if m["stop"] == "end_turn" and m["texts"]]
+
+
+class History:
+    """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs"}], id the prompt line's uuid (its
+    offset when it has none), text the prompt cut at PROMPT_CUT, msgs its messages as Transcript keeps them. Read back
+    from `end` (the offset Transcript read up to, so the newest exchange here is the one the window shows as Latest)
+    by older(), and on as Transcript reads on by refresh(end). typed(o) is the panel's typed_prompt()."""
+
+    def __init__(self, path, typed):
+        self.path, self.typed = path, typed
+        self.reset()
+
+    def reset(self):
+        self.x, self.pending, self.seen = [], {}, set()
+        self.top = self.low = None  # read from low up to top
+        self.carry = b""  # the start of the line the last block read back began inside
+        self.done = False  # read back to the file's start
+
+    def events(self, data, base):
+        """("prompt", {id, at, text}) and ("part", reply_part()) of the whole lines in data (base: data's offset in the
+        file), in file order; a line seen before (its uuid) is left out."""
+        out, at = [], base
+        for line in data.split(b"\n"):
+            off, at = at, at + len(line) + 1
+            if b'"assistant"' not in line and b'"user"' not in line and b'"queued_command"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            uid = o.get("uuid")
+            if uid:
+                if uid in self.seen:
+                    continue
+                self.seen.add(uid)
+            t = self.typed(o)
+            if t:
+                out.append(("prompt", {"id": uid or "@%d" % off, "at": stamp(o.get("timestamp")),
+                                       "text": t[:PROMPT_CUT]}))
+                continue
+            p = reply_part(o)
+            if p:
+                out.append(("part", p))
+        return out
+
+    def older(self, want, end=None, look=LOOK):
+        """Reads back until want exchanges are known, the file's start is reached, or look bytes were read in this
+        call. end: where the first call starts (Transcript.pos); the file's last whole line when None. True when
+        anything new came."""
+        with open(self.path, "rb") as f:
+            if self.top is None:
+                if end is None:
+                    f.seek(0, 2)
+                    size = f.tell()
+                    f.seek(max(0, size - BLOCK))
+                    tail = f.read()
+                    end = size - len(tail) + tail.rfind(b"\n") + 1
+                self.top = self.low = end
+                self.done = end == 0
+            n, read = len(self.x), 0
+            while len(self.x) < want and not self.done and read < look:
+                start = max(0, self.low - BLOCK)
+                f.seek(start)
+                data = f.read(self.low - start) + self.carry
+                read += self.low - start
+                self.low = start
+                if start:
+                    cut = data.find(b"\n") + 1
+                    if not cut:  # one line longer than BLOCK: all of it waits for the next block
+                        self.carry = data
+                        continue
+                    self.carry, data = data[:cut], data[cut:]
+                else:
+                    self.carry, cut, self.done = b"", 0, True
+                for kind, v in reversed(self.events(data, start + cut)):
+                    if kind == "prompt":
+                        v["msgs"], self.pending = self.pending, {}
+                        self.x.append(v)
+                        continue
+                    mid, texts, stop, at = v
+                    m = self.pending.get(mid)
+                    if m is None:
+                        m = _new_msg()
+                        self.pending = {mid: m, **self.pending}
+                    m["texts"] = texts + m["texts"]
+                    m["stop"] = m["stop"] or stop  # read back: the newest line's word stands
+                    m["at"] = m["at"] or at
+        return len(self.x) > n
+
+    def refresh(self, end):
+        """Reads on from where the last read stopped up to end (Transcript.pos, always after a whole line): a prompt
+        starts a new newest exchange, a message joins the newest. A file read again from its start (end below what
+        was read) starts afresh. True when anything changed."""
+        if self.top is None or end == self.top:
+            return False
+        if end < self.top:
+            self.reset()
+            return True
+        with open(self.path, "rb") as f:
+            f.seek(self.top)
+            data = f.read(end - self.top)
+        evs = self.events(data, self.top)
+        self.top = end
+        for kind, v in evs:
+            if kind == "prompt":
+                v["msgs"] = {}
+                self.x.insert(0, v)
+                continue
+            mid, texts, stop, at = v
+            m = (self.x[0]["msgs"] if self.x else self.pending).setdefault(mid, _new_msg())
+            m["texts"] += texts
+            m["stop"] = stop or m["stop"]
+            m["at"] = at or m["at"]
+        return bool(evs)
+
+    def replies(self, i):
+        """The replies of the exchange at i (0: the newest)."""
+        return replies_of(self.x[i]["msgs"]) if 0 <= i < len(self.x) else []
+
+    def find(self, xid):
+        """The index of the exchange xid, or None."""
+        return next((i for i, e in enumerate(self.x) if e["id"] == xid), None)
+
+
 # ---------- drafts ----------
 def load_json(path):
     try:
@@ -186,7 +331,8 @@ def locked(f):
 class Drafts:
     """The answers typed under a session's paragraphs, kept in DRAFTS across closes and restarts until they are
     sent: {session id: {paragraph key: {"text", "passage", "at"}}}. A key is "<message id>#<block>". An answer lives
-    as long as the reply it answers can be shown (stale(): pinned or under Latest)."""
+    as long as the reply it answers can be shown (stale(): pinned, under Latest, or in an exchange the history list
+    holds)."""
 
     def __init__(self, path=DRAFTS):
         self.path = path

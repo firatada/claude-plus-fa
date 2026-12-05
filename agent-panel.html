@@ -1002,6 +1002,23 @@ function bgSaid(s) {
   const n = (s.bg || []).length;
   return n + (n === 1 ? " background run" : " background runs") + (s.bgSince ? ", " + clock(Date.now() - s.bgSince) : "");
 }
+// The status signs' own tooltips (asked 2026-12-06: what each mark means and what its number counts). The badge:
+// how many pieces of background work the session started still run, and for how long; the dot: the session's own
+// state, a working one with how long its turn has run; the dashes: the outside agent it waits on
+function bgTip(s) {
+  const n = (s.bg || []).length, one = n === 1, t = s.bgSince ? clock(Date.now() - s.bgSince) : "";
+  return (one ? "1 background run still going (a subagent or a task this session started)"
+              : n + " background runs still going (subagents or tasks this session started)") +
+         (t ? (one ? ", for " : ", the oldest for ") + t : "") + ". Rest the pointer on the card to see " + (one ? "it." : "them.");
+}
+function dotTip(s, st) {
+  if (s.starting) return "Starting: Claude Code is opening in its terminal.";
+  if (st === "busy") return own(s) ? "Working: Claude is on your prompt in this session, for " + clock(Date.now() - s.turn) + " so far."
+                                   : "Working: Claude is on your prompt in this session.";
+  if (st === "ask") return "Asking: a prompt in this session waits for your answer.";
+  return st === "" ? "Closed: this session is not running. Double-click the card to open it." : STATUS[st] + ".";
+}
+const agentsTip = s => agentsSaid(s) + ". The session started it and waits for its answer.";
 
 // green under 50 %, gold under 80 %, red above, as on the status line; colour and figure both
 // come from the same rounded value, so the two can never disagree
@@ -1053,13 +1070,13 @@ function fill(el, s, q) {
   av.classList.toggle("gone", st === "");
   const d = el.querySelector(".dot"), ox = el.querySelector(".ox"), ag = agentsSaid(s);
   d.className = "dot " + st;
-  d.dataset.full = said(s, st);
-  d.setAttribute("aria-label", d.dataset.full);
+  d.dataset.full = dotTip(s, st);
+  d.setAttribute("aria-label", said(s, st));
   // an open session that is not working shows no dot; an outside agent working: its dashes stand in that place
   // while the session is only open, beside the dot else
   d.hidden = st === "idle";
   ox.hidden = !ag;
-  if (ag && ox.dataset.full !== ag) { ox.dataset.full = ag; ox.setAttribute("aria-label", ag); }
+  if (ag && ox.getAttribute("aria-label") !== ag) { ox.dataset.full = agentsTip(s); ox.setAttribute("aria-label", ag); }
   const n = el.querySelector(".name"), nh = hit(s.title, q);
   if (n.dataset.html !== nh) { n.innerHTML = nh; n.dataset.html = nh; }
   // a card in the working group shows how long its turn, or else its background work, has run instead of its
@@ -1080,7 +1097,7 @@ function fill(el, s, q) {
   // what the session runs in the background: a count in the status slot on the title row, each one listed in the opened card
   const bg = s.bg || [], w = el.querySelector(".bgw");
   w.hidden = !bg.length;
-  if (bg.length) w.lastChild.textContent = bg.length;
+  if (bg.length) { w.lastChild.textContent = bg.length; w.dataset.full = bgTip(s); }
   el.setAttribute("aria-label", cardLabel(s, st));
   // the meta row is built with the card and patched, so a tooltip on it survives the 2 s refresh;
   // a session with no context reading shows no ctx bar at all, its time still at the line's right end
@@ -1157,8 +1174,9 @@ function ticking() {
     if (a && t) a.textContent = clock(Date.now() - t);
     if (el === peekCard) peekTick();
     if (cw && s.cache) cw.dataset.full = cacheSaid(s.cache);
-    d.dataset.full = said(s, st);
-    d.setAttribute("aria-label", d.dataset.full);
+    if (w) w.dataset.full = bgTip(s);
+    d.dataset.full = dotTip(s, st);
+    d.setAttribute("aria-label", said(s, st));
     if (el !== document.activeElement) el.setAttribute("aria-label", cardLabel(s, st));
   }
 }
@@ -1172,13 +1190,13 @@ function cardEl(s, old, q) {
     el.setAttribute("role", "button");
     el.innerHTML = '<span class="mascot av" aria-hidden="true" hidden></span><div class="body">' +
                    '<div class="t"><span class="name"></span><span class="arrow" aria-hidden="true">↗</span><span class="st">' +
-                   '<span class="cw" aria-hidden="true" data-tip hidden>!</span><span class="bgw" hidden>' +
+                   '<span class="cw" aria-hidden="true" data-tip hidden>!</span><span class="bgw" data-tip hidden>' +
                    '<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1a4 4 0 1 1-4 4" fill="none" ' +
                    'stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><b></b></span>' +
                    '<span class="ox" role="img" data-tip hidden>' +
                    '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
                    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
-                   '</svg></span><span class="dot" role="img"></span></span></div>' +
+                   '</svg></span><span class="dot" role="img" data-tip></span></span></div>' +
                    '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
                    '<span class="flags"></span><span class="age"></span></div></div>';
   }
@@ -2284,8 +2302,9 @@ let peekDone = null, px = -1, py = -1;
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse" || (e.clientX === px && e.clientY === py)) return;
   px = e.clientX; py = e.clientY;
-  // the cache mark and the outside agent's dashes have their own tooltip: one thing at a time opens over a card
-  if (e.target.closest && e.target.closest(".cw, .ox")) { if (peekCard) peekHide(); return; }
+  // the status signs (the cache mark, the badge, the dashes, the dot) have their own tooltip: one thing at a time
+  // opens over a card
+  if (e.target.closest && e.target.closest(".cw, .bgw, .ox, .dot")) { if (peekCard) peekHide(); return; }
   if (peekCard && inZone(e.target)) { clearTimeout(leaveJob); leaveJob = null; return; }
   const c = !menu && !editing && !document.body.classList.contains("dragging") && e.target.closest(".card[data-id]");
   if (c !== peekDone) peekDone = null;

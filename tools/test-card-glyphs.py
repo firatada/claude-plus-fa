@@ -90,6 +90,7 @@ MEASURE = r"""<script>
       signs, order: [...st.children].map(e => e.classList[0]),
       dot: q(".dot").className, dotShown: shown(q(".dot")), dotLabel: q(".dot").getAttribute("aria-label"),
       ox: q(".ox").dataset.full || null, cw: q(".cw").textContent, cwTip: q(".cw").dataset.full || null,
+      bgwTip: q(".bgw").dataset.full || null, dotTip: q(".dot").dataset.full || null,
       cwPos: getComputedStyle(q(".cw")).position, label: c.getAttribute("aria-label"),
     };
   }
@@ -185,6 +186,13 @@ class RightDock(unittest.TestCase):
         self.assertEqual(self.signs("workbg"), ["bgw", "dot"])
         self.assertEqual(self.signs("agent"), ["ox"])  # the dashes in the dot's place
         self.assertEqual(self.card("agent")["ox"][:24], "Waiting on Codex (starte")
+        self.assertTrue(self.card("agent")["ox"].endswith(". The session started it and waits for its answer."))
+        # each mark's tooltip says what it means and what its number counts (asked 2026-12-06)
+        self.assertEqual(self.card("workbg")["bgwTip"], "2 background runs still going (subagents or tasks this session started), "
+                                                         "the oldest for 1:00. Rest the pointer on the card to see them.")
+        self.assertTrue(self.card("work")["dotTip"].startswith("Working: Claude is on your prompt in this session, for "))
+        self.assertEqual(self.card("ask")["dotTip"], "Asking: a prompt in this session waits for your answer.")
+        self.assertEqual(self.card("closed")["dotTip"], "Closed: this session is not running. Double-click the card to open it.")
         self.assertEqual(self.signs("kept"), ["cw"])  # open and idle: the cache mark alone, no dot
         self.assertEqual(self.card("kept")["cw"], "↻")
         self.assertTrue(self.card("kept")["cwTip"].startswith("Kept alive at "))

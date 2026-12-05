@@ -5204,6 +5204,25 @@ class ReplyApi:
         # a tab: that session shown (done on the poll loop's thread)
         self._p.events.put("tab:" + str(sid))
 
+    def exchange(self, sid, xid):
+        # a row of the history list: that exchange's replies in place of the latest ({older}; xid "": Latest again)
+        try:
+            return self._p.reply_exchange(str(sid), str(xid or ""))
+        except Exception as e:
+            return err("Could not show it: %s." % e)
+
+    def older(self, sid):
+        # Show Older: PAGE more rows, read from the transcript on the poll loop's thread; they come with the state
+        self._p.events.put("older:" + str(sid))
+
+    def history_open(self, on):
+        # the history list shown or hidden by its button: kept in claude-plus.local.json
+        self._p.hist_open = bool(on)
+        try:
+            save_local("reply_history", bool(on))
+        except OSError:
+            pass
+
     def fold(self):
         self._p.events.put("fold")
 
@@ -5792,6 +5811,13 @@ class Panel:
             except Exception:
                 self.dictation = None
         self.reply_open = local("reply_open") is not False
+        # the history list at the reply window's left (asked 2026-12-06): "reply_history" true or false once the user
+        # showed or hid it (the page decides by the window's width while it is None); per session the rows wanted
+        # (PAGE, PAGE more per Show Older) and its History, read back a page at a time; reply_x: (session, exchange)
+        # the window shows in place of Latest. hlock: the page's calls run on threads of their own
+        hist = local("reply_history")
+        self.hist_open = hist if isinstance(hist, bool) else None
+        self.hists, self.hist_n, self.reply_x, self.hlock = {}, {}, None, threading.Lock()
         self.reply_on = reply_window_wanted()
         self.reply_hwnd, self.reply_ready, self.reply_shown, self.reply_h = None, False, False, 0
         self.head_h = 0  # logical pixels: the reply window's head as its page measured it (ReplyApi.size)
@@ -5937,6 +5963,10 @@ class Panel:
                         self.update_strip()
                         self.reply_size_save(ev[12:])
                     elif ev == "reply-state":
+                        self.update_reply()
+                    elif ev.startswith("older:"):  # Show Older: PAGE more rows of that session's history
+                        sid = ev[6:]
+                        self.hist_n[sid] = self.hist_n.get(sid, self.reply_mod.PAGE) + self.reply_mod.PAGE
                         self.update_reply()
                     elif ev.startswith("dock:"):
                         self.set_dock(ev[5:])
@@ -8217,7 +8247,8 @@ class Panel:
             t = self.reads.get(s["path"])
             if not t:
                 t = self.reads[s["path"]] = self.reply_mod.Transcript(s["path"], typed_prompt)
-            if s["status"] != "busy" or t.pos is None:
+            read = s["status"] != "busy" or t.pos is None
+            if read:
                 try:
                     t.read()
                 except OSError:
@@ -8228,15 +8259,20 @@ class Panel:
             except (OSError, ValueError, TypeError, AttributeError):
                 typed = 0
             if self.drafts and t.prompt and t.prompt.get("at"):
-                try:  # a pinned reply's answers stay while it is pinned; Latest's go with a newer prompt
+                try:  # a pinned reply's answers stay while it is pinned, an exchange's while the history lists it;
+                    # Latest's go with a newer prompt
                     shown = self.reply_mod.shown_ids(t.replies(), self.pinned.get(s["id"]) if self.pinned else [])
+                    shown |= self.listed_ids(s, t)
                     self.drafts.expire(s["id"], t.prompt["at"], shown)
                 except OSError:
                     pass
-            tabs.append({"s": s, "t": t, "typed": max(typed, (t.prompt or {}).get("at") or 0)})
+            tabs.append({"s": s, "t": t, "typed": max(typed, (t.prompt or {}).get("at") or 0), "read": read})
         live = {s["path"] for s in self.sessions if s.get("status")}
         for p in [p for p in self.reads if p not in live]:
             del self.reads[p]  # a closed session is read afresh when it opens again
+        with self.hlock:
+            for p in [p for p in self.hists if p not in live]:
+                del self.hists[p]
         if self.drafts and time.time() - self.swept > SWEEP_EVERY:  # pictures no answer holds, a day after
             self.swept = time.time()
             try:
@@ -8302,7 +8338,7 @@ class Panel:
                 else:
                     line = "no reply since your prompt of %s" % pt if pt else "no reply yet"
                 meta = {"name": name, "where": where_of(s), "line": line}
-        return {"tabs": tabs, "meta": meta, "open": self.reply_open}
+        return {"tabs": tabs, "meta": meta, "open": self.reply_open, "hist": self.hist_open}
 
     def push_head(self, head):
         """Hands the reply window its head when it changed (None: no session is open, or the strip is off)."""
@@ -8336,7 +8372,7 @@ class Panel:
             note = "No reply since your prompt%s yet." % (" of " + pt if pt else "")
         state = {"sid": s["id"], "name": name, "replies": reps, "selections": sels, "note": note,
                  "answers": self.drafts.get(s["id"]) if self.drafts else {}, "pins": self.pins_of(s["id"]),
-                 "quick": quick_answers()}
+                 "quick": quick_answers(), "history": self.history_rows(x), "older": self.older_of(s["id"])}
         for r in t.replies():
             self.seen(s["id"], r["id"], r["text"], r["at"])
         for p in (self.pinned.get(s["id"]) if self.pinned else []):  # an area's pin holds its whole reply
@@ -8351,6 +8387,85 @@ class Panel:
         except Exception:
             pass
         self.place_reply()
+
+    def history_rows(self, x):
+        """The history list of the session shown (x: its tab): {"rows": [{id, when, text, latest, replies}], "more"},
+        newest first, hist_n rows (PAGE until Show Older); the first is the exchange shown as Latest (its replies the
+        transcript's since the last prompt), each row's replies their message ids (the page's dot for answers not
+        sent). Its History reads on only when the transcript was read this pass (not while the session works), so it
+        and Latest stay one; back a page at a time, never the whole file at once."""
+        mod, s, t = self.reply_mod, x["s"], x["t"]
+        h = self.history_of(s, t)
+        if h is None:
+            return {"rows": [], "more": False}
+        n = self.hist_n.get(s["id"], mod.PAGE)
+        with self.hlock:
+            rows = []
+            for i, e in enumerate(h.x[:n]):
+                reps = t.replies() if i == 0 else h.replies(i)
+                rows.append({"id": e["id"], "when": mod.when_of(e["at"]), "text": e["text"], "latest": i == 0,
+                             "replies": [r["id"] for r in reps]})
+            return {"rows": rows, "more": len(h.x) > n or not h.done}
+
+    def history_of(self, s, t):
+        """The session's History, read on to t.pos (where the transcript was read up to: refresh() does nothing while
+        that has not moved) and back to hist_n + 1 exchanges; made at first need, for the drafts' rule as for the
+        list. None before the transcript is read."""
+        if t.pos is None:
+            return None
+        n = self.hist_n.get(s["id"], self.reply_mod.PAGE)
+        with self.hlock:
+            h = self.hists.get(s["path"])
+            if h is None:
+                h = self.hists[s["path"]] = self.reply_mod.History(s["path"], typed_prompt)
+            try:
+                h.refresh(t.pos)
+                h.older(n + 1, t.pos)
+            except OSError:
+                pass
+            return h
+
+    def listed_ids(self, s, t):
+        """The reply ids of the exchanges the history list holds below Latest (hist_n rows): their answers stay as a
+        pinned reply's do, since the window can show them."""
+        h = self.history_of(s, t)
+        if h is None:
+            return set()
+        with self.hlock:
+            return {r["id"] for i in range(1, min(len(h.x), self.hist_n.get(s["id"], self.reply_mod.PAGE)))
+                    for r in h.replies(i)}
+
+    def older_of(self, sid):
+        """The exchange the reply window shows in place of Latest (reply_x), {id, replies: [{id, when, text}]}, its
+        replies noted as handed (seen()) for Send to Session and Copy; None when it shows Latest or the exchange is not
+        read."""
+        if not self.reply_x or self.reply_x[0] != sid:
+            return None
+        x = next((x for x in self.tabs if x["s"]["id"] == sid), None)
+        if not x:
+            return None
+        mod = self.reply_mod
+        with self.hlock:
+            h = self.hists.get(x["s"]["path"])
+            i = h.find(self.reply_x[1]) if h else None
+            reps = h.replies(i) if i else None
+        if reps is None:
+            return None
+        for r in reps:
+            self.seen(sid, r["id"], r["text"], r["at"])
+        return {"id": self.reply_x[1], "replies": [{"id": r["id"], "text": r["text"], "when": mod.when_of(r["at"])}
+                                                   for r in reps]}
+
+    def reply_exchange(self, sid, xid):
+        """A row of the history list pressed: that exchange's replies in place of the latest ones ({"older"}), and in
+        the state the window is handed from now on; xid "": Latest again."""
+        self.reply_x = (sid, xid) if xid else None
+        older = self.older_of(sid) if xid else None
+        if xid and not older:
+            self.reply_x = None
+            return err("That exchange is no longer in the history.")
+        self.events.put("reply-state")
+        return {"older": older}
 
     def pins_of(self, sid):
         """The session's pinned replies for its chips, in the order they were pinned: id, the chip's words, the

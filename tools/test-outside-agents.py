@@ -248,7 +248,7 @@ class Markup(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
             html = f.read()
         self.assertIn('<span class="ox" role="img" data-tip hidden>', html)
-        self.assertIn('closest(".cw, .ox")', html)  # its tooltip, not the opened card, under a pointer resting on it
+        self.assertIn('closest(".cw, .bgw, .ox, .dot")', html)  # its tooltip, not the opened card, under a pointer resting on it
         self.assertIn("body.top #list .av:not([hidden]) + .body :is(.dot, .ox)", html)
 
 

@@ -46,7 +46,8 @@
      size is kept, the height then the window's own (the replies scroll inside or leave room below). Spark tokens as in agent-panel.html.
      Pins (2026-11-23): every reply carries Pin at the right of its top line (the strip's Pin: blue when on).
      A session with pinned replies shows a row of chips under its tabs: Latest first (the replies since the last
-     prompt), then one chip per pin in the order pinned (its first words, its time, an x that unpins it). A chip
+     prompt), then one chip per pin in the order pinned (its pin, its time, the time alone for today's, an x that
+     unpins it; its words in its tooltip, 2026-12-06). A chip
      shows its reply in place of the latest ones, answer boxes and Send to Session as on them; Latest, a tab press or
      another session coming up shows the latest replies again. agent-panel.pyw keeps the pins with their text, 8 per
      session at most: a 9th asks, in a line under the head, to unpin the oldest first.
@@ -64,7 +65,13 @@
      frame (Send to Session quotes them and leads the answer with how many blocks it covers). A block inside keeps its
      own answer too. A rectangle over a framed area extends it; its box left empty, the area goes with its frame.
      Close (2026-12-02, the maintainer): an x right of the fold button, its twin in size and look, closes the reply
-     window alone; the panel's Reply window button opens it again. -->
+     window alone; the panel's Reply window button opens it again.
+     History (2026-12-06, the maintainer): a narrow list at the window's left, one row per exchange (a prompt typed and
+     Claude's replies to it), newest first, Latest on top; 10 rows, Show Older adds 10 more, read back from the end of
+     the transcript a block at a time (agent-reply.py History). A row's click shows that exchange's replies on the
+     right as Latest's are shown, every feature the same; answers typed there are kept as any answer is, and its row
+     carries a dot while one is not sent. The list folds to a thin strip and back (kept as "reply_history"; with no
+     choice kept a window narrower than HIST_NARROW starts folded); another session shows its own list. -->
 <style>
 :root {
   --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
@@ -82,7 +89,48 @@ button { cursor: pointer; }
    head, the replies, the bottom bar and its text share one left edge (--edge) */
 #head { flex: none; padding: 8px 8px 8px var(--edge); border-bottom: 1px solid var(--line); user-select: none; cursor: default; }
 body.folded #head { border-bottom: 0; }
-body.folded #body, body.folded #miss, body.folded #foot, body.folded #ask { display: none; }
+body.folded #mid { display: none; }
+/* under the head: the history list at the left, the replies, the missing line and the bottom bar beside it */
+#mid { flex: 1 1 auto; min-height: 0; display: flex; }
+#main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+/* the history list (asked 2026-12-06): a session's exchanges, newest first, the first one Latest; a row shows when
+   its prompt was typed and the prompt's first words; a click shows that exchange's replies on the right. Its rows'
+   text stands on the head's left edge (--edge). Its button folds it to a thin strip and back (kept as
+   "reply_history"; with no choice kept, a narrow window starts with it folded) */
+#hist { flex: none; width: var(--histw); display: flex; flex-direction: column; min-height: 0;
+  border-right: 1px solid var(--line); background: var(--bg); user-select: none; cursor: default;
+  --histw: 172px; }
+body.histshut #hist { --histw: 30px; }
+body.histmove #hist { transition: width .16s var(--snap); }  /* only the button's fold moves; a start folded is drawn folded */
+.hhead { flex: none; display: flex; align-items: center; height: 30px; padding: 0 2px 0 var(--edge); }
+.hlabel { flex: 1 1 auto; min-width: 0; color: var(--muted); font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; }
+#histw { flex: none; width: 26px; height: 26px; border: 0; border-radius: var(--r-small); background: none;
+  color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out; }
+#histw:hover { color: var(--blue); background: var(--surface2); }
+#histw:active { transform: scale(.97); }
+#histw svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+  stroke-linejoin: round; transition: transform .16s var(--snap); }
+body.histshut .hhead { padding: 0 2px; }
+body.histshut .hlabel, body.histshut .hrows { display: none; }
+body.histshut #histw svg { transform: rotate(180deg); }
+.hrows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 8px 13px;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; }
+.hx { position: relative; width: 100%; display: block; padding: 5px 6px; margin-bottom: 4px; border: 1px solid transparent;
+  border-radius: var(--r-small); background: none; text-align: left; color: var(--text); transition: transform .16s ease-out; }
+.hx:hover { border-color: var(--blue); background: var(--panel); }
+.hx:active { transform: scale(.97); }
+.hx.on { border-color: var(--blue); background: var(--panel); box-shadow: 0 0 0 .5px var(--blue), 0 0 0 3px rgba(27, 77, 245, .12); }
+.hx .ht { display: block; padding-right: 10px; color: var(--faint); font: 400 11px/15px "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx .ht b { color: var(--blue); font-weight: 600; }
+.hx .hw { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font: 400 12px/16px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+.hx.on .hw { font-weight: 600; }
+.hx .hd { position: absolute; top: 9px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.hx .hd[hidden] { display: none; }
+#older { width: 100%; min-height: 28px; justify-content: center; margin-top: 2px; padding: 0 8px; }
+#older.wait { color: var(--faint); cursor: default; }
 body.moving, body.moving * { cursor: grabbing !important; }
 /* the grips: the right edge, the bottom and their corner size the window (agent-panel.pyw follows the pointer while
    the button is held); the left edge and the top stand against the screen's edge and the strip's top, so they do
@@ -375,6 +423,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 </head>
 <body>
 <div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
+<div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
 <div id="miss" hidden></div>
@@ -383,6 +432,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
   <button type="button" class="b" id="copy"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/><path d="M9.5 2.5h-6a1 1 0 0 0-1 1v6"/></svg>Copy</button>
   <button type="button" class="b primary" id="send"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h9M7.5 3.5L11 7l-3.5 3.5"/></svg>Send All to Session</button></div>
 </div>
+</div></div>
 <div class="grip" data-edge="r" aria-hidden="true"></div><div class="grip" data-edge="b" aria-hidden="true"></div><div class="grip" data-edge="rb" aria-hidden="true"></div>
 <script>
 const api = () => window.pywebview.api;
@@ -393,6 +443,10 @@ const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3H8v2h1v6l
 const X = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5"/></svg>';
 let S = null;          // what agent-panel.pyw sent last: {sid, name, replies, answers, selections, note, pins}
 let view = null;       // the pin shown in place of the latest replies (its id); null: the latest
+let xview = null;      // the exchange shown in place of the latest replies (a history row's id); null: the latest
+let older = null;      // {id, replies}: the replies of the exchange xview names, as agent-panel.pyw handed them
+let histSaved = null;  // the user's choice to show the history list (true / false); null: the window's width decides
+let histAsked = 0;     // the rows Show Older asked for, while they are being read (0: none asked)
 let shownSid = null;   // the session drawn now
 let answers = {};      // paragraph key -> {text, passage}, the page's own copy of the session's draft
 let shownKey = null;   // the replies drawn now (session and text), so an update with the same ones keeps the page
@@ -643,7 +697,8 @@ function areaMarkdown(texts, picks) {
 // number of blocks and the area's first line (agent-reply.py answer_block()).
 function areaKey(rid, a, b) { return `${rid}#${a}-${b}`; }
 // The page's own copy of the answers follows the panel's store (agent-reply.py stale()): an answer the store no
-// longer holds stays here only while its reply can be shown (Latest or a pin: one typed in the last 300 ms is not
+// longer holds stays here only while its reply can be shown (Latest, a pin or an exchange the history lists, as the
+// store keeps them: one typed in the last 300 ms is not
 // saved yet), so a reply unpinned or replaced by a newer prompt leaves no answer counted under another chip.
 function keptAnswers(answers, stored, shown) {
   const out = {};
@@ -914,7 +969,7 @@ function draw() {
   list.querySelectorAll(".reply").forEach((rep, i) => [...rep.children].filter(el => !el.classList.contains("rtop")).forEach((el, n) => { el.dataset.n = n + (reps[i].area ? reps[i].area.a : 0); }));
   areaClear();
   $("empty").hidden = !!reps.length;
-  $("empty").textContent = reps.length ? "" : (S.note || "");
+  $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
   for (const key of new Set([...opened, ...Object.keys(answers)])) {
     const p = list.querySelector(`.para[data-key="${CSS.escape(key)}"]`);
     if (p) openBox(p, answers[key] ? answers[key].text : undefined, false);
@@ -1053,11 +1108,17 @@ function count() {
   // reply, and Send All to Session says there is nothing to send. A reply is marked "sent" while what its own Send to
   // Session would paste is what was last pasted for it; the bar says it once every answered reply shown is
   const all = Object.entries(answers).filter(([, a]) => filled(a)), s = (S && S.selections || []).length;
-  const n = sendList(answers, sources, []).length, other = all.length - n;
+  const n = sendList(answers, sources, []).length;
   const parts = [n ? `<b>${n} answer${n === 1 ? "" : "s"}</b>` : "No answer yet"];
   const list = ordered(), answered = [...new Set(list.map(a => replyOf(a.key)))];
   if (answered.length && answered.every(id => isSent(list, id))) parts.push("sent");
-  if (other) parts.push(`${other} more under another chip`);
+  // those not shown: under a pin's chip, or in another exchange of the history list
+  // (Latest's own are under its chip while a pin is shown, and in the list's first row while another exchange is)
+  const under = new Set((S && S.pins || []).map(p => p.area ? areaRange(p.id).rid : p.id));
+  if (view && S) for (const r of S.replies || []) under.add(r.id);
+  const away = all.filter(([k]) => !(k in sources)), chip = away.filter(([k]) => under.has(replyOf(k))).length;
+  if (chip) parts.push(`${chip} more under another chip`);
+  if (away.length - chip) parts.push(`${away.length - chip} more in another exchange`);
   if (s) parts.push(`${s} selection${s === 1 ? "" : "s"}`);
   $("count").innerHTML = parts.join(" · ");
   const k = answered.length, m = S ? shownReplies().length : 0;
@@ -1070,6 +1131,7 @@ function count() {
     rep.querySelector(".rsent").textContent = isSent(list, id) ? "sent" : "";
     rep.querySelector(".rsend").dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
   }
+  histDots();
   size();
 }
 
@@ -2277,7 +2339,8 @@ document.addEventListener("click", e => {
 function shownReplies() {  // a pin's reply when its chip is chosen, else the replies since the last prompt
   const p = view && (S.pins || []).find(p => p.id === view), g = p && p.area && areaRange(p.id);
   if (g) return [{id: g.rid, when: p.when, text: p.text, area: {a: g.a, b: g.b}}];  // a framed part: its blocks alone
-  return p ? [{id: p.id, when: p.when, text: p.text}] : (S.replies || []);
+  if (p) return [{id: p.id, when: p.when, text: p.text}];
+  return xview && older && older.id === xview ? older.replies : (S.replies || []);  // a history row's exchange
 }
 function pinnedArea(key) { return !!S && (S.pins || []).some(p => p.area && p.id === key); }
 function areaPinHtml(key) {
@@ -2295,19 +2358,49 @@ function areaPinsSync() {  // the framed parts' Pin follows the pins at once, al
 }
 function drawChips() {
   const pins = S.pins || [];
-  $("chips").innerHTML = !pins.length ? "" : `<span class="chip${view ? "" : " on"}"><button type="button" class="go" tabindex="-1" data-view="" aria-pressed="${!view}" data-tip="Shows the replies since your last prompt"><span class="w">Latest</span></button></span>` +
+  const latest = !view && !xview;
+  $("chips").innerHTML = !pins.length ? "" : `<span class="chip${latest ? " on" : ""}"><button type="button" class="go" tabindex="-1" data-view="" aria-pressed="${latest}" data-tip="Shows the replies since your last prompt"><span class="w">Latest</span></button></span>` +
+    // a pin's chip: its pin, its time and its x, so a row of them fits (asked 2026-12-06); its words are in its tooltip
     pins.map(p => {
       const on = view === p.id, first = p.text.trim().split("\n")[0];
-      const tip = p.area ? "Shows this pinned part alone, in its frame: " + p.label : "Shows this pinned reply: " + (first.length > 120 ? first.slice(0, 120) + "…" : first);
-      return `<span class="chip${on ? " on" : ""}${p.area ? " area" : ""}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" data-tip="${esc(tip)}">${PIN}<span class="w">${esc(p.label)}</span>${p.when ? `<span class="at">${esc(p.when)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(p.label)}" data-tip="${p.area ? "Unpins this part. Its chip and the text kept with it go" : "Unpins this reply. Its chip and the text kept with it go"}">${X}</button></span>`;
+      const words = p.area ? p.label : (first.length > 120 ? first.slice(0, 120) + "…" : first);
+      const tip = (p.area ? "Shows this pinned part alone, in its frame: " : "Shows this pinned reply: ") + words;
+      return `<span class="chip${on ? " on" : ""}${p.area ? " area" : ""}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${p.when ? `<span class="w">${esc(p.when)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(p.label)}" data-tip="${p.area ? "Unpins this part. Its chip and the text kept with it go" : "Unpins this reply. Its chip and the text kept with it go"}">${X}</button></span>`;
     }).join("");
 }
 function showView(id) {
-  if (view === (id || null)) return;
+  if (view === (id || null) && !xview) return;
   view = id || null;
+  leaveExchange();
   tipHide();
   apply();
   $("body").scrollTop = 0;
+}
+// a history row: its exchange's replies in place of the latest, drawn as every reply is (answer boxes, frames, its
+// Send to Session, Pin, Copy and Send All to Session); agent-panel.pyw answers them at once and sends them with the
+// state from then on. The latest row (and Latest, a pin's chip, the session's tab) leaves it.
+function leaveExchange() {
+  if (!xview) return;
+  xview = null;
+  older = null;
+  if (S) api().exchange(S.sid, "");
+}
+function showExchange(id) {
+  if (!S) return;
+  if (!id) { showView(null); return; }
+  if (xview === id && !view) return;
+  const sid = S.sid;
+  tipHide();
+  Promise.resolve(api().exchange(sid, id)).then(r => {
+    if (!S || S.sid !== sid) return;
+    if (!r || r.err || !r.older) { say(r && r.t ? r.t : "Could not show that exchange.", true); return; }
+    older = r.older;
+    xview = id;
+    view = null;
+    askHide();
+    apply();
+    $("body").scrollTop = 0;
+  });
 }
 function pinDo(mode, id, old) {  // id: a reply's, or a framed part's ("<message id>#<a>-<b>", area: its markdown)
   if (rowRange(id)) return;  // rows framed as a whole have no Pin: pin a frame round the table
@@ -2323,6 +2416,68 @@ function pinDo(mode, id, old) {  // id: a reply's, or a framed part's ("<message
     apply();
   });
 }
+// ---------- the history list ----------
+// The session's exchanges at the window's left, newest first (agent-panel.pyw history_rows(): PAGE, then PAGE more per
+// Show Older); the first is Latest. A row: when its prompt was typed and the prompt's first words (two lines; the
+// prompt in its tooltip), a dot while an answer to one of its replies is not sent yet. Its button folds the list to a
+// thin strip and back, kept as the user's choice; with none kept, a window narrower than HIST_NARROW starts folded.
+const HIST_NARROW = 680, HIST_MIN_H = 300;  // px; the list makes the window at least HIST_MIN_H tall under the head
+function histOpen() { return histSaved !== null ? histSaved : innerWidth >= HIST_NARROW; }
+let histKey = "";
+function drawHist() {
+  const on = histOpen(), b = $("histw");
+  document.body.classList.toggle("histshut", !on);
+  b.setAttribute("aria-expanded", on);
+  b.setAttribute("aria-label", on ? "Hide the history list" : "Show the history list");
+  b.dataset.tip = on ? "Folds the history list to a thin strip" : "Shows the history list: your earlier prompts in this session, each with Claude's replies";
+  const h = S && S.history || {rows: [], more: false}, rows = h.rows || [];
+  if (histAsked && (rows.length >= histAsked || !h.more)) histAsked = 0;
+  const key = JSON.stringify([S && S.sid, rows.map(r => [r.id, r.when, r.text, r.latest]), h.more, !!histAsked, view, xview]);
+  if (key === histKey) { histDots(); return; }
+  histKey = key;
+  $("hrows").innerHTML = rows.map(r => {
+    const on = r.latest ? !view && !xview : xview === r.id, words = r.text || "(no words)";
+    const what = r.latest ? "Shows the replies since your last prompt" : `Shows Claude's replies to your prompt${r.when ? " of " + r.when : ""}`;
+    return `<button type="button" class="hx${on ? " on" : ""}" tabindex="-1" data-x="${r.latest ? "" : esc(r.id)}" aria-pressed="${on}" data-what="${esc(what)}" data-words="${esc(words)}"><span class="ht">${r.latest ? "<b>Latest</b>" + (r.when ? " · " : "") : ""}${esc(r.when)}</span><span class="hd" aria-hidden="true" hidden></span><span class="hw">${esc(words)}</span></button>`;
+  }).join("") + (h.more ? `<button type="button" class="b${histAsked ? " wait" : ""}" id="older" tabindex="-1" data-tip="Adds the ${PAGE_ROWS} exchanges before these, read from the session's transcript">${histAsked ? "Loading…" : "Show Older"}</button>` : "");
+  histDots();
+}
+const PAGE_ROWS = 10;  // agent-reply.py PAGE
+let histMove = 0;
+// each row's dot, tooltip and name follow the answers as they are typed and sent, without drawing the list again
+function histDots() {
+  const h = S && S.history || {rows: []}, sent = S && sentAs[S.sid];
+  for (const el of $("hrows").querySelectorAll(".hx")) {
+    const r = (h.rows || []).find(r => (r.latest ? "" : r.id) === el.dataset.x);
+    const dot = !!r && unsentIn(r.replies || [], answers, sent);
+    el.querySelector(".hd").hidden = !dot;
+    el.dataset.tip = el.dataset.words + "\n" + el.dataset.what + (dot ? ". It holds answers not sent yet." : ".");
+    el.setAttribute("aria-label", (r && r.latest ? "Latest, " : "") + (r && r.when ? r.when + ", " : "") + el.dataset.words + (dot ? ", answers not sent" : ""));
+  }
+}
+document.addEventListener("click", e => {
+  const x = e.target.closest("#hist .hx");
+  if (x) { showExchange(x.dataset.x); return; }
+  const o = e.target.closest("#older");
+  if (o && S && !histAsked) {
+    histAsked = ((S.history || {}).rows || []).length + PAGE_ROWS;
+    tipHide();
+    drawHist();
+    api().older(S.sid);
+    return;
+  }
+  if (e.target.closest("#histw")) {
+    histSaved = !histOpen();
+    document.body.classList.add("histmove");
+    clearTimeout(histMove);
+    histMove = setTimeout(() => document.body.classList.remove("histmove"), 300);
+    tipHide();
+    api().history_open(histSaved);
+    drawHist();
+    size();
+  }
+});
+
 function askFull(id, oldest, n) {
   const words = `“${esc(oldest ? oldest.label : "")}”${oldest && oldest.when ? ` (${esc(oldest.when)})` : ""}`;
   $("ask").innerHTML = `<span class="q">A session keeps ${n} pins at most. Unpin the oldest, ${words}, and pin this one?</span>` +
@@ -2357,9 +2512,20 @@ function toCopy() {
   return list.length || !S ? markOlder(list, shownReplies()) : shownReplies().map(r => bareReply(r.id));
 }
 function pinShown() { return !!(view && (S.pins || []).some(p => p.id === view)); }
-const sig = list => JSON.stringify(list.map(a => [a.key, a.text, a.files || []]));
+// what was pasted for a reply, in one form whatever the order its answers came in (pure, node-tested), so a reply not
+// drawn (another exchange's) can be compared with its answers as the store holds them
+const sig = list => JSON.stringify(list.map(a => [a.key, a.text || "", a.files || []]).sort());
 const sentAs = {};  // sid -> {reply id: sig() of what was last pasted for it} (this run only)
 function isSent(list, id) { return !!S && !!sentAs[S.sid] && sentAs[S.sid][id] === sig(oneReply(list, id)); }
+// a reply holds answers not sent yet: it has an answer, and what its own Send to Session would paste is not what was
+// last pasted for it (pure: answers, the session's sentAs)
+function unsentIn(ids, answers, sent) {
+  return ids.some(id => {
+    const own = Object.keys(answers).filter(k => replyOf(k) === id && filled(answers[k]))
+      .map(key => ({key, text: answers[key].text || "", files: answers[key].files || []}));
+    return own.length > 0 && (sent || {})[id] !== sig(own);
+  });
+}
 let sending = false;
 let sayJob = null;
 function say(t, err) {
@@ -2730,8 +2896,11 @@ function natural() {
   // content (another session, a pinned reply) would leave the window as tall as before
   const cs = getComputedStyle($("body"));
   const body = $("replies").offsetHeight + ($("empty").hidden ? 0 : $("empty").offsetHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  return Math.ceil($("head").offsetHeight + ($("ask").hidden ? 0 : $("ask").offsetHeight) + body +
-    ($("miss").hidden ? 0 : $("miss").offsetHeight) + $("foot").offsetHeight);
+  const main = ($("ask").hidden ? 0 : $("ask").offsetHeight) + body + ($("miss").hidden ? 0 : $("miss").offsetHeight) +
+    $("foot").offsetHeight;
+  // the history list scrolls inside; open, it keeps room for a few rows (at most HIST_MIN_H)
+  const list = histOpen() ? Math.min(HIST_MIN_H, $("hist").querySelector(".hhead").offsetHeight + $("hrows").scrollHeight) : 0;
+  return Math.ceil($("head").offsetHeight + Math.max(main, list));
 }
 function size() {
   if (sizeJob) return;
@@ -2761,10 +2930,12 @@ function flush() {
 function apply() {
   if (holding()) { pending = true; return; }
   const same = S.sid === shownSid;
-  if (!same) { view = null; askHide(); }  // another session: its latest replies
+  if (!same) { view = null; if (xview) { xview = null; older = null; api().exchange(S.sid, ""); } askHide(); histAsked = 0; }  // another session: its latest replies
   if (view && !(S.pins || []).some(p => p.id === view)) view = null;  // the pin shown was unpinned
+  if (S.older && S.older.id === xview) older = S.older;  // the exchange shown, as read now
   quickSync(S.quick);
   drawChips();
+  drawHist();
   const key = JSON.stringify([S.sid, view, shownReplies().map(r => [r.id, r.text]), (S.pins || []).map(p => p.id)]);
   if (key !== shownKey) {
     shownKey = key;
@@ -2775,7 +2946,8 @@ function apply() {
       const text = withLegacy(a.text || "", a.files);
       answers[k] = {text, passage: a.passage, files: pathsIn(text)};
     }
-    answers = keptAnswers(answers, S.answers || {}, new Set((S.replies || []).concat(S.pins || []).map(r => r.area ? areaRange(r.id).rid : r.id)));
+    answers = keptAnswers(answers, S.answers || {}, new Set((S.replies || []).concat(S.pins || [], older ? older.replies : [])
+      .map(r => r.area ? areaRange(r.id).rid : r.id).concat(...((S.history || {}).rows || []).map(x => x.replies))));
     draw();
   } else {
     mark();
@@ -2840,6 +3012,7 @@ window.reply = {
     const on = (h.tabs.find(t => t.on) || {}).sid;
     if (holding() && S && on && on !== S.sid) { heldHead = h; pending = true; return natural(); }
     heldHead = null;
+    if ("hist" in h && h.hist !== histSaved) { histSaved = typeof h.hist === "boolean" ? h.hist : null; drawHist(); }
     return drawHead(h);
   },
   snapshot: () => JSON.stringify(snapshot()),
@@ -2949,7 +3122,7 @@ for (const g of document.querySelectorAll(".grip")) {
   g.addEventListener("dblclick", e => { e.preventDefault(); api().unsize(g.dataset.edge); });
 }
 addEventListener("pywebviewready", () => { ready = true; api().ready(); });
-addEventListener("resize", size);
+addEventListener("resize", () => { if (histSaved === null && S) drawHist(); size(); });  // no choice kept: the width decides
 </script>
 </body>
 </html>
