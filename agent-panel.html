@@ -463,6 +463,11 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 #footer:empty { visibility: hidden; }
 #footer { white-space: nowrap; }
 #footer .fw { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* on top "Show" and "Hide" share one cell, the wider one's width, so the strip does not shift; the shorter word
+   sits at the cell's right end, its spare room in the button's left padding, never a gap before "Excluded" */
+#footer .vb { display: inline-grid; justify-items: end; }
+#footer .vb > span { grid-area: 1 / 1; }
+#footer .vb > .off { visibility: hidden; }
 #status {
   flex: none; margin-left: auto; min-height: 24px; padding: 0 6px; display: flex; align-items: center; gap: 6px;
   border: 0; border-radius: var(--r-small); background: none; color: var(--muted); font-size: 11px;
@@ -824,7 +829,7 @@ body.top #drop.open {
   <div id="note"></div>
   <div id="spend" role="region" aria-label="Spending on extra usage" hidden></div>
   <div id="foot">
-    <button id="footer" type="button" data-tip data-full="Lists the sessions kept out of the main list"></button>
+    <button id="footer" type="button" data-tip></button>
     <button id="status" type="button" data-tip><span class="sdot" id="sdot"></span>Status</button>
     <button id="gear" type="button" aria-label="Settings" aria-expanded="false" aria-controls="prefs" data-tip
       data-full="Settings">
@@ -840,7 +845,7 @@ body.top #drop.open {
   </div>
   <div id="usage"></div>
 </div>
-<div id="drop" role="region" aria-label="Hidden, deleted and headless sessions"></div>
+<div id="drop" role="region" aria-label="Excluded sessions"></div>
 <div id="live" class="sr" role="status" aria-live="polite"></div>
 
 <script>window.MASCOT = window.MASCOT || {}; /*MASCOT*/</script>
@@ -959,6 +964,8 @@ function headerMascot() {
 // kept out of the main list. A folder only away (its drive or cloud app not there now, agent-panel.pyw away_cause())
 // keeps its card in the main list, flagged with the cause
 const aside = s => s.hidden || (!s.here && !s.away) || s.headless;
+// the screen calls them excluded sessions; the link's tooltip says what that means, in one line
+const EXCLUDED_TIP = "Excluded sessions are the hidden, deleted and headless ones, kept out of the main list.";
 // the card can be acted on as usual: its folder is there, or only away (opening it then says what to start)
 const usable = s => s.here || !!s.away;
 const STATUS = {ask: "A prompt in it waits for your answer", busy: "Working", idle: "Open, waiting for you", "": "Closed"};
@@ -1289,15 +1296,17 @@ function render() {
     b.setAttribute("aria-label", b.dataset.full);
   }
   $("footer").setAttribute("aria-expanded", showHidden);
-  $("footer").dataset.full = showHidden ? "Takes those sessions out of the list again" : "Lists the sessions kept out of the main list";
+  $("footer").dataset.full = EXCLUDED_TIP;
   const nShown = q ? hits.length : nAside;
   // while a search finds nothing set aside, the link would only open an empty section
-  // on top the link opens a list under the strip and keeps its words, so the strip does not shift
+  // "Show" or "Hide" by whether the section is open, the count kept in both
+  // on top both verbs take the same room (.vb), so the strip does not shift when the list opens
   // on the right the Status button and the gear share the row: words that do not fit end in "…", the count stays
+  const verb = onTop() ? `<span class="vb"><span${showHidden ? ' class="off"' : ""}>Show</span><span${showHidden ? "" : ' class="off"'}>Hide</span></span>`
+    : showHidden ? "Hide" : "Show";
   const foot = !nAside || (q && !hits.length && !showHidden) ? ""
-    : onTop() ? `<span class="fw">Hidden, Deleted and Headless</span> (${nShown}) ${showHidden ? "▴" : "▾"}`
-    // on the right the link keeps the top dock's words, without "Show"
-    : showHidden ? `<span class="fw">Fold Hidden, Deleted and Headless</span>` : `<span class="fw">Hidden, Deleted and Headless</span>&nbsp;(${nShown})`;
+    : `<span class="fw">${verb} Excluded Sessions</span>&nbsp;(${nShown})` + (onTop() ? ` ${showHidden ? "▴" : "▾"}` : "");
+  $("footer").dataset.label = !foot ? "" : `${showHidden ? "Hide" : "Show"} Excluded Sessions (${nShown})`;
   if ($("footer").dataset.html !== foot) { $("footer").innerHTML = foot; $("footer").dataset.html = foot; }
   const top = onTop(), key = JSON.stringify([q, rows, rest, state.ready, menuFor, top, showHidden]);
   const list = $("list"), drop = $("drop");
@@ -1308,7 +1317,7 @@ function render() {
     // the set-aside section follows the main list on the right, and is the list under the strip on top
     // (on top the link that opens the list names it, so the list carries no heading of its own)
     const cards = rest.map(s => cardEl(s, old, q));
-    const sect = !rest.length ? [] : top ? cards : [$("sect") || note("sect", "HIDDEN, DELETED AND HEADLESS", "sect", "h2"), ...cards];
+    const sect = !rest.length ? [] : top ? cards : [$("sect") || note("sect", "EXCLUDED SESSIONS", "sect", "h2"), ...cards];
     if (!top) els.push(...sect);
     drop.classList.toggle("open", top && showHidden);
     if (top && showHidden) {
@@ -1319,11 +1328,11 @@ function render() {
     if (!state.ready) els = [skeleton(), skeleton(), skeleton()];
     else if (!els.length) {
       const offAside = !showHidden && (q ? hits.length : nAside);
-      const e = note("empty", q ? (offAside ? (hits.length === 1 ? "Nothing in the main list matches; 1 hidden, deleted or headless session does."
-                                                         : `Nothing in the main list matches; ${hits.length} hidden, deleted or headless sessions do.`)
+      const e = note("empty", q ? (offAside ? (hits.length === 1 ? "Nothing in the main list matches; 1 excluded session does."
+                                                         : `Nothing in the main list matches; ${hits.length} excluded sessions do.`)
                                             : "No sessions match.")
-                                : nAside === 1 ? "The only session is hidden, deleted or headless."
-                                : nAside ? `All ${nAside} sessions are hidden, deleted or headless.`
+                                : nAside === 1 ? "The only session is excluded (hidden, deleted or headless)."
+                                : nAside ? `All ${nAside} sessions are excluded (hidden, deleted or headless).`
                                 : state.error ? "Could not read the sessions yet." : "No sessions yet.");
       // the way out of the empty list is offered right where the reader is looking
       if (offAside) e.insertAdjacentHTML("beforeend", '<button type="button" data-a="aside">Show Them</button>');
@@ -2121,7 +2130,9 @@ function tipShow(el) {
   const r = el.getBoundingClientRect();
   tip = document.createElement("div");
   tip.className = "tip";
-  tip.textContent = el.dataset.full;
+  // a label cut with "…" shows in full as the tooltip's first line (mindmap tooltip.md)
+  const fw = el.querySelector(".fw");
+  tip.textContent = (fw && el.dataset.label && fw.scrollWidth > fw.clientWidth ? el.dataset.label + "\n" : "") + el.dataset.full;
   document.body.append(tip);
   const w = tip.offsetWidth, h = tip.offsetHeight;
   let x = (r.left + r.right) / 2 - w / 2, y = r.bottom + 6;
