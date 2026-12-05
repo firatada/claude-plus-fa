@@ -6,7 +6,7 @@ What is true now; history in [`trials.md`](../trials.md). Why it is built this w
 
 ## Scope
 Owns: `drive-pause.py`, its hooks, its scheduled task, its settings, state and log, and its limits.
-Does NOT own: the settings view that turns it on (memory.md § Field Agents: settings view), how sessions are read for the panel ([`memory.md`](../memory.md) § Field Agents: sessions), the other hooks (memory.md § Files and where they install).
+Does NOT own: the settings view that turns it on (memory.md § Field Agents: settings view), how sessions are read for the panel ([`memory.md`](../memory.md) § Field Agents: sessions), the other hooks ([`files.md`](./files.md)).
 
 ## What it does
 - Off unless `"drive_pause": true` in `~/.claude/claude-plus.local.json`; `drive_idle_minutes` is the idle delay (default `IDLE_MINUTES` 30; a value that is not a positive number gives 30). Both are set in Field Agents' settings view (the gear right of Status: [`memory.md`](../memory.md) § Field Agents: settings view) or by hand, and read on every run, so a change applies at the next prompt or tick.

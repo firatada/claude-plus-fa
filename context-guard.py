@@ -10,6 +10,8 @@
 #               handoff.md, tells Claude to read it and memory.md (and, when the project has a
 #               memory/ folder, the topic file it works on) before working.
 #               (--resume needs nothing: the conversation itself comes back.)
+#   resumed and started also delete md-children.py's record of the child files it named in that
+#   session, so the first read after a compaction or a /clear names them again.
 #   Both answer in JSON: systemMessage is shown to the user (which files will be read),
 #   additionalContext goes to Claude (read them, then name what was read).
 #
@@ -155,7 +157,20 @@ def answer(to_user, to_claude):
                                              "additionalContext": to_claude}}))
 
 
+def forget_children(data):
+    """md-children.py names a doc's child files once per session; after a compaction or a /clear the context no
+    longer holds what it said, so its record for the session goes and the next read names them again."""
+    sid = data.get("session_id") or ""
+    if sid:
+        try:
+            os.remove(os.path.join(STATE, "".join(c if c.isalnum() or c in "_.-" else "_" for c in sid)
+                                   + ".children.json"))
+        except OSError:
+            pass
+
+
 def resumed(data):
+    forget_children(data)
     docs = project_docs(data)
     read = ("read %s%s (handoff.md %s), because the summary is short and the documents are the "
             "full record, then " % (docs[0], TOPIC if docs[3] else "", docs[1])) if docs else ""
@@ -174,6 +189,7 @@ def resumed(data):
 
 
 def started(data):
+    forget_children(data)
     docs = project_docs(data)
     if docs:
         answer("claude-plus-fa: this project has a handoff.md (%s); Claude reads %s first%s"

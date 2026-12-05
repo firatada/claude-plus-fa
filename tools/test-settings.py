@@ -13,7 +13,9 @@
 #   - the trust prompt's switch: on by default (absent or anything but false), off saved and read back, its texts in
 #     both states (the off text says folders already marked stay trusted); what it does at an open: test-trust.py;
 #   - the size limits watch's switch: on by default, off saved and read back, its texts, turning it on wakes the watch
-#     (the watch itself: test-limits.py).
+#     (the watch itself: test-limits.py);
+#   - the child files switch: on by default, off saved and read back, its texts, and md-children.py reading the same
+#     key (the hook itself: test-md-children.py).
 # Run: python -I tools/test-settings.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every path is on a temp folder; subprocess is a fake, so no scheduled task is made and Drive is never touched.
@@ -24,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
-         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on")
+         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -119,7 +121,8 @@ class Settings(unittest.TestCase):
         self.installed()
         r = self.rows()
         self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
-                                  "trust_folders", "work_on_api_credit", "spend_section", "limits_watch"])
+                                  "trust_folders", "work_on_api_credit", "spend_section", "limits_watch",
+                                  "child_files"])
         self.assertIs(r["drive_pause"]["value"], False)
         self.assertEqual(r["drive_pause"]["kind"], "switch")
         self.assertIsNone(r["drive_pause"]["blocked"])
@@ -377,6 +380,33 @@ class Settings(unittest.TestCase):
         self.assertIs(self.p["limits_on"](), True)
         for bad in (1, "off", None):
             self.assertTrue(self.p["set_setting"]("limits_watch", bad)["err"], bad)
+
+    def test_child_files_switch(self):
+        r = self.rows()["child_files"]
+        self.assertEqual((r["kind"], r["value"], r["blocked"]), ("switch", True, None))
+        self.assertEqual(r["label"], "Tell Claude About a Doc's Child Files")
+        self.assertIn("name that file on their first line (Parent:)", r["hint"])
+        self.assertEqual(r["tip"], "Turns it off. Claude is not told about child files.")
+        self.assertFalse(os.path.exists(self.local), "showing the rows writes nothing")
+        self.write_local({"rule": "keep"})
+        out = self.p["set_setting"]("child_files", False)
+        self.assertEqual((out["err"], out["t"]), (False, "Off. Claude is not told about child files."))
+        self.assertEqual(self.read_local(), {"rule": "keep", "child_files": False})
+        spec = importlib.util.spec_from_file_location("md_children_real", os.path.join(ROOT, "md-children.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        hook.CONFIG = self.local
+        self.assertIs(hook.is_on(), False, "the hook reads the switch's key")
+        again = panel(self.tmp, Proc())
+        r = {r["key"]: r for r in again["settings_rows"]()}["child_files"]
+        self.assertIs(r["value"], False)
+        self.assertEqual(r["tip"], "Turns it on. Claude is told a doc's child files the first time it reads it in a session.")
+        out = self.p["set_setting"]("child_files", True)
+        self.assertEqual((out["err"], out["t"]),
+                         (False, "On. Claude is told a doc's child files the first time it reads it in a session."))
+        self.assertIs(hook.is_on(), True)
+        for bad in (1, "off", None):
+            self.assertTrue(self.p["set_setting"]("child_files", bad)["err"], bad)
 
     def test_installer_never_writes_the_local_settings(self):
         for name in ("install.py", "uninstall.py"):

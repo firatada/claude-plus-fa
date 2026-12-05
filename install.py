@@ -11,6 +11,8 @@
 #                                            also the worker command cp-worker, ~/.local/bin/cp-worker(.cmd))
 #   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
 #                                            characters, with the clean-up order and the memory.md rules; never blocks)
+#   md-children.py   -> ~/.claude/hooks     (PostToolUse on Read: names a .md file's child files, those whose Parent
+#                                            line links to it, once per session; off with "child_files": false)
 #   statusline.py    -> ~/.claude           (bottom bar: context, 5-hour and weekly usage, last prompt)
 #   agent-panel.pyw  -> ~/.claude           (every session in a list on the right edge or a strip on the top edge; starts at sign-in)
 #   agent-panel.html -> ~/.claude           (the panel's look, shown by pywebview in a WebView2 window)
@@ -154,6 +156,8 @@ def register_hook():
     # the memory.md budget; replaces any earlier entry naming memory-budget.py, so a copy registered by hand
     # before this one shipped is not doubled
     put_hook(settings, "PostToolUse", "Edit|Write|MultiEdit|Bash|PowerShell", "memory-budget.py", timeout=10)
+    # a doc's child files named when Claude reads it (md-children.py): does nothing when child_files is false
+    put_hook(settings, "PostToolUse", "Read", "md-children.py", timeout=10)
 
     # The status line is yours to change: set it only when there is none, or it is ours.
     current = (settings.get("statusLine") or {}).get("command", "")

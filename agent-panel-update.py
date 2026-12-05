@@ -59,6 +59,7 @@ MANIFEST = (
     ("quote-reply.py", ".claude/hooks/quote-reply.py", "early"),
     ("drive-pause.py", ".claude/hooks/drive-pause.py", "early"),
     ("memory-budget.py", ".claude/hooks/memory-budget.py", "early"),
+    ("md-children.py", ".claude/hooks/md-children.py", "early"),
     ("statusline.py", ".claude/statusline.py", "early"),
     ("agent-panel.pyw", ".claude/agent-panel.pyw", "panel"),
     ("agent-panel.html", ".claude/agent-panel.html", "panel"),

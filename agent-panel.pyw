@@ -282,6 +282,7 @@ def settings_rows():
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
     minutes = idle_minutes(default)
     warn, keep, trust, credit, sizes = cache_warning_on(), keepalive_on(), trust_on(), credit_on(), limits_on()
+    kids = children_on()
     return [
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
@@ -333,6 +334,13 @@ def settings_rows():
          "value": sizes, "blocked": None, "why": None,
          "tip": "Turns it off. No checks and no line; the memory.md budget keeps the last limits found." if sizes else
                 "Turns it on. Checks now if a week has passed, then once a week."},
+        {"key": "child_files", "kind": "switch", "label": "Tell Claude About a Doc's Child Files",
+         "hint": "When Claude reads a .md file, it is told which .md files beside it, or one folder down, name that file "
+                 "on their first line (Parent:), with each one's summary, so it opens the one its topic needs. Once per "
+                 "file in a session, again when the list changes or after a compaction.",
+         "value": kids, "blocked": None, "why": None,
+         "tip": "Turns it off. Claude is not told about child files." if kids else
+                "Turns it on. Claude is told a doc's child files the first time it reads it in a session."},
     ]
 
 
@@ -437,6 +445,14 @@ def set_setting(key, value):
                 limits_wake.set()  # a check now when one is due
             out = ok("On. Claude Code's size limits are checked once a week and after it updates." if value else
                      "Off. No checks and no line; the memory.md budget keeps the last limits found.")
+    elif key == "child_files":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            out = ok("On. Claude is told a doc's child files the first time it reads it in a session." if value else
+                     "Off. Claude is not told about child files.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -758,6 +774,12 @@ def credit_view(sessions, now):
 # page that shows it.
 SPEND_PAGES = {"extra": "https://claude.ai/settings/usage",            # extra usage: spent, monthly limit, left
                "credit": "https://platform.claude.com/settings/billing"}  # the API credit's balance
+
+
+def children_on():
+    """md-children.py (the hook naming a doc's child files when Claude reads it): "child_files" in
+    claude-plus.local.json, on unless set to false (the settings view's switch); the hook reads it at every Read."""
+    return local("child_files") is not False
 
 
 def spend_on():
