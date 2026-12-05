@@ -53,6 +53,14 @@ AREA = 'My answer to all %d blocks from "%s" down to here, as a whole:'  # leads
 # the reply named as HEAD names it ("your whole reply of HH:MM", "your whole reply" without a time).
 WHOLE = "whole"
 WHOLE_LEAD = "My answer to %s, as a whole:"
+# A table's body row is a block of its own (asked 2026-12-05, answer-in-place.md): its key's block part is
+# "<table>.<row>" (ROW), rows a to b answered as a whole (a drag over them) "<table>.<a>-<b>" (ROWS). Their answers go
+# after the table's last line, in the order handed (the page's: row order, then the table's own), so the quoted table
+# stays whole; each names its row by the row's first cell.
+ROW, ROWS = "row", "rows"
+ROW_LEAD = 'My answer to row "%s" of the table:'
+ROWS_LEAD = 'My answer to the %d rows from "%s" to "%s" of the table, as a whole:'
+ROW_KEY = re.compile(r"\d+\.\d+(-\d+)?")
 NAME_CUT = 60          # characters of the first line named in ANSWER and AREA
 FENCE = re.compile(r"(`{3,}|~{3,})")  # a code fence (a stripped line), as the page's blocks() opens a code block
 
@@ -445,7 +453,7 @@ def inside(key, area):
     """An answer's key stands inside a pinned area (area_of()): a block's own answer or an area within its blocks;
     the whole reply's answer never does."""
     rid, _, block = str(key).rpartition("#")
-    m = re.match(r"^(\d+)(?:-(\d+))?$", block)
+    m = re.match(r"^(\d+)(?:-(\d+)|\.\d+(?:-\d+)?)?$", block)  # a table row ("3.2", "3.2-4") stands where its table does
     if not area or rid != area[0] or not m:
         return False
     a = int(m.group(1))
@@ -639,9 +647,55 @@ def area_size(block):
 
 
 def span_of(block):
-    """What an answer's key says it answers, from its block part: WHOLE for the whole reply ("whole"), else
-    area_size()'s number of blocks (0 for a block's own answer or a reply sent whole)."""
-    return WHOLE if block == WHOLE else area_size(block)
+    """What an answer's key says it answers, from its block part: WHOLE for the whole reply ("whole"), ROW for a table
+    row ("3.2"), ROWS for rows of a table answered as a whole ("3.2-4"), else area_size()'s number of blocks (0 for a
+    block's own answer or a reply sent whole)."""
+    if block == WHOLE:
+        return WHOLE
+    m = ROW_KEY.fullmatch(block or "")
+    return (ROWS if m.group(1) else ROW) if m else area_size(block)
+
+
+def cells(row):
+    """A table row's cells as the page's cells() splits them: the outer pipes dropped, split at every "|" not
+    escaped as "\\|"."""
+    r = (row or "").strip()
+    if r.startswith("|"):
+        r = r[1:]
+    if r.endswith("|") and not r.endswith("\\|"):
+        r = r[:-1]
+    return [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", r)]
+
+
+def first_cell(row):
+    """What names a row: its first cell with text, markdown's marks dropped (as a chip shows text), cut at NAME_CUT with
+    "…", double quotes single, a ":N" in backticks; "" when no cell has text."""
+    for c in cells(row):
+        c = " ".join(re.sub(r"[`*_~]|\[([^\]]*)\]\([^)]*\)", lambda m: m.group(1) or "", c).split())
+        if c:
+            if len(c) > NAME_CUT:
+                c = c[:NAME_CUT].rstrip() + "…"
+            return MARKER.sub(lambda m: "`%s`" % m.group(0), c.replace('"', "'"))
+    return ""
+
+
+def row_lead(passage, span):
+    """What leads a row's answer (ROW_LEAD) or the answer of rows answered as a whole (ROWS_LEAD); passage: the rows'
+    own lines."""
+    rows = [l for l in (passage or "").split("\n") if l.strip()]
+    if not rows or not first_cell(rows[0]):
+        return ANSWER_BARE
+    if span == ROWS and len(rows) >= 2:
+        return ROWS_LEAD % (len(rows), first_cell(rows[0]), first_cell(rows[-1]) or "…")
+    return ROW_LEAD % first_cell(rows[0])
+
+
+def table_end(lines, k):
+    """The table's last line from one of its rows at k: every following non-blank line holding a "|" (as the page's
+    blocks() reads a table)."""
+    while k + 1 < len(lines) and lines[k + 1].strip() and "|" in lines[k + 1]:
+        k += 1
+    return k
 
 
 def lead(passage, n):
@@ -697,8 +751,11 @@ def answer_block(text, when, answers, head=True):
         if n and n[0] == WHOLE:
             whole.append(WHOLE_LEAD % name.replace("your reply", "your whole reply", 1) + " " + a)
             continue
-        a = lead(passage, n[0] if n else 0) + " " + a
+        row = n and n[0] in (ROW, ROWS)
+        a = (row_lead(passage, n[0]) if row else lead(passage, n[0] if n else 0)) + " " + a
         k = place(lines, line, passage)
+        if row and k is not None:
+            k = table_end(lines, k)  # after the table's last line: the quoted table stays whole
         if k is None:
             loose.append((passage, a))
         else:

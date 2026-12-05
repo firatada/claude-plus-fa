@@ -5189,7 +5189,7 @@ class ReplyApi:
                 except (TypeError, ValueError):
                     line = -1
                 rows.append((line, str(a.get("passage") or ""), mod.with_files(str(a.get("text") or ""), a.get("files"), num),
-                             mod.area_size(str(a.get("key") or "").rpartition("#")[2])))
+                             mod.span_of(str(a.get("key") or "").rpartition("#")[2])))  # a table row too
             out = mod.image_tail(mod.area_copy(str(text or ""), rows), num)
             return bool(out) and mod.set_clipboard_text(out, None if expect is None else int(expect))
         except Exception:

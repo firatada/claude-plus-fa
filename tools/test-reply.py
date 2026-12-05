@@ -3147,7 +3147,7 @@ class AreaCopy(unittest.TestCase):
         exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
         mod = type("M", (), {"set_clipboard_text": staticmethod(lambda t, e=None: got.append(t) or True),
-                             "area_copy": staticmethod(ar.area_copy), "area_size": staticmethod(ar.area_size),
+                             "area_copy": staticmethod(ar.area_copy), "area_size": staticmethod(ar.area_size), "span_of": staticmethod(ar.span_of),
                              "with_files": staticmethod(ar.with_files), "image_tail": staticmethod(ar.image_tail),
                              "numbers": staticmethod(ar.numbers)})
         panel = type("P", (), {"reply_mod": mod})()
@@ -3932,7 +3932,7 @@ class AreaClipboard(unittest.TestCase):
         ns = {}
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
-        mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, with_files=ar.with_files, numbers=ar.numbers,
+        mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
                                     image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None: got.append((t, e)) or 5)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
         self.assertEqual(ns["copy_area"](me, self.MD), 5)
@@ -4462,7 +4462,7 @@ class FilesRules(unittest.TestCase):
         ns = {}
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
-        mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, with_files=ar.with_files, numbers=ar.numbers,
+        mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
                                     image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None: got.append(t) or 3)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
         self.assertEqual(ns["copy_area"](me, "1. a\n2. b", [{"key": "m1#1-2", "passage": "1. a\n2. b", "text": "this \ue000C:\\s\\a.png\ue001", "files": [r"C:\s\a.png"], "line": 1}]), 3)
@@ -4845,6 +4845,243 @@ class WholePage(unittest.TestCase):
 
     def test_its_pictures_are_numbered_after_the_replys(self):
         self.assertEqual(self.o["labels"], [["para", "Image 1"], ["whole", "Image 2"], ["whole", "File 1"]])
+
+
+# A table's every body row is a block of its own (asked 2026-12-05, answer-in-place.md): a click on a row opens its box
+# under that row, as wide as the table; a click on the header row answers the table as a whole; a drag over several
+# rows answers them as an area (framed inside the table, one box under the last); what is sent quotes the table whole
+# and puts the rows' answers after its last line, in row order, each naming its row by its first cell. An answer kept
+# under the whole table's key (from before) is the header row's. The table is made up, shaped like the maintainer's.
+ROW_REPLY = ("Open points.\n\n| # | Topic | Decision | Effect |\n|---|---|---|---|\n"
+             "| 8 | Today's `invalid` answer | R13 (\"a value is unknown\") and Refer | None |\n"
+             "| 9 | Age and income stop at S1.1 | Recorded as a decline with the **RC** code | None |\n"
+             "| 10 | Change in D5 (`incomeGap`) | One call reads the calculation | Looks different |\n\nAfter.")
+ROW_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const R = %s;
+  const o = {};
+  // an answer kept under the whole table's key: the header row's box, under the table
+  reply.show({sid: "s0", name: "x", replies: [{id: "m0", when: "10:00", text: R}], selections: [], note: "", pins: [],
+    answers: {"m0#1": {text: "Old note on the table", passage: ""}}});
+  await later(50);
+  const old = document.querySelector('#replies .ansrow[data-for="m0#1"]');
+  o.old = {there: !!old, under: !!old && old.previousElementSibling === document.querySelector("#replies .para.table"),
+    text: old ? old.firstChild.value : null, count: document.getElementById("count").textContent};
+  document.getElementById("copy").click();
+  await later(30);
+  o.oldSent = T.copies.slice(-1)[0][1].map(a => [a.key, a.line, a.text]);
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const table = document.querySelector("#replies .para.table"), rows = [...table.querySelectorAll("tr.row")];
+  o.tips = [table.dataset.tip, ...rows.map(r => r.dataset.tip)];
+  o.keys = rows.map(r => r.dataset.key);
+  const typeIn = (t, v) => { t.value = v; t.dispatchEvent(new Event("input", {bubbles: true})); };
+  // a click on row 2's middle cell: its box under it, as wide as the table, the caret in it
+  rows[1].cells[2].click();
+  await later(30);
+  let t = document.activeElement, tr = t.closest(".boxtr");
+  const tw = table.querySelector("table").getBoundingClientRect(), bw = t.getBoundingClientRect();
+  o.row2 = {key: t.closest(".ansrow").dataset.for, under: !!tr && tr.previousElementSibling === rows[1], cells: tr ? tr.cells.length : 0,
+    span: tr ? tr.cells[0].colSpan : 0, wide: Math.abs(tr.getBoundingClientRect().width - tw.width) <= 1 && bw.width > tw.width - 20,
+    tableKept: Math.round(tw.width), dims: [tr.getBoundingClientRect().width, tw.width, bw.width], tipGone: rows[1].dataset.tip === undefined, label: t.getAttribute("aria-label")};
+  typeIn(t, "Keep it as it is.");
+  t.blur();
+  await later(20);
+  o.tableWidthAfter = Math.round(table.querySelector("table").getBoundingClientRect().width);
+  rows[0].cells[0].click();
+  await later(30);
+  typeIn(document.activeElement, "Change to Refer only.");
+  document.activeElement.blur();
+  await later(20);
+  // the header row: the table as a whole, its box under the table
+  table.querySelector("th").click();
+  await later(30);
+  t = document.activeElement;
+  o.head = {key: t.closest(".ansrow").dataset.for, under: t.closest(".ansrow").previousElementSibling === table};
+  typeIn(t, "Fine overall.");
+  t.blur();
+  await later(20);
+  o.count = document.getElementById("count").textContent;
+  // Tab from row 1's box: row 2's (it has text), then row 3's, then the table's
+  rows[0].cells[1].click(); await later(20);
+  const tabs = [];
+  for (let k = 0; k < 3; k++) {
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", bubbles: true, cancelable: true}));
+    await later(20);
+    tabs.push(document.activeElement.closest(".ansrow").dataset.for);
+  }
+  o.tab = tabs;
+  document.activeElement.blur();
+  await later(20);
+  document.getElementById("send").click();
+  await later(30);
+  o.sent = T.sends.slice(-1)[0][1].map(a => [a.key, a.line, a.passage, a.text]);
+  // a drag over rows 2 and 3: one frame on them, one box under the last, copied as a table of those rows
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1,
+     pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, detail: 1}));
+  const body = document.getElementById("body");
+  const drag = async (x0, y0, x1, y1, mid) => {
+    ev(body, "pointerdown", x0, y0); ev(body, "mousedown", x0, y0);
+    for (let k = 1; k <= 5; k++) ev(body, "pointermove", x0 + (x1 - x0) * k / 5, y0 + (y1 - y0) * k / 5);
+    if (mid) mid();
+    ev(body, "pointerup", x1, y1); ev(body, "mouseup", x1, y1); ev(body, "click", x1, y1);
+    await later(30);
+  };
+  const R2 = () => rows[1].getBoundingClientRect(), R3 = () => rows[2].getBoundingClientRect();
+  const n0 = (T.area || []).length;
+  await drag(R2().left + 30, R2().top + 4, R3().left + 200, R3().bottom - 4, () => {
+    o.during = [...document.querySelectorAll(".inarea")].map(e => e.dataset.key || "table");
+  });
+  t = document.activeElement;
+  const arow = t.closest(".ansrow");
+  o.rows = {key: arow.dataset.for, isArea: arow.classList.contains("area"), pin: !!arow.querySelector(".apin"),
+    framed: [...table.querySelectorAll("tr[data-rf]")].map(e => e.dataset.key || (e.querySelector(".area") ? "box" : "own")),
+    last: arow.closest(".boxtr").previousElementSibling === rows[2], copied: T.area.slice(n0), agroup: document.querySelectorAll(".agroup").length};
+  typeIn(t, "Both need a test.");
+  await later(400);
+  o.rowsDraft = T.drafts.filter(d => d[1] === "m1#1.2-3").map(d => [d[2], d[3]]).slice(-1)[0];
+  t.blur();
+  await later(20);
+  document.getElementById("send").click();
+  await later(30);
+  o.sent2 = T.sends.slice(-1)[0][1].map(a => [a.key, a.line]);
+  // emptied and left, the frame goes; a drag over row 3 alone opens its own box
+  t = document.querySelector('.ansrow[data-for="m1#1.2-3"]').firstChild;
+  t.focus(); typeIn(t, ""); t.blur();
+  await later(20);
+  o.unframed = [table.querySelectorAll("tr[data-rf]").length, !!document.querySelector('.ansrow[data-for="m1#1.2-3"]')];
+  const n1 = T.area.length;
+  await drag(R3().left + 30, R3().top + 4, R3().left + 200, R3().top + 12);
+  o.lone = [document.activeElement.closest(".ansrow").dataset.for, T.area.slice(n1)];
+  document.activeElement.blur();
+  await later(20);
+  // a drag that touches the header row too: the table, as before
+  await drag(table.getBoundingClientRect().left + 30, table.querySelector("th").getBoundingClientRect().top + 4, R2().left + 200, R2().top + 8);
+  o.withHead = document.activeElement.closest(".ansrow").dataset.for;
+  document.activeElement.blur();
+  await later(20);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+""" % json.dumps(ROW_REPLY)
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class TableRowsPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(ROW_TEST, size="900,800", budget=8000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_every_body_row_is_a_block_with_its_own_hint(self):
+        self.assertEqual(self.o["keys"], ["m1#1.1", "m1#1.2", "m1#1.3"])
+        self.assertEqual(self.o["tips"], ["Click to answer this table"] + ["Click to answer this row"] * 3)
+
+    def test_a_row_click_opens_its_box_under_it_as_wide_as_the_table(self):
+        r = self.o["row2"]
+        self.assertEqual((r["key"], r["under"], r["cells"], r["span"], r["tipGone"]), ("m1#1.2", True, 1, 4, True))
+        self.assertTrue(r["wide"], r)
+        self.assertEqual(r["label"], "Your answer to this row. Hold Space to speak it.")
+        self.assertEqual(self.o["tableWidthAfter"], r["tableKept"])  # the box adds no width to the table
+
+    def test_the_header_row_answers_the_table_as_a_whole(self):
+        self.assertEqual(self.o["head"], {"key": "m1#1", "under": True})
+        self.assertTrue(self.o["count"].startswith("3 answers"), self.o["count"])
+
+    def test_tab_goes_row_by_row_then_to_the_table(self):
+        self.assertEqual(self.o["tab"], ["m1#1.2", "m1#1.3", "m1#1"])
+
+    def test_sent_in_row_order_then_the_table(self):
+        self.assertEqual([a[:2] for a in self.o["sent"]], [["m1#1.1", 4], ["m1#1.2", 5], ["m1#1", 6]])
+        self.assertEqual(self.o["sent"][1][2], "| 9 | Age and income stop at S1.1 | Recorded as a decline with the **RC** code | None |")
+
+    def test_the_whole_text_rows_answers_after_the_table_in_row_order_table_intact(self):
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        p.seen("s1", "m1", ROW_REPLY, None)
+        sent = [{"key": k, "line": l, "passage": ps, "text": t} for k, l, ps, t in self.o["sent"]]
+        text = p.reply_text("s1", sent)
+        body = text.split("\n\n", 1)[1]
+        self.assertEqual(body, "> Open points.\n>\n> | # | Topic | Decision | Effect |\n> |---|---|---|---|\n"
+                               "> | 8 | Today's `invalid` answer | R13 (\"a value is unknown\") and Refer | None |\n"
+                               "> | 9 | Age and income stop at S1.1 | Recorded as a decline with the **RC** code | None |\n"
+                               "> | 10 | Change in D5 (`incomeGap`) | One call reads the calculation | Looks different |\n\n"
+                               'My answer to row "8" of the table: Change to Refer only.\n\n'
+                               'My answer to row "9" of the table: Keep it as it is.\n\n'
+                               'My answer to "| # | Topic | Decision | Effect |": Fine overall.\n\n'
+                               "> After.")
+        self.assertEqual(p.reply_text("s1", sent[::-1][1:]), p.reply_text("s1", sent[::-1][1:]))  # stable
+
+    def test_a_drag_over_rows_frames_them_and_answers_them_as_a_whole(self):
+        r = self.o["rows"]
+        self.assertEqual(self.o["during"], ["m1#1.2", "m1#1.3"])  # the rows tinted, not the table
+        self.assertEqual((r["key"], r["isArea"], r["pin"], r["agroup"]), ("m1#1.2-3", True, False, 0))
+        self.assertEqual(r["framed"], ["m1#1.2", "own", "m1#1.3", "box"])  # row 2's own box inside the frame
+        self.assertTrue(r["last"])
+        self.assertEqual(r["copied"], ["| # | Topic | Decision | Effect |\n|---|---|---|---|\n"
+                                       "| 9 | Age and income stop at S1.1 | Recorded as a decline with the **RC** code | None |\n"
+                                       "| 10 | Change in D5 (`incomeGap`) | One call reads the calculation | Looks different |"])
+        self.assertEqual(self.o["rowsDraft"][1], "Both need a test.")
+        self.assertEqual(self.o["sent2"], [["m1#1.1", 4], ["m1#1.2", 5], ["m1#1.2-3", 6], ["m1#1", 6]])
+
+    def test_emptied_its_frame_goes_and_one_row_dragged_opens_its_own_box(self):
+        self.assertEqual(self.o["unframed"], [0, False])
+        self.assertEqual(self.o["lone"][0], "m1#1.3")
+        self.assertEqual(self.o["lone"][1], ["| # | Topic | Decision | Effect |\n|---|---|---|---|\n"
+                                             "| 10 | Change in D5 (`incomeGap`) | One call reads the calculation | Looks different |"])
+        self.assertEqual(self.o["withHead"], "m1#1")  # touching the header row: the table, as before
+
+    def test_an_answer_kept_under_the_whole_tables_key_is_the_header_rows(self):
+        self.assertEqual(self.o["old"], {"there": True, "under": True, "text": "Old note on the table",
+                                         "count": self.o["old"]["count"]})
+        self.assertTrue(self.o["old"]["count"].startswith("1 answer"))
+        self.assertEqual(self.o["oldSent"], [["m0#1", 6, "Old note on the table"]])
+
+
+class TableRowsText(unittest.TestCase):
+    """The text a table row's answer is sent as (agent-reply.py)."""
+
+    def test_keys(self):
+        self.assertEqual([ar.span_of(b) for b in ("3", "3-5", "3.2", "3.2-4", "whole", "")], [0, 3, ar.ROW, ar.ROWS, ar.WHOLE, 0])
+
+    def test_a_rows_lead_names_its_first_cell_without_markdown(self):
+        self.assertEqual(ar.row_lead("| **8** | x |", ar.ROW), 'My answer to row "8" of the table:')
+        self.assertEqual(ar.row_lead('| `a "b"` :2 | x |', ar.ROW), "My answer to row \"a 'b' `:2`\" of the table:")
+        self.assertEqual(ar.row_lead("|  | x |", ar.ROW), 'My answer to row "x" of the table:')  # first cell with text
+        self.assertEqual(ar.row_lead("| a\\|b | x |", ar.ROW), 'My answer to row "a|b" of the table:')
+        self.assertEqual(ar.row_lead("| " + "y" * 70 + " |", ar.ROW), 'My answer to row "%s…" of the table:' % ("y" * 60))
+        self.assertEqual(ar.row_lead("| 9 | a |\n| 10 | b |", ar.ROWS), 'My answer to the 2 rows from "9" to "10" of the table, as a whole:')
+        self.assertEqual(ar.row_lead("| | |", ar.ROW), "My answer:")
+
+    def test_rows_answers_go_after_the_tables_last_line_in_the_order_handed(self):
+        text = "| a | b |\n|---|---|\n| 1 | x |\n| 2 | y |\n| 3 | z |\nAfter."  # a line with no "|" ends the table
+        out = ar.answer_block(text, "", [(3, "| 2 | y |", "two", ar.ROW), (2, "| 1 | x |", "one", ar.ROW),
+                                         (4, "| 2 | y |\n| 3 | z |", "both", ar.ROWS)], head=False)
+        self.assertEqual(out, "> | a | b |\n> |---|---|\n> | 1 | x |\n> | 2 | y |\n> | 3 | z |\n\n"
+                              'My answer to row "2" of the table: two\n\nMy answer to row "1" of the table: one\n\n'
+                              'My answer to the 2 rows from "2" to "3" of the table, as a whole: both\n\n> After.')
+
+    def test_a_row_answer_inside_a_pinned_area_stays_with_it(self):
+        area = ar.area_of("m1#1-3")
+        self.assertTrue(ar.inside("m1#2.3", area))
+        self.assertTrue(ar.inside("m1#2.1-2", area))
+        self.assertFalse(ar.inside("m1#4.1", area))
+        self.assertEqual(ar.stale({"m1#2.3": {"at": 1}, "m1#5.1": {"at": 1}}, 5, {"m1#1-3"}), ["m1#5.1"])
+
+    def test_the_area_copy_of_rows(self):
+        P = panel_methods("seen", "reply_text")
+        text = "| a | b |\n|---|---|\n| 2 | y |\n| 3 | z |"
+        out = ar.area_copy(text, [(2, "| 2 | y |", "own", ar.span_of("1.2")), (3, "| 2 | y |\n| 3 | z |", "all", ar.span_of("1.2-3"))])
+        self.assertEqual(out, "> | a | b |\n> |---|---|\n> | 2 | y |\n> | 3 | z |\n\n"
+                              'My answer to row "2" of the table: own\n\n'
+                              'My answer to the 2 rows from "2" to "3" of the table, as a whole: all')
 
 
 if __name__ == "__main__":
