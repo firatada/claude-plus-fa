@@ -367,26 +367,43 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 #upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
 #upd .ua { white-space: nowrap; }
 /* The spending section (drawSpend()): while a session works on API credit, the plan limit used up and until when,
-   then one row each for extra usage and the API credit with what they spent since, See Balance where the row's
-   sentence ends. The update line's quiet look, never a pulse; it fades in, and leaving it fades while its height
-   closes, so what is under it slides down (design.md "What opens, appears, leaves or moves is animated"). */
+   then one line each for usage credits and the API credit: about what is left of the balance read from its page (or,
+   until one is typed in, what it spent since), a small link icon after the last word opening that page. An amount is
+   corrected where it stands (mindmap inline-editing.md): the field takes its box, no frame, a light tint and one
+   underline, the hint on the same line giving way when narrow; refused, tint, line and hint turn red. The update
+   line's quiet look, never a pulse; it fades in, and leaving it fades while its height closes, so what is under it
+   slides down (design.md "What opens, appears, leaves or moves is animated"). */
 #spend { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
   border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease);
   overflow: hidden; box-shadow: var(--spend-lift, 0 0 transparent); }
 #spend[hidden] { display: none; }
 #spend .sh { color: var(--text); font-weight: 600; }
-#spend .srow b { font-weight: 400; color: var(--text); }
-#spend .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer;
-  white-space: nowrap; transition: transform .16s ease-out; }
-#spend .ub:hover { text-decoration: underline; }
-#spend .ub:active { transform: scale(.97); }
-#spend .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
-#spend .usep { color: var(--faint); padding: 0 3px 0 0; }
-#spend .sa { white-space: nowrap; }  /* the dot goes with See Balance when the row wraps */
+#spend .amt { padding: 0; margin: 0; border: 0; border-radius: 2px; background: none; font: inherit; color: var(--text);
+  cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 2px;
+  transition: background-color .16s ease-out, transform .16s ease-out; }
+#spend .amt:hover { background: var(--hit); text-decoration-color: var(--blue); }
+#spend .amt:active { transform: scale(.97); }
+#spend .amt:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#spend .ed { box-sizing: border-box; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--blue); border-radius: 0; outline: none;
+  background: var(--hit); color: var(--text); font: inherit; line-height: inherit; vertical-align: baseline; }
+#spend .ed.bad { background: var(--red-tint); border-bottom-color: var(--red); }
+#spend .edh { display: inline-block; max-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: bottom; }
+#spend .edh.bad { display: inline; max-width: none; white-space: normal; color: var(--red-deep); }
+#spend .sx [hidden] { display: none; }  /* what follows a field being edited, the icon too */
+#spend .nw { white-space: nowrap; }  /* the last word and the link icon stay together */
+#spend .lk { display: inline-flex; width: 15px; height: 15px; margin-left: 3px; padding: 0; border: 0; border-radius: 3px;
+  vertical-align: -3px; background: none; color: var(--blue); cursor: pointer;
+  transition: background-color .16s ease-out, transform .16s ease-out; }
+#spend .lk:hover { background: var(--hit); }
+#spend .lk:active { transform: scale(.97); }
+#spend .lk:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#spend .lk svg { width: 11px; height: 11px; margin: auto; }
 #spend.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
   transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
 @media (prefers-reduced-motion: reduce) {
-  #spend { animation: none; } #spend .ub:active { transform: none; } #spend.going { transition: opacity .12s linear; } }
+  #spend { animation: none; } #spend :is(.amt, .lk):active { transform: none; }
+  #spend .amt, #spend .lk { transition: none; } #spend.going { transition: opacity .12s linear; } }
 /* Claude Code's size limits changed (agent-panel-limits.py): the update line's quiet look, never a pulse; one row
    per change with its source at the row's end, Dismiss where the last sentence ends. Leaving, it fades while its
    height closes, so what is under it slides up (design.md "What opens, appears, leaves or moves is animated"). */
@@ -1628,35 +1645,79 @@ $("sizes").addEventListener("keydown", e => {
   const u = document.querySelector('#sizes [data-a="doc"]'); if (u) u.focus();
 });
 // ----- the spending section (agent-panel.pyw spend_of(), cp-worker.py spend_view()): shown while a session works on
-// API credit, above Status. Extra usage's figure is the sessions' own cost as Claude Code counts it, so it says
-// "about"; the API credit's is each worker run's own cost as Claude Code reports it. Neither balance can be read
-// without a sign-in, so each row ends in See Balance, the page that shows it. Built once while shown, then only its
-// words change, so a pointer or the keyboard on See Balance keeps its place.
-let spendShown = false, spendGoing = null;
-const usd = v => "$" + Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const SPEND_TIPS = {
-  extra: "Opens Usage on claude.ai in your browser, where extra usage, its monthly limit and what is left are shown",
-  credit: "Opens Billing on platform.claude.com in your browser, where the API credit's balance is shown",
-};
+// API credit, above Status. Neither balance can be read without a sign-in, so each line ends in a link icon to the
+// page that shows it, and its amount takes the figure read there (clicked, it becomes a field in its place; Enter or
+// leaving it saves, Esc puts it back): the line then says about what is left, that figure less what claude-plus has
+// logged as spent since. Until one is typed in it says what was spent since the limit was used up. "About" wherever
+// the figure is claude-plus's own count. Built once while shown, then only a line whose words changed is redrawn, the
+// keyboard kept on its control, and never the line being edited.
+let spendShown = false, spendGoing = null, spendEdit = null;
+const cents = v => Number(v || 0).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const usd = v => "$" + cents(v);
+const usdWhole = v => Number.isInteger(+v) ? "$" + Number(v).toLocaleString("en-US") : usd(v);
+const SPEND_PAGE = {extra: "Open the usage credits page", credit: "Open the API credit page"};
+const LINK_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" ' +
+  'stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5h3.5V5M10.5 1.5 5.5 6.5M9 7.5v2a1 1 0 0 1-1 1H2.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h2"/></svg>';
+// an amount: a button that becomes its field; v = the figure the field opens with ("" when it asks for a new one)
+const amt = (part, v, shown, tip) => `<button type="button" class="amt" data-p="${part}" data-v="${v == null ? "" : cents(v)}" ` +
+  `data-tip data-full="${esc(tip)}">${shown}</button>`;
+// a line: its pieces, then its last word with the link icon kept together on a wrap, and with them the pieces from
+// `keep` on (the monthly part goes to the next line whole rather than breaking inside it). Every piece is an element,
+// so an amount's field can hide what follows it.
+const spendPiece = p => p.startsWith("<button") ? p : `<span>${p}</span>`;
+const spendLine = (k, parts, last, keep = parts.length) => parts.slice(0, keep).map(spendPiece).join("") +
+  `<span class="nw">${parts.slice(keep).map(spendPiece).join("")}${spendPiece(last)}<button type="button" class="lk" ` +
+  `data-a="${k}" aria-label="${SPEND_PAGE[k]}" data-tip data-full="${SPEND_PAGE[k]}">${LINK_ICON}</button></span>`;
 function spendWords(u) {
-  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1), since = esc(u.since);
+  const runs = n => n === 1 ? "1 run" : `${n} runs`;
   const head = `${cap(u.limit)} limit used up until ${u.until}`;
-  let extra = u.extra == null ? `Extra usage: <b>no figure yet</b> since ${esc(u.since)}`
-    : `Extra usage: <b>about ${usd(u.extra)}</b> since ${esc(u.since)}`;
-  if (u.extraLeft) extra += `, <b>${usd(u.extraLeft.left)}</b> of ${usd(u.extraLeft.limit)} left`;
-  const extraTip = "About: what the sessions on extra usage cost since the limit was used up, as Claude Code counts it " +
-    "at API prices. claude.ai has the exact amount" + (u.extraLeft ? "; what is left is its own figure." : ".");
-  const c = u.credit || {}, t = u.today || {}, runs = n => n === 1 ? "1 run" : `${n} runs`;
-  const credit = u.ready ? `API credit: <b>${usd(c.usd)}</b> since ${esc(u.since)}, <b>${usd(t.usd)}</b> today`
-    : "API credit: <b>not used</b>, no API key";
-  const creditTip = u.ready ? `${runs(c.runs || 0)} by cp-worker since ${u.since} (${Number(c.tokens || 0).toLocaleString("en-US")} ` +
-    `tokens), ${runs(t.runs || 0)} today. Each run's cost as Claude Code reports it, from its tokens at API prices.`
-    : `No API key was found in ${u.keyFile || "the API credit's key file"}, so the work is not sent to the API credit.`;
-  return {head, extra, extraTip, credit, creditTip};
+  let extra, credit;
+  const ul = u.usageLeft, cl = u.creditLeft;
+  if (ul) {
+    const tip = `About: ${usd(ul.amount)} as read on the usage credits page at ${ul.read}, less ${usd(ul.spent)} the ` +
+      "sessions on extra usage cost since, as Claude Code counts it at API prices. Click to type what the page shows now.";
+    const parts = ["Usage credits: about $", amt("amount", ul.left, cents(ul.left), tip)];
+    if (ul.month) {
+      const mt = `About: what is left of this month's ${usd(ul.month.limit)} spend limit, less what the sessions on extra ` +
+        "usage cost since it was read. Click to type what is left now: the limit less the spend the page shows.";
+      parts.push(" left · ", "$", amt("month", ul.month.left, cents(ul.month.left), mt),
+                 ` of this month's ${usdWhole(ul.month.limit)} limit`);
+      extra = spendLine("extra", parts, " left", 3);
+    } else extra = spendLine("extra", parts, " left");
+  } else {
+    const tip = "About: what the sessions on extra usage cost since the limit was used up, as Claude Code counts it at " +
+      "API prices. Click to type the usage credits the page shows, and this line counts down from them.";
+    const parts = u.extra == null ? ["Usage credits: ", amt("amount", null, "no figure yet", tip), " spent since"]
+      : ["Usage credits: about $", amt("amount", null, cents(u.extra), tip), " spent since"];
+    if (u.extraLeft) {
+      parts.push(` ${since}, <b>${usd(u.extraLeft.left)}</b> of ${usd(u.extraLeft.limit)}`);
+      extra = spendLine("extra", parts, " left");
+    } else extra = spendLine("extra", parts, " " + since);
+  }
+  if (!u.ready) {
+    const tip = `No API key was found in ${u.keyFile || "the API credit's key file"}, so the work is not sent to the API credit.`;
+    credit = spendLine("credit", ["API credit: "], `<span data-tip data-full="${esc(tip)}">not used, no API key</span>`);
+  } else if (cl) {
+    const grants = (cl.grants || []).map(g => `${g.name} ${usd(g.amount)}` +
+      (g.of != null && g.of !== g.amount ? ` of ${usd(g.of)}` : "")).join(", ");
+    const tip = `About: ${usd(cl.amount)} as read on the API credit page at ${cl.read}` + (grants ? ` (${grants})` : "") +
+      `, less ${runs(cl.count)} by cp-worker since (${usd(cl.spent)}). Click to type what the page shows now.`;
+    credit = spendLine("credit", ["API credit: about $", amt("amount", cl.left, cents(cl.left), tip)], " left");
+  } else {
+    const c = u.credit || {}, t = u.today || {};
+    const tip = `${runs(c.runs || 0)} by cp-worker since ${u.since} (${Number(c.tokens || 0).toLocaleString("en-US")} ` +
+      `tokens), ${runs(t.runs || 0)} today. Each run's cost as Claude Code reports it, from its tokens at API prices. ` +
+      "Click to type the balance the page shows, and this line counts down from it.";
+    credit = spendLine("credit", ["API credit: $", amt("amount", null, cents(c.usd), tip),
+                                  ` spent since ${since}, ${usd(t.usd)}`], " today");
+  }
+  return {head, extra, credit};
 }
 function drawSpend() {
   const u = state.spend, el = $("spend");
   if (!u) {
+    spendEdit = null;
     if (!spendShown || spendGoing) return;
     spendShown = false; tipHide();
     if (el.hidden) return;
@@ -1675,26 +1736,129 @@ function drawSpend() {
   const w = spendWords(u);
   if (!spendShown || !el.querySelector(".sh")) {
     el.className = ""; el.style.maxHeight = "";
-    el.innerHTML = `<div class="sh"></div>` + ["extra", "credit"].map(k =>
-      `<div class="srow"><span class="sx" data-k="${k}" data-tip></span> <span class="sa"><span class="usep" aria-hidden="true">·</span>` +
-      `<button type="button" class="ub" data-a="${k}" data-tip data-full="${esc(SPEND_TIPS[k])}">See Balance</button></span></div>`).join("");
+    el.innerHTML = `<div class="sh"></div>` + ["extra", "credit"].map(k => `<div class="srow" data-k="${k}"><span class="sx"></span></div>`).join("");
     el.hidden = false; spendShown = true;
     el.style.animation = "none"; el.offsetWidth; el.style.animation = "";  // fades in each time it comes
   }
   const sh = el.querySelector(".sh");
   if (sh.textContent !== w.head) sh.textContent = w.head;
-  for (const [k, html, tip] of [["extra", w.extra, w.extraTip], ["credit", w.credit, w.creditTip]]) {
-    const x = el.querySelector(`.sx[data-k="${k}"]`);
-    if (x.dataset.html !== html) { x.innerHTML = html; x.dataset.html = html; }
-    x.dataset.full = tip;
+  for (const [k, html] of [["extra", w.extra], ["credit", w.credit]]) {
+    const x = el.querySelector(`.srow[data-k="${k}"] .sx`);
+    if ((spendEdit && spendEdit.k === k) || x.dataset.html === html) continue;
+    const had = x.contains(document.activeElement) ? document.activeElement : null;
+    x.innerHTML = html; x.dataset.html = html;
+    if (had) {  // the keyboard stays on the same control
+      const b = x.querySelector(had.classList.contains("lk") ? ".lk" : `.amt[data-p="${had.dataset.p}"]`);
+      if (b) b.focus({preventScroll: true});
+    }
   }
   if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--spendh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }
-$("spend").addEventListener("click", e => {
-  const b = e.target.closest(".ub");
-  if (!b || !state.spend) return;
+// the field: digits and one point (the comma key types it), at most 2 decimals, grouped in thousands as typed
+function spendTyped(f) {
+  const at = f.selectionStart, before = f.value.slice(0, at).replace(/[^\d.]/g, "").length;
+  let [whole, ...rest] = f.value.replace(/[^\d.]/g, "").split(".");
+  whole = whole.replace(/^0+(?=\d)/, "").slice(0, 6);
+  const dec = rest.length ? "." + rest.join("").slice(0, 2) : "";
+  const v = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + dec;
+  if (v === f.value) return;
+  f.value = v;
+  let i = 0, n = 0;  // the caret after the same digit
+  while (i < v.length && n < before) { if (/[\d.]/.test(v[i])) n++; i++; }
+  f.setSelectionRange(i, i);
+}
+function spendFit(ed) {
+  const c = spendFit.c || (spendFit.c = document.createElement("canvas").getContext("2d"));
+  c.font = getComputedStyle(ed.f).font;
+  ed.f.style.width = Math.ceil(Math.max(ed.w, c.measureText(ed.f.value || "0").width + 2)) + "px";
+  const room = ed.row.getBoundingClientRect().right - ed.f.getBoundingClientRect().right - 6;
+  if (!ed.h.classList.contains("bad")) ed.h.style.maxWidth = Math.max(0, Math.floor(room)) + "px";  // gives way first
+}
+const SPEND_FIELD = {amount: {extra: "Usage credits left, in dollars", credit: "API credit left, in dollars"},
+                     month: {extra: "Left of this month's spend limit, in dollars"}};
+function editSpend(a) {
+  if (spendEdit) saveSpend(spendEdit, true);  // one at a time: the other one saves as when it is left
   tipHide();
-  if (bridged) api().spend_link(b.dataset.a).then(r => r && say(null, r.t, r.err));
+  const row = a.closest(".srow"), k = row.dataset.k, part = a.dataset.p, fresh = !a.dataset.v;
+  const f = document.createElement("input"), h = document.createElement("span");
+  row.style.minHeight = row.getBoundingClientRect().height + "px";  // nothing under it moves while it is edited
+  f.className = "ed"; f.value = a.dataset.v; f.spellcheck = false; f.autocomplete = "off"; f.inputMode = "decimal";
+  f.setAttribute("aria-label", SPEND_FIELD[part][k]);
+  h.className = "edh"; h.id = "spendh"; f.setAttribute("aria-describedby", "spendh");
+  h.textContent = (fresh ? "What the page shows · " : "") + "Enter to save · Esc to cancel";
+  for (let n = a.nextSibling; n; n = n.nextSibling) if (n.nodeType === 1) n.hidden = true;  // the hint takes their room
+  const ab = a.getBoundingClientRect(), ed = spendEdit = {k, part, f, h, row, w: ab.width, busy: false};
+  f.style.height = ab.height + "px";  // the amount's own box, so its text stays where it stood
+  a.replaceWith(f); f.after(h);
+  f.addEventListener("keydown", e => {
+    e.stopPropagation();  // the panel's own Esc and keys stay out of the field
+    if (e.key === "Enter") { e.preventDefault(); if (!e.repeat) saveSpend(ed, false); }
+    else if (e.key === "Escape") { e.preventDefault(); endSpend(ed, true); }
+    else if (e.key === "," && !e.ctrlKey) {  // the comma key types the decimal point
+      e.preventDefault();
+      if (!f.value.includes(".")) f.setRangeText(".", f.selectionStart, f.selectionEnd, "end");
+      f.dispatchEvent(new Event("input"));
+    }
+  });
+  f.addEventListener("paste", e => {  // "1,234.56" and "67,47" both paste as the amount they mean
+    const t = (e.clipboardData && e.clipboardData.getData("text") || "").replace(/[^\d.,]/g, "");
+    e.preventDefault();
+    const v = t.includes(".") ? t.replace(/,/g, "") : /^\d+,\d{1,2}$/.test(t) ? t.replace(",", ".") : t.replace(/,/g, "");
+    f.setRangeText(v, f.selectionStart, f.selectionEnd, "end");
+    f.dispatchEvent(new Event("input"));
+  });
+  f.addEventListener("input", () => {
+    spendTyped(f);
+    if (f.classList.contains("bad")) {
+      f.classList.remove("bad"); h.classList.remove("bad");
+      h.textContent = (fresh ? "What the page shows · " : "") + "Enter to save · Esc to cancel";
+    }
+    spendFit(ed);
+  });
+  f.addEventListener("blur", () => { if (spendEdit === ed && !ed.busy) saveSpend(ed, true); });
+  for (const ev of ["click", "dblclick"]) f.addEventListener(ev, e => e.stopPropagation());
+  spendFit(ed);
+  f.focus({preventScroll: true});
+  f.select();
+}
+function spendRefused(ed, t) {
+  ed.f.classList.add("bad"); ed.h.classList.add("bad"); ed.h.textContent = t; ed.h.style.maxWidth = "";
+}
+function saveSpend(ed, left) {
+  if (ed.busy) return;
+  const v = ed.f.value.replace(/,/g, "");
+  if (!/^(\d+(\.\d{1,2})?|\.\d{1,2})$/.test(v)) return spendRefused(ed, "Type the amount the page shows.");
+  if (!bridged) return spendRefused(ed, "Could not save this.");
+  ed.busy = true;
+  api().set_balance(ed.k, ed.part, v).then(r => {
+    ed.busy = false;
+    if (spendEdit !== ed) return;
+    if (r && r.err) return spendRefused(ed, r.t);
+    const u = state.spend, n = +v;  // shown at once; the next push brings the counted figure
+    if (u && ed.part === "month") { if (u.usageLeft && u.usageLeft.month) u.usageLeft.month.left = n; }
+    else if (u) {
+      const key = ed.k === "extra" ? "usageLeft" : "creditLeft";
+      u[key] = Object.assign({}, u[key] || {}, {left: n, amount: n, spent: 0, count: 0, grants: [],
+                                              read: new Date().toTimeString().slice(0, 5)});
+    }
+    endSpend(ed, !left);
+  }, () => { ed.busy = false; if (spendEdit === ed) spendRefused(ed, "Could not save this."); });
+}
+function endSpend(ed, focus) {
+  if (spendEdit !== ed) return;
+  spendEdit = null;
+  ed.row.style.minHeight = "";
+  const x = ed.row.querySelector(".sx");
+  x.dataset.html = "";
+  if (state.spend) drawSpend();
+  if (focus) { const b = x.querySelector(`.amt[data-p="${ed.part}"]`); if (b) b.focus({preventScroll: true}); }
+}
+$("spend").addEventListener("click", e => {
+  if (!state.spend) return;
+  const l = e.target.closest(".lk");
+  if (l) { tipHide(); if (bridged) api().spend_link(l.dataset.a).then(r => r && say(null, r.t, r.err)); return; }
+  const a = e.target.closest(".amt");
+  if (a) editSpend(a);
 });
 function sayGone() {
   clearTimeout(sayJob);

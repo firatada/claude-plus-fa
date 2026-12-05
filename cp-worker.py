@@ -22,13 +22,16 @@
 #               cost-state over), so a line is that run alone.
 #   spending    spend_view() sums it all for Field Agents' section while a session is in the mode: the limit and
 #               its reset, extra usage spent since the mode began (about: the sessions' own cost figures, from the
-#               status line's records) and the API credit the worker spent since then and today.
+#               status line's records) and the API credit the worker spent since then and today. With a balance
+#               read from the kind's own page ("balances" in claude-plus.local.json, typed in the section), the line
+#               says about what is left of it instead: that balance less what claude-plus logged as spent after it
+#               was read (the usage credits ledger, runs.jsonl), and for usage credits the monthly spend limit too.
 #
 # The setting: "work_on_api_credit" in claude-plus.local.json, on unless false (Field Agents' settings view); off
 # means no instruction and no card flag.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
-import glob, hashlib, importlib.util, json, mmap, os, shutil, subprocess, sys, time
+import datetime, glob, hashlib, importlib.util, json, mmap, os, shutil, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".claude", "state", "context")               # statusline.py writes here
@@ -39,6 +42,7 @@ WORKER_DIR = os.path.join(HOME, ".claude", "state", "cp-worker")
 WORKERS = os.path.join(WORKER_DIR, "workers.json")                       # folder -> its worker's session id
 RUNS = os.path.join(WORKER_DIR, "runs.jsonl")                            # one line per worker run: its cost, tokens
 PROJECTS = os.path.join(HOME, ".claude", "projects")                     # the worker's transcript, for its cost-state
+LEDGER = os.path.join(WORKER_DIR, "usage-credits.jsonl")                # statusline.py: each rise of extra usage spent
 HERE = os.path.dirname(os.path.abspath(__file__))
 FALLBACK = (os.path.join(HERE, "glm-fallback.py"),                       # installed beside it, or the repo
             os.path.join(HOME, ".claude", "hooks", "glm-fallback.py"))
@@ -386,6 +390,78 @@ def when_text(ts, now):
     return time.strftime("%H:%M" if day_start(ts) == day_start(now) else "%a %H:%M", time.localtime(ts))
 
 
+def read_at(text):
+    """An ISO time from claude-plus.local.json as epoch seconds (no offset: local time); None when it is not one."""
+    try:
+        return datetime.datetime.fromisoformat(str(text)).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def money(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if 0 <= v < 1e7 else None
+
+
+def ledger():
+    """The usage credits ledger (statusline.py spent_on_credits()): [{at, usd}], oldest first; bad lines skipped."""
+    out = []
+    try:
+        with open(LEDGER, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    r = json.loads(raw)
+                    out.append({"at": float(r["at"]), "usd": float(r["usd"])})
+                except (ValueError, TypeError, KeyError):
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+def month_start(now):
+    t = time.localtime(now)
+    return time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+
+
+def balance_view(now, rows, spent_of_row, kind):
+    """About what is left of one kind's balance, or None when none was read (or it cannot be read).
+
+        b = "balances"[kind] in claude-plus.local.json: amount and the time it was read (`at`)
+        spent = the logged rows after `at` (strictly), each counted once
+        left = amount - spent, never below 0
+        usage credits: month = the monthly spend limit's left, limit - (spent then + logged after its own `at`);
+            from a later calendar month on, limit - logged since that month's first day
+        api credit: the grants it was read as, for the tooltip
+    """
+    v = read_json(LOCAL_FILE)
+    b = ((v or {}).get("balances") or {}).get(kind) if isinstance(v, dict) else None
+    if not isinstance(b, dict):
+        return None
+    amount, at = money(b.get("amount")), read_at(b.get("at"))
+    if amount is None or at is None:
+        return None
+    after = [r for r in rows if r["at"] > at]
+    spent = sum(spent_of_row(r) for r in after)
+    out = {"left": round(max(0.0, amount - spent), 6), "amount": amount, "spent": round(spent, 6),
+           "count": len(after), "read": when_text(at, now)}
+    if kind == "usage_credits":
+        m = b.get("month") if isinstance(b.get("month"), dict) else {}
+        limit, m_spent, m_at = money(m.get("limit")), money(m.get("spent")), read_at(m.get("at"))
+        if limit is not None and m_spent is not None and m_at is not None:
+            if month_start(now) > m_at:  # a new month: its spend starts from nothing
+                m_spent, m_at = 0.0, month_start(now) - 1e-3
+            used = m_spent + sum(spent_of_row(r) for r in rows if r["at"] > m_at)
+            out["month"] = {"left": round(max(0.0, limit - used), 6), "limit": limit}
+    else:
+        out["grants"] = [{"name": str(g.get("name")), "amount": money(g.get("amount")), "of": money(g.get("of"))}
+                         for g in b.get("grants") or () if isinstance(g, dict) and money(g.get("amount")) is not None]
+    return out
+
+
 def spend_view(open_ids, now=None):
     """What Field Agents' spending section says, or None when no open session in `open_ids` is in the mode.
 
@@ -396,6 +472,7 @@ def spend_view(open_ids, now=None):
         extra = the sum of extra_spent() of those records (about); known = whether any gave a figure
         left = the latest record's spend_limit (a gateway sign-in only): used and limit in USD, exact
         credit = the worker runs since `since`, and since the start of today: cost, runs, tokens
+        usageLeft, creditLeft = balance_view() of each kind: about what is left, when a balance was read
     """
     now = time.time() if now is None else now
     found = {}
@@ -428,7 +505,9 @@ def spend_view(open_ids, now=None):
             "since": when_text(since, now), "sinceAt": since,
             "extra": round(sum(spent), 6) if spent else None, "extraLeft": left,
             "credit": total([r for r in rs if r["at"] >= since]), "today": total([r for r in rs if r["at"] >= today]),
-            "ready": ready, "keyFile": path}
+            "ready": ready, "keyFile": path,
+            "usageLeft": balance_view(now, ledger(), lambda r: r["usd"], "usage_credits"),
+            "creditLeft": balance_view(now, rs, lambda r: r["cost_usd"], "api_credit")}
 
 
 def worker(args):

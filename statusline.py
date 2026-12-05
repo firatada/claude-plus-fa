@@ -60,6 +60,35 @@ def record_limits(limits):
         pass
 
 
+CREDITS_LEDGER = os.path.join(os.path.expanduser("~"), ".claude", "state", "cp-worker", "usage-credits.jsonl")
+LEDGER_KEEP, LEDGER_TRIM = 40 * 86400, 256 * 1024  # old lines go once the file passes LEDGER_TRIM bytes
+
+
+def extra_of(rec):
+    """What a session's credit record says it spent on extra usage since its mode began: carried + cost - cost0."""
+    try:
+        return float(rec.get("carried") or 0) + float(rec["cost"]) - float(rec["cost0"])
+    except (AttributeError, TypeError, KeyError, ValueError):
+        return None
+
+
+def spent_on_credits(sid, usd, now):
+    """One line in the usage credits ledger: this session spent `usd` more on extra usage (about, Claude Code's own
+    cost at API prices). cp-worker.py spend_view() takes what came after a balance was read from that balance."""
+    try:
+        os.makedirs(os.path.dirname(CREDITS_LEDGER), exist_ok=True)
+        with open(CREDITS_LEDGER, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": round(now, 3), "session": sid, "usd": round(usd, 6)}) + "\n")
+        if os.path.getsize(CREDITS_LEDGER) > LEDGER_TRIM:
+            with open(CREDITS_LEDGER, encoding="utf-8") as f:
+                keep = [l for l in f if json.loads(l).get("at", 0) >= now - LEDGER_KEEP]
+            with open(CREDITS_LEDGER + ".tmp", "w", encoding="utf-8") as f:
+                f.writelines(keep)
+            os.replace(CREDITS_LEDGER + ".tmp", CREDITS_LEDGER)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def record_credit(sid, limits, cost=None):
     """Work on API credit (cp-worker.py): while this session's own status line shows its 5-hour or weekly limit at
     100 % (Claude Code caps the figure there) with a reset still ahead, the session still gets replies, so it is on
@@ -70,7 +99,8 @@ def record_credit(sid, limits, cost=None):
     first refresh at 100 % for this window), `cost0` (Claude Code's cost.total_cost_usd then), `cost` (now) and
     `carried` (what a counter that started again from nothing had reached: a new process that did not restore it).
     Spent on extra usage, about: carried + cost - cost0. `spend` keeps rate_limits.spend_limit when Claude Code sends
-    it (a gateway sign-in only)."""
+    it (a gateway sign-in only). Each rise of that figure also goes to the usage credits ledger (spent_on_credits()),
+    so the section can take from a balance read on claude.ai only what was spent after it was read."""
     if not sid or not isinstance(limits, dict):
         return
     path = os.path.join(os.path.expanduser("~"), ".claude", "state", "context", sid + ".credit.json")
@@ -95,6 +125,7 @@ def record_credit(sid, limits, cost=None):
                 same = old["limit"] == hit[0] and abs(float(old["resets_at"]) - hit[1]) <= 60                     and float(old["resets_at"]) > now
             except (OSError, ValueError, TypeError, KeyError):
                 old, same = {}, False
+            before = extra_of(old) if same else None
             if same and "since" in old:
                 rec.update(since=old["since"], cost0=old.get("cost0"), cost=old.get("cost"),
                            carried=old.get("carried") or 0)
@@ -114,6 +145,9 @@ def record_credit(sid, limits, cost=None):
                                 if k in spend}
             with open(path, "w") as f:
                 json.dump(rec, f)
+            after = extra_of(rec)
+            if before is not None and after is not None and after - before > 1e-9:
+                spent_on_credits(sid, after - before, now)
         elif os.path.exists(path):
             os.remove(path)
     except OSError:

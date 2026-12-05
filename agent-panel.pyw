@@ -321,9 +321,9 @@ def settings_rows():
          "value": credit, "blocked": None, "why": None,
          "tip": "Turns it off. Sessions on extra usage do all the work there; no card flag." if credit else
                 "Turns it on. A session on extra usage sends its work to the API credit."},
-        {"key": "spend_section", "kind": "switch", "label": "Show What Extra Usage and API Credit Spend",
+        {"key": "spend_section", "kind": "switch", "label": "Show What Is Left of Usage Credits and API Credit",
          "hint": "While a session works on API credit, a section above Status shows until when the plan limit is used "
-                 "up and what extra usage and the API credit have spent since.",
+                 "up and about what is left of usage credits and the API credit.",
          "value": spend_on(), "blocked": None, "why": None,
          "tip": "Turns it off. No section; the worker's runs are still recorded." if spend_on() else
                 "Turns it on. The section shows while a session works on API credit."},
@@ -778,8 +778,8 @@ def credit_view(sessions, now):
 # ----- the spending section: while a session works on API credit, what extra usage and the API credit spent -----
 # cp-worker.py spend_view() does the sums (the status line's records, the worker's runs.jsonl); the page draws it
 # above Status (agent-panel.html drawSpend()). Neither balance can be read without a sign-in, so each row links the
-# page that shows it.
-SPEND_PAGES = {"extra": "https://claude.ai/settings/usage",            # extra usage: spent, monthly limit, left
+# page that shows it, and its amount takes the figure read there (set_balance()), from which the line counts down.
+SPEND_PAGES = {"extra": "https://claude.ai/settings/usage",            # usage credits, the monthly spend limit
                "credit": "https://platform.claude.com/settings/billing"}  # the API credit's balance
 
 
@@ -807,8 +807,56 @@ def spend_of(credit, now):
         return None
 
 
+BALANCE_KINDS = {"extra": "usage_credits", "credit": "api_credit"}  # the row -> its key under "balances"
+BALANCE_NAMES = {"extra": "Usage credits", "credit": "API credit"}
+
+
+def set_balance(which, part, text, now=None):
+    """A balance typed into the spending section (clicking an amount edits it in place): what the kind's own page
+    shows, kept in claude-plus.local.json "balances" with the time it was saved, so the line counts down from it.
+    `part` "amount" is what is left of the balance (the API credit's grants, read with an older figure, are dropped);
+    "month" is what is left of usage credits' monthly spend limit, kept as that month's spend (limit - left). None
+    when saved, else err().
+
+        refuse an empty figure, or one that is not digits with at most 2 decimals
+        b = balances[kind], at = now in local ISO time
+        amount: b.amount = figure, b.at = at, no grants
+        month: needs the limit kept with it; a figure over it is refused; b.month = {limit - figure, limit, at}
+        save the whole "balances" key; a file that is not JSON is refused
+    """
+    kind = BALANCE_KINDS.get(which)
+    if not kind or part not in ("amount", "month") or part == "month" and which != "extra":
+        return err("Only the two balances are kept here.")
+    t = str(text or "").strip().replace("$", "").replace(",", "")
+    if not t:
+        return err("Type the amount the page shows.")
+    if not re.fullmatch(r"\d{1,6}(\.\d{1,2})?|\.\d{1,2}", t):
+        return err("Type the amount as digits, such as 67.47.")
+    v = round(float(t), 2)
+    at = datetime.datetime.fromtimestamp(time.time() if now is None else now).astimezone().isoformat(timespec="seconds")
+    all_ = local("balances")
+    all_ = dict(all_) if isinstance(all_, dict) else {}
+    b = dict(all_.get(kind)) if isinstance(all_.get(kind), dict) else {}
+    if part == "amount":
+        b.update(amount=v, at=at)
+        b.pop("grants", None)
+    else:
+        m = b.get("month") if isinstance(b.get("month"), dict) else {}
+        try:
+            limit = float(m["limit"])
+        except (KeyError, TypeError, ValueError):
+            return err("No monthly spend limit is kept to count from.")
+        if v > limit:
+            return err("That is more than this month's $%.2f limit." % limit)
+        b["month"] = {"spent": round(limit - v, 2), "limit": limit, "at": at}
+    all_[kind] = b
+    if not save_local("balances", all_):
+        return err("Could not save it: claude-plus.local.json is not valid JSON. Fix the file, then type it again.")
+    return None
+
+
 def open_spend(which, startfile=None):
-    """A See Balance link in the spending section, in the default browser; None when handed on, else err()."""
+    """A balance page from the spending section's link icon, in the default browser; None when handed on, else err()."""
     url = SPEND_PAGES.get(which)
     if not url:
         return err("Only the balance pages open here.")
@@ -5045,11 +5093,18 @@ class Api:
         return None
 
     def spend_link(self, which):
-        # a See Balance link in the spending section: claude.ai's usage page or platform.claude.com's billing
+        # a link icon in the spending section: claude.ai's usage page or platform.claude.com's billing
         try:
             return open_spend(str(which))
         except Exception:
             return err("Could not open this.")
+
+    def set_balance(self, which, part, text):
+        # an amount in the spending section, corrected in place to what the kind's own page shows
+        try:
+            return set_balance(str(which), str(part), text)
+        except Exception:
+            return err("Could not save this.")
 
     def about_link(self, which):
         # a link in the settings view's About section: the mail app or the license on GitHub (open_credit())

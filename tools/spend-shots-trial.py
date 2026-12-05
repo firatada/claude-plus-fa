@@ -2,12 +2,13 @@
 # throwaway profile in %TEMP%, every window cloaked, nothing of the maintainer's touched). The profile's open session
 # gets a made-up <session>.credit.json (its 5-hour limit used up for another hour, $2.75 spent since the mode began
 # 40 minutes ago), a made-up key file and three made-up cp-worker runs, so the section shows above Status. Captured:
-# the panel with the section (spend.png), the extra usage row's tooltip (tip.png), the Settings row (row.png), the
-# section once the switch is off (off.png), and after the switch is on again and the mode ends (gone.png).
+# the section without a balance (spend.png), with both balances typed in and a little logged after them (left.png),
+# an amount being edited in place (edit.png), the link icon's tooltip (tip.png), the Settings row (row.png), and
+# the section once the mode ends (gone.png).
 #   python tools/spend-shots-trial.py OUT [--dock right|top] [--dsf X]
 # OUT gets the pictures and spend.json (what was checked). Run without -I: pywebview is a user-site package. The
 # profile is deleted at the end.
-import argparse, importlib.util, json, os, shutil, tempfile, time, uuid
+import argparse, datetime, importlib.util, json, os, shutil, tempfile, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("instance_shots", os.path.join(HERE, "instance-shots-trial.py"))
@@ -69,9 +70,31 @@ def main():
         h = ns["own_window"](ns["TITLE"])
         seen["shown"] = section(panel)
         shots.capture(h, os.path.join(out, "spend.png"))
+        now = time.time()
+        at = datetime.datetime.fromtimestamp(now - 600).astimezone().isoformat(timespec="seconds")
+        with open(ns["LOCAL"], "w", encoding="utf-8") as f:
+            json.dump({"balances": {
+                "usage_credits": {"amount": 67.47, "at": at, "month": {"spent": 32.53, "limit": 40.0, "at": at}},
+                "api_credit": {"amount": 182.31, "at": at, "grants": [
+                    {"name": "Purchased", "amount": 8.15}, {"name": "API credit (Max)", "amount": 72.26, "of": 100.0},
+                    {"name": "API credit (Ultra)", "amount": 101.88, "of": 101.88}]}}}, f)
+        with open(os.path.join(os.environ["USERPROFILE"], ".claude", "state", "cp-worker", "usage-credits.jsonl"), "w") as f:
+            f.write(json.dumps({"at": now - 60, "session": SID, "usd": 0.33}) + "\n")
+        time.sleep(args.wait / 2)
+        seen["left"] = section(panel)
+        shots.capture(h, os.path.join(out, "left.png"))
+        panel.window.evaluate_js("document.querySelector('#spend .srow[data-k=\"extra\"] .amt').click()")
+        time.sleep(0.6)
+        seen["edit"] = panel.window.evaluate_js(
+            "(() => { const f = document.querySelector('#spend input.ed'); return JSON.stringify({open: !!f,"
+            " value: f && f.value, hint: (document.querySelector('#spend .edh') || {}).textContent}); })()")
+        shots.capture(h, os.path.join(out, "edit.png"))
+        panel.window.evaluate_js("(() => { const f = document.querySelector('#spend input.ed');"
+                                 " f.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); })()")
+        time.sleep(0.4)
         panel.window.evaluate_js(
-            "(() => { const f = document.querySelector('#spend .sx[data-k=\"extra\"]'), r = f.getBoundingClientRect();"
-            " for (const dx of [2, 6]) f.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse',"
+            "(() => { const f = document.querySelector('#spend .srow[data-k=\"credit\"] .lk'), r = f.getBoundingClientRect();"
+            " for (const dx of [1, 3]) f.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse',"
             " clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2})); })()")
         time.sleep(1.0)
         seen["tip_shown"] = panel.window.evaluate_js("(document.querySelector('.tip') || {}).textContent || null")
@@ -82,21 +105,8 @@ def main():
         panel.window.evaluate_js("document.querySelector('.prow[data-key=\"spend_section\"]').scrollIntoView({block: 'end'})")
         time.sleep(0.4)
         shots.capture(h, os.path.join(out, "row.png"))
-        panel.window.evaluate_js("document.getElementById('p-spend_section').click()")
-        time.sleep(1.5)
-        seen["row_off"] = row(panel)
-        seen["local_after"] = open(ns["LOCAL"], encoding="utf-8").read() if os.path.exists(ns["LOCAL"]) else None
         panel.window.evaluate_js("openPrefs()")  # the gear again: back to the list
         time.sleep(args.wait / 2)
-        seen["off"] = section(panel)
-        shots.capture(h, os.path.join(out, "off.png"))
-        panel.window.evaluate_js("openPrefs()")
-        time.sleep(1.5)
-        panel.window.evaluate_js("document.getElementById('p-spend_section').click()")
-        time.sleep(1.5)
-        panel.window.evaluate_js("openPrefs()")
-        time.sleep(args.wait / 2)
-        seen["on_again"] = section(panel)
         os.remove(paths["credit"])  # the mode ends: the status line removed the record below 100 %
         time.sleep(args.wait / 2)
         seen["gone"] = section(panel)

@@ -8,10 +8,16 @@
 #     summed over every session in the mode, what is left only from spend_limit, the worker's runs since the start
 #     and today; gone when the mode ends;
 #   - the panel's half (taken out of agent-panel.pyw by ast): spend_of() follows the switch and the flag, the
-#     Settings row and its texts, See Balance's two pages;
-#   - the page in headless Edge, on both docks: the section above Status with "about" on extra usage only, the
-#     numbers as digits, See Balance at each row's end with its tooltip, its words patched in place, gone when the
-#     mode ends (fading while its height closes), on top under the strip and in the window's region.
+#     Settings row and its texts, the link icons' two pages (a fake opener), a balance typed in saved and refused;
+#   - balances: statusline.py's usage credits ledger (one line per rise of the spent figure, none on a first refresh
+#     or a new window); balance_view(): unset, set, only what was logged after the reading taken off (each run once),
+#     the monthly spend limit and a new month, the API credit's grants; set_balance(): saved with the time, the
+#     grants dropped, the month kept as its spend, refusals;
+#   - the page in headless Edge, on both docks: the section above Status, "about" wherever claude-plus counts, the
+#     spent-since wording without a balance, what is left with one, the link icon at each line's end (its tooltip and
+#     accessible name, the right page asked for), an amount edited in place (Enter saves, the comma key types the
+#     point, grouped as typed, Esc puts it back, an empty one refused, nothing moves), its words patched in place,
+#     gone when the mode ends (fading while its height closes), on top under the strip and in the window's region.
 # Run: python -I tools/test-spend.py
 # Nothing is spent and nothing real is touched: every profile is a temp folder (claude-plus-test-...), the key is
 # made up, and `claude` is a fake .cmd first on PATH.
@@ -58,6 +64,7 @@ def load(home):
     m.WORKERS = os.path.join(m.WORKER_DIR, "workers.json")
     m.RUNS = os.path.join(m.WORKER_DIR, "runs.jsonl")
     m.PROJECTS = os.path.join(home, ".claude", "projects")
+    m.LEDGER = os.path.join(m.WORKER_DIR, "usage-credits.jsonl")
     m.key_found = lambda: (True, os.path.join(home, ".claude", "claude-plus-api.env"))
     return m
 
@@ -123,6 +130,18 @@ class Record(Home):
         self.assertIsNone(self.m.extra_spent(self.m.mode(SID)))
         r = self.status({"seven_day": {"used_percentage": 100, "resets_at": int(self.now + 86400)}}, 3.0)
         self.assertEqual((r["cost0"], r["cost"]), (3.0, 3.0), "the first figure seen is the start")
+
+    def test_each_rise_goes_to_the_usage_credits_ledger(self):
+        lim = {"five_hour": {"used_percentage": 100, "resets_at": int(self.now + 3600)}}
+        self.status(lim, 10.0)
+        self.assertEqual(self.m.ledger(), [], "the first refresh only marks the start")
+        self.status(lim, 10.0)
+        self.status(lim, 11.5)
+        self.status(lim, 0.25)  # a counter that started again: what it reached now is new spend
+        self.status({"five_hour": {"used_percentage": 100, "resets_at": int(self.now + 7 * 3600)}}, 4.0)  # new window
+        self.assertEqual([r["usd"] for r in self.m.ledger()], [1.5, 0.25])
+        with open(self.m.LEDGER, encoding="utf-8") as f:
+            self.assertEqual(set(json.loads(f.readline())), {"at", "session", "usd"})
 
     def test_spend_limit_is_kept(self):
         r = self.status({"five_hour": {"used_percentage": 100, "resets_at": int(self.now + 3600)},
@@ -287,8 +306,85 @@ class View(Home):
         self.assertIsNone(self.m.spend_view([SID], self.now), "the work on API credit setting off")
 
 
+class Balances(View):
+    """balance_view() through spend_view(): about what is left of a balance read from its page."""
+
+    def bal(self, **kinds):
+        write(self.m.LOCAL_FILE, json.dumps({"balances": kinds}))
+
+    def iso(self, ts):
+        import datetime
+        return datetime.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+    def ledger_line(self, ago, usd):
+        os.makedirs(self.m.WORKER_DIR, exist_ok=True)
+        with open(self.m.LEDGER, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": self.now - ago, "session": SID, "usd": usd}) + "\n")
+
+    def test_unset_is_none(self):
+        self.rec(SID)
+        v = self.m.spend_view([SID], self.now)
+        self.assertIsNone(v["usageLeft"])
+        self.assertIsNone(v["creditLeft"])
+        self.bal(api_credit={"amount": "lots", "at": self.iso(self.now)}, usage_credits={"amount": 5, "at": "yesterday"})
+        v = self.m.spend_view([SID], self.now)
+        self.assertEqual((v["usageLeft"], v["creditLeft"]), (None, None), "unreadable figures count as unset")
+
+    def test_left_is_the_reading_less_what_was_logged_after_it(self):
+        self.rec(SID)
+        self.add_run(1000, 9.0)     # before the reading: already in it
+        self.add_run(600, 1.25)
+        self.add_run(100, 0.5)
+        self.ledger_line(1000, 4.0)
+        self.ledger_line(300, 0.75)
+        self.bal(api_credit={"amount": 182.31, "at": self.iso(self.now - 800),
+                             "grants": [{"name": "Purchased", "amount": 8.15}, {"name": "Max", "amount": 72.26, "of": 100}]},
+                 usage_credits={"amount": 67.47, "at": self.iso(self.now - 800)})
+        v = self.m.spend_view([SID], self.now)
+        c, u = v["creditLeft"], v["usageLeft"]
+        self.assertAlmostEqual(c["left"], 182.31 - 1.75)
+        self.assertEqual((c["count"], c["amount"]), (2, 182.31))
+        self.assertEqual(c["read"], self.m.when_text(int(self.now - 800), self.now))
+        self.assertEqual([g["name"] for g in c["grants"]], ["Purchased", "Max"])
+        self.assertAlmostEqual(u["left"], 67.47 - 0.75)
+        self.assertNotIn("month", u, "no monthly limit kept")
+        self.assertAlmostEqual(v["credit"]["usd"], 1.75 + 9.0 * (self.now - 1000 >= self.now - 1800),
+                               msg="the spent-since figures stay as they were")
+
+    def test_each_run_once_and_only_after_the_reading(self):
+        self.rec(SID)
+        at = int(self.now - 500)
+        self.bal(api_credit={"amount": 10, "at": self.iso(at)})
+        self.add_run(self.now - at, 3.0)  # logged in the very second it was read: already in the reading
+        self.add_run(200, 1.0)
+        v = self.m.spend_view([SID], self.now)
+        self.assertAlmostEqual(v["creditLeft"]["left"], 9.0)
+        self.assertAlmostEqual(v["credit"]["usd"], 4.0, msg="since 'since', each run counted once")
+        self.add_run(100, 50.0)
+        self.assertEqual(self.m.spend_view([SID], self.now)["creditLeft"]["left"], 0.0, "never below zero")
+
+    def test_the_monthly_spend_limit(self):
+        self.rec(SID)
+        at = self.iso(self.now - 600)
+        self.bal(usage_credits={"amount": 67.47, "at": at, "month": {"spent": 32.53, "limit": 40.0, "at": at}})
+        self.ledger_line(300, 1.0)
+        u = self.m.spend_view([SID], self.now)["usageLeft"]
+        self.assertAlmostEqual(u["left"], 66.47)
+        self.assertAlmostEqual(u["month"]["left"], 6.47)
+        self.assertEqual(u["month"]["limit"], 40.0)
+        # a later month: its spend starts from nothing, so only what was logged since its first day counts
+        nxt = self.m.month_start(self.now) + 40 * 86400
+        start = self.m.month_start(nxt)
+        os.remove(self.m.LEDGER)
+        self.ledger_line(self.now - (start + 3600), 2.0)
+        self.ledger_line(self.now - (start - 3600), 5.0)
+        self.assertAlmostEqual(self.m.balance_view(nxt, self.m.ledger(), lambda r: r["usd"], "usage_credits")
+                               ["month"]["left"], 38.0)
+
+
 # ---------- the panel's half, taken out of agent-panel.pyw by ast ----------
-NAMES = ("SPEND_PAGES", "spend_on", "spend_of", "open_spend", "settings_rows", "set_setting", "ok", "err")
+NAMES = ("SPEND_PAGES", "spend_on", "spend_of", "open_spend", "settings_rows", "set_setting", "ok", "err",
+         "BALANCE_KINDS", "BALANCE_NAMES", "set_balance")
 
 
 def panel(local, mod, saved):
@@ -298,7 +394,9 @@ def panel(local, mod, saved):
             isinstance(n, ast.Assign) and any(getattr(t, "id", None) in NAMES for t in n.targets)]
     fake_ctypes = type("C", (), {"WinDLL": staticmethod(lambda name: type("U", (), {
         "AllowSetForegroundWindow": staticmethod(lambda pid: 1)})())})
-    ns = {"os": os, "ctypes": fake_ctypes, "local": lambda k: local.get(k), "credit_py": lambda: mod,
+    import datetime
+    ns = {"os": os, "re": re, "time": time, "datetime": datetime, "ctypes": fake_ctypes, "local": lambda k: local.get(k),
+          "credit_py": lambda: mod,
           "save_local": lambda k, v: (saved.__setitem__(k, v), local.__setitem__(k, v), True)[-1]}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     return ns
@@ -330,10 +428,41 @@ class Panel(unittest.TestCase):
         self.assertTrue(r["err"])
         self.assertIn("https://platform.claude.com/settings/billing", r["t"])
 
+    def test_a_balance_typed_in(self):
+        when = time.mktime((2026, 12, 5, 23, 10, 0, 0, 0, -1))
+        self.local["balances"] = {"api_credit": {"amount": 182.31, "at": "x", "grants": [{"name": "Max", "amount": 1}]},
+                                  "usage_credits": {"amount": 67.47, "at": "y",
+                                                    "month": {"spent": 32.53, "limit": 40.0, "at": "y"}}}
+        self.assertIsNone(self.p["set_balance"]("credit", "amount", "1,180.5", when))
+        b = self.saved["balances"]
+        self.assertEqual(b["api_credit"]["amount"], 1180.5)
+        self.assertNotIn("grants", b["api_credit"], "the grants were read with the old figure")
+        self.assertTrue(b["api_credit"]["at"].startswith("2026-12-05T23:10:00"))
+        self.assertEqual(b["usage_credits"]["amount"], 67.47, "the other kind untouched")
+        self.assertIsNone(self.p["set_balance"]("extra", "month", "7.00", when))
+        m = self.saved["balances"]["usage_credits"]
+        self.assertEqual(m["month"]["spent"], 33.0)
+        self.assertEqual((m["month"]["limit"], m["amount"], m["at"]), (40.0, 67.47, "y"), "the balance keeps its reading")
+        self.assertIsNone(self.p["set_balance"]("extra", "amount", "$66.10", when))
+        self.assertEqual(self.saved["balances"]["usage_credits"]["month"]["spent"], 33.0, "the month kept")
+
+    def test_a_balance_refused(self):
+        for which, part, text, word in (("extra", "amount", "", "Type the amount"), ("extra", "amount", "12.345", "digits"),
+                                        ("extra", "amount", "-3", "digits"), ("credit", "amount", "ten", "digits"),
+                                        ("extra", "month", "5", "No monthly spend limit"),
+                                        ("credit", "month", "5", "Only the two"), ("file", "amount", "5", "Only the two")):
+            r = self.p["set_balance"](which, part, text)
+            self.assertTrue(r and r["err"], (which, part, text))
+            self.assertIn(word, r["t"])
+        self.local["balances"] = {"usage_credits": {"month": {"spent": 1, "limit": 40, "at": "y"}}}
+        r = self.p["set_balance"]("extra", "month", "40.01")
+        self.assertIn("more than this month's $40.00 limit", r["t"])
+        self.assertEqual(self.saved, {}, "nothing written")
+
     def test_the_setting_row_and_its_texts(self):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             src = f.read()
-        self.assertIn('"label": "Show What Extra Usage and API Credit Spend"', src)
+        self.assertIn('"label": "Show What Is Left of Usage Credits and API Credit"', src)
         self.assertIn('"Turns it off. No section; the worker\'s runs are still recorded."', src)
         self.assertIn('elif key == "spend_section":', src)
         self.assertIn('out["spend"] = spend_of(credit, now)', src)
@@ -352,36 +481,109 @@ MEASURE = r"""<script>
                 claude: null, strip: true, reply: true, update: null, about: null};
   const spend = {limit: "5-hour", until: "14:00", since: "11:20", sinceAt: 0, extra: 3.4, extraLeft: null,
                  credit: {usd: 1.25, runs: 4, tokens: 1234567}, today: {usd: 2.1, runs: 6, tokens: 2000000},
-                 ready: true, keyFile: "C:\\k.env"};
+                 ready: true, keyFile: "C:\\k.env", usageLeft: null, creditLeft: null};
+  const left = {usageLeft: {left: 67.47, amount: 67.47, spent: 0, count: 0, read: "22:57", month: {left: 7.47, limit: 40}},
+                creditLeft: {left: 182.31, amount: 182.31, spent: 0, count: 0, read: "22:58",
+                             grants: [{name: "Purchased", amount: 8.15, of: null}, {name: "API credit (Max)", amount: 72.26, of: 100},
+                                      {name: "API credit (Ultra)", amount: 101.88, of: 101.88}]}};
   const feed = s => app.update(Object.assign({}, base, {spend: s}));
   const el = document.getElementById("spend"), out = {top: document.body.classList.contains("top")};
+  const row = k => el.querySelector(`.srow[data-k="${k}"]`);
+  const box = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
   const look = () => ({hidden: el.hidden, cls: el.className,
-    text: el.innerText.replace(/\s+/g, " ").replace(/\s*·\s*/g, " · ").trim(),
-    tips: [...el.querySelectorAll("[data-tip]")].map(e => [e.tagName, e.textContent, e.dataset.full]),
+    text: el.innerText.replace(/\s+/g, " ").trim(),
+    tips: [...el.querySelectorAll("[data-tip]")].map(e => [e.className || e.tagName, e.textContent, e.dataset.full, e.getAttribute("aria-label")]),
     box: [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight], anim: getComputedStyle(el).animationName,
     pos: getComputedStyle(el).position, foot: document.getElementById("foot").getBoundingClientRect().top,
-    me: el.getBoundingClientRect().bottom, spendh: document.body.style.getPropertyValue("--spendh")});
+    me: el.getBoundingClientRect().bottom, spendh: document.body.style.getPropertyValue("--spendh"),
+    rows: el.querySelector(".srow") ? ["extra", "credit"].map(k => box(row(k))) : [],
+    cursors: [...el.querySelectorAll(".amt, .lk")].map(e => getComputedStyle(e).cursor)});
+  const key = (t, k) => t.dispatchEvent(new KeyboardEvent("keydown", {key: k, bubbles: true, cancelable: true}));
   feed(null);
   await wait(30);
   out.none = look();
   feed(spend);
   await wait(60);
+  for (let i = 0; i < 100 && out.top && !document.body.style.getPropertyValue("--spendh"); i++) await wait(20);  // set on a frame
   out.shown = look();
-  const btn = el.querySelector('.ub[data-a="credit"]');
-  btn.focus();
+  const lk = row("credit").querySelector(".lk");
+  lk.focus();
   feed(Object.assign({}, spend, {extra: 3.9, credit: {usd: 1.75, runs: 5, tokens: 1300000}}));
   await wait(30);
   out.patched = look();
-  out.sameButton = el.querySelector('.ub[data-a="credit"]') === btn && document.activeElement === btn;
-  btn.click();
+  out.focusKept = document.activeElement && document.activeElement.classList.contains("lk") &&
+    document.activeElement.dataset.a === "credit";
+  document.activeElement.click();
+  row("extra").querySelector(".lk").click();
   await wait(30);
-  out.calls = window.CALLS || [];
+  out.calls = (window.CALLS || []).filter(c => c[0] === "spend_link");
+  out.regions = (window.CALLS || []).filter(c => c[0] === "region");
+  // the icon follows the last word on its line
+  const nw = row("extra").querySelector(".nw");
+  out.iconWithWord = Math.abs(nw.querySelector(".lk").getBoundingClientRect().bottom - nw.getBoundingClientRect().bottom) < 4;
   feed(Object.assign({}, spend, {extra: null, extraLeft: {used: 12, limit: 50, left: 38}, ready: false}));
   await wait(30);
   out.other = look();
   feed(Object.assign({}, spend, {extra: 1234.5}));
   await wait(30);
   out.big = look();
+  feed(Object.assign({}, spend, left));
+  await wait(30);
+  out.left = look();
+  // edit usage credits in place, measured at rest (the fade-in's scale would move every figure)
+  el.style.animation = "none";
+  await wait(20);
+  const a = row("extra").querySelector('.amt[data-p="amount"]'), aBox = box(a), creditTop = box(row("credit"))[1];
+  const rowH = box(row("extra"))[3];
+  a.click();
+  await wait(30);
+  let f = row("extra").querySelector("input.ed");
+  out.edit = {open: !!f, value: f && f.value, focus: document.activeElement === f, box: f && box(f), was: aBox,
+              rowH: box(row("extra"))[3], wasRowH: rowH, creditTop: box(row("credit"))[1], wasCreditTop: creditTop,
+              hint: row("extra").querySelector(".edh").textContent, label: f && f.getAttribute("aria-label"),
+              font: f && [getComputedStyle(f).fontSize, getComputedStyle(f).fontFamily] + "",
+              aFont: [getComputedStyle(row("credit").querySelector(".amt")).fontSize,
+                      getComputedStyle(row("credit").querySelector(".amt")).fontFamily] + "",
+              cursor: f && getComputedStyle(f).cursor};
+  feed(Object.assign({}, spend, left, {creditLeft: Object.assign({}, left.creditLeft, {left: 181.0}),
+                                       usageLeft: Object.assign({}, left.usageLeft, {left: 60})}));
+  await wait(30);
+  out.duringPush = {stillOpen: row("extra").querySelector("input.ed") === f, credit: row("credit").innerText.replace(/\s+/g, " ")};
+  f.value = ""; f.setSelectionRange(0, 0);
+  for (const c of "1234") { f.setRangeText(c, f.selectionStart, f.selectionEnd, "end"); f.dispatchEvent(new Event("input")); }
+  out.grouped = f.value;
+  key(f, ",");
+  f.setRangeText("5", f.selectionStart, f.selectionEnd, "end"); f.dispatchEvent(new Event("input"));
+  key(f, ",");  // a second point is not taken
+  out.typed = f.value;
+  key(f, "Enter");
+  await wait(40);
+  out.saved = {open: !!row("extra").querySelector("input.ed"), text: row("extra").innerText.replace(/\s+/g, " ").trim(),
+               focus: document.activeElement && document.activeElement.dataset.p,
+               calls: (window.CALLS || []).filter(c => c[0] === "set_balance")};
+  // the month's amount: Esc puts it back and saves nothing
+  row("extra").querySelector('.amt[data-p="month"]').click();
+  await wait(20);
+  f = row("extra").querySelector("input.ed");
+  out.monthEdit = {value: f.value, label: f.getAttribute("aria-label"), others: [...row("extra").querySelectorAll(".sx span:not(.nw):not(.edh), .sx .amt, .sx .lk")]
+    .filter(e => e.offsetParent !== null).map(e => e.textContent)};
+  f.value = "1"; f.dispatchEvent(new Event("input"));
+  key(f, "Escape");
+  await wait(30);
+  out.cancelled = {open: !!row("extra").querySelector("input.ed"), text: row("extra").innerText.replace(/\s+/g, " ").trim(),
+                   calls: (window.CALLS || []).filter(c => c[0] === "set_balance").length, sectionOpen: !el.hidden};
+  // the API credit's amount: empty is refused and the field stays
+  row("credit").querySelector(".amt").click();
+  await wait(20);
+  f = row("credit").querySelector("input.ed");
+  f.value = ""; f.dispatchEvent(new Event("input"));
+  key(f, "Enter");
+  await wait(30);
+  out.refused = {open: row("credit").querySelector("input.ed") === f, bad: f.classList.contains("bad"),
+                 hint: row("credit").querySelector(".edh").textContent,
+                 calls: (window.CALLS || []).filter(c => c[0] === "set_balance").length};
+  key(f, "Escape");
+  await wait(20);
   feed(null);
   await wait(40);
   out.leaving = look();
@@ -431,40 +633,96 @@ class Page:
     def test_hidden_until_a_session_works_on_api_credit(self):
         self.assertTrue(self.o["none"]["hidden"])
 
-    def test_the_words(self):
+    def test_the_words_without_a_balance(self):
         s = self.o["shown"]
         self.assertFalse(s["hidden"])
-        self.assertEqual(s["text"], "5-hour limit used up until 14:00 Extra usage: about $3.40 since 11:20 · "
-                                    "See Balance API credit: $1.25 since 11:20, $2.10 today · See Balance")
+        self.assertEqual(s["text"], "5-hour limit used up until 14:00 Usage credits: about $3.40 spent since 11:20 "
+                                    "API credit: $1.25 spent since 11:20, $2.10 today")
         self.assertEqual(s["anim"], "rise", "it fades in")
+        self.assertNotIn("See Balance", s["text"])
+        self.assertEqual(s["text"].count("about"), 1, "the API credit's runs are Claude Code's own figures")
 
-    def test_about_only_on_extra_usage(self):
-        t = self.o["shown"]["text"]
-        self.assertEqual(t.count("about"), 1)
-        self.assertLess(t.index("about"), t.index("API credit"))
+    def test_the_words_with_a_balance(self):
+        self.assertIn("Usage credits: about $67.47 left · $7.47 of this month's $40 limit left API credit: about $182.31 left",
+                      self.o["left"]["text"])
 
     def test_tooltips(self):
-        tips = {(t[0], t[1].split(":")[0]): t[2] for t in self.o["shown"]["tips"]}
-        self.assertTrue(tips[("SPAN", "Extra usage")].startswith("About: what the sessions on extra usage cost"))
-        self.assertIn("4 runs by cp-worker since 11:20 (1,234,567 tokens), 6 runs today", tips[("SPAN", "API credit")])
-        buttons = [t for t in self.o["shown"]["tips"] if t[0] == "BUTTON"]
-        self.assertEqual([b[1] for b in buttons], ["See Balance", "See Balance"])
-        self.assertIn("claude.ai", buttons[0][2])
-        self.assertIn("platform.claude.com", buttons[1][2])
+        tips = {(t[0], t[1]): t for t in self.o["shown"]["tips"]}
+        self.assertTrue(tips[("amt", "3.40")][2].startswith("About: what the sessions on extra usage cost"))
+        self.assertIn("Click to type the usage credits the page shows", tips[("amt", "3.40")][2])
+        self.assertIn("4 runs by cp-worker since 11:20 (1,234,567 tokens), 6 runs today", tips[("amt", "1.25")][2])
+        links = [t for t in self.o["shown"]["tips"] if t[0] == "lk"]
+        self.assertEqual([(l[2], l[3]) for l in links], [("Open the usage credits page",) * 2, ("Open the API credit page",) * 2])
+        left = {t[1]: t[2] for t in self.o["left"]["tips"] if t[0] == "amt"}
+        self.assertTrue(left["67.47"].startswith("About: $67.47 as read on the usage credits page at 22:57, less $0.00"))
+        self.assertIn("this month's $40.00 spend limit", left["7.47"])
+        self.assertIn("as read on the API credit page at 22:58 (Purchased $8.15, API credit (Max) $72.26 of $100.00, "
+                      "API credit (Ultra) $101.88), less 0 runs by cp-worker since ($0.00)", left["182.31"])
+
+    def test_every_control_looks_clickable(self):
+        self.assertTrue(self.o["shown"]["cursors"])
+        self.assertEqual(set(self.o["shown"]["cursors"]), {"pointer"})
+        self.assertEqual(self.o["edit"]["cursor"], "text", "the field being edited keeps the writing cursor")
+
+    def test_the_link_icon_opens_its_page(self):
+        self.assertEqual(self.o["calls"], [["spend_link", ["credit"]], ["spend_link", ["extra"]]])
+        self.assertTrue(self.o["iconWithWord"], "the icon after the last word, on its line")
 
     def test_patched_in_place(self):
         self.assertIn("about $3.90", self.o["patched"]["text"])
-        self.assertIn("$1.75 since 11:20", self.o["patched"]["text"])
-        self.assertTrue(self.o["sameButton"], "the button and the keyboard on it stay")
-        self.assertEqual([c for c in self.o["calls"] if c[0] == "spend_link"], [["spend_link", ["credit"]]])
+        self.assertIn("$1.75 spent since 11:20", self.o["patched"]["text"])
+        self.assertTrue(self.o["focusKept"], "the keyboard stays on the link icon")
 
     def test_no_figure_left_and_no_key(self):
         t = self.o["other"]["text"]
-        self.assertIn("Extra usage: no figure yet since 11:20, $38.00 of $50.00 left", t)
+        self.assertIn("Usage credits: no figure yet spent since 11:20, $38.00 of $50.00 left", t)
         self.assertIn("API credit: not used, no API key", t)
-        tip = [x[2] for x in self.o["other"]["tips"] if x[1].startswith("API credit")][0]
+        tip = [x[2] for x in self.o["other"]["tips"] if x[1] == "not used, no API key"][0]
         self.assertIn("C:\\k.env", tip)
         self.assertIn("about $1,234.50", self.o["big"]["text"])
+
+    def test_edited_in_place(self):
+        e = self.o["edit"]
+        self.assertTrue(e["open"] and e["focus"])
+        self.assertEqual(e["value"], "67.47")
+        self.assertEqual(e["box"][0], e["was"][0], "the field takes the amount's place")
+        self.assertLessEqual(abs(e["box"][1] - e["was"][1]), 1, "within the rounding of a fractional position")
+        self.assertGreaterEqual(e["box"][2], e["was"][2])
+        self.assertEqual(e["rowH"], e["wasRowH"], "the line keeps its height")
+        self.assertEqual(e["creditTop"], e["wasCreditTop"], "nothing under it moves")
+        self.assertEqual(e["hint"], "Enter to save · Esc to cancel")
+        self.assertEqual(e["label"], "Usage credits left, in dollars")
+        self.assertEqual(e["font"], e["aFont"], "the same type as the amount")
+
+    def test_a_push_leaves_the_field_alone(self):
+        self.assertTrue(self.o["duringPush"]["stillOpen"])
+        self.assertIn("about $181.00 left", self.o["duringPush"]["credit"], "the other line still follows")
+
+    def test_typed_grouped_and_saved(self):
+        self.assertEqual(self.o["grouped"], "1,234")
+        self.assertEqual(self.o["typed"], "1,234.5", "the comma key types the point, once")
+        s = self.o["saved"]
+        self.assertFalse(s["open"])
+        self.assertEqual(s["calls"], [["set_balance", ["extra", "amount", "1234.5"]]])
+        self.assertTrue(s["text"].startswith("Usage credits: about $1,234.50 left · $7.47 of this month's $40 limit left"))
+        self.assertEqual(s["focus"], "amount", "the keyboard back on the amount")
+
+    def test_esc_puts_it_back(self):
+        m = self.o["monthEdit"]
+        self.assertEqual((m["value"], m["label"]), ("7.47", "Left of this month's spend limit, in dollars"))
+        self.assertEqual(m["others"], ["Usage credits: about $", "1,234.50", " left · ", "$"],
+                         "what follows the field gives way to the hint")
+        c = self.o["cancelled"]
+        self.assertFalse(c["open"])
+        self.assertIn("$7.47 of this month's", c["text"])
+        self.assertEqual(c["calls"], 1, "nothing more saved")
+        self.assertTrue(c["sectionOpen"], "Esc in the field touches nothing else")
+
+    def test_empty_is_refused(self):
+        r = self.o["refused"]
+        self.assertTrue(r["open"] and r["bad"])
+        self.assertEqual(r["hint"], "Type the amount the page shows.")
+        self.assertEqual(r["calls"], 1)
 
     def test_leaves_fading_then_hidden_and_comes_back(self):
         self.assertIn("going", self.o["leaving"]["cls"])
@@ -498,7 +756,7 @@ class TopDock(Page, unittest.TestCase):
         self.assertEqual(s["pos"], "fixed")
         self.assertEqual(s["box"][2], 360)
         self.assertTrue(s["spendh"].endswith("px") and s["spendh"] != "0px", "a message floats under it")
-        rects = [r for c in self.o["calls"] if c[0] == "region" for r in c[1][0]]
+        rects = [r for c in self.o["regions"] for r in c[1][0]]
         self.assertIn(s["box"], [r[:4] for r in rects], "in the window's region, so it can be seen and clicked")
 
 
