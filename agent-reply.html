@@ -311,7 +311,7 @@ body.sizing { user-select: none; }
 a.lnk { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(27, 77, 245, .4); cursor: pointer; }
 a.lnk:hover { text-decoration-color: var(--blue); }
 a.lnk code { color: var(--blue); }
-.lnote { margin-left: 6px; font-size: 12px; color: #92400e; }  /* a link that could not open: "File not found" */
+.lnote { margin-left: 6px; font-size: 12px; color: #92400e; }  /* a link that could not open: "File not found: <path>" */
 .para.li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
 .para.li > .n { color: var(--muted); font-variant-numeric: tabular-nums; }
 #replies .para:hover { background: rgba(27, 77, 245, .04); }  /* with its tooltip, the hint that a click answers it */
@@ -1296,11 +1296,12 @@ function linkPaths() {
     settle();
   }, () => want.forEach(p => pathSeen.delete(p)));
 }
-// a click on a link (in a reply, or the folder in the head): agent-panel.pyw opens it, never the page itself
+// a click on a link (in a reply, or the folder in the head): agent-panel.pyw opens it, never the page itself; the
+// session shown goes with it, so a path relative to its folder (or a Linux one, for a session in WSL) is found there
 function openLink(a) {
   tipHide();
   document.querySelectorAll(".lnote").forEach(n => n.remove());
-  Promise.resolve(api().link(a.dataset.url)).then(r => { if (r && r.note && a.isConnected) linkNote(a, r.note); }, () => {});
+  Promise.resolve(api().link(a.dataset.url, S ? S.sid : null)).then(r => { if (r && r.note && a.isConnected) linkNote(a, r.note); }, () => {});
 }
 // a link that could not open: one short line at it ("File not found"), gone after LINK_NOTE_MS or at the next click
 const LINK_NOTE_MS = 4000;

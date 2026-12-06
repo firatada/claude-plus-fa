@@ -387,7 +387,7 @@ class ReplyLink(unittest.TestCase):
         self.assertEqual(link("file:///%s:/My%%20Drive/x" % letter), {"note": "Google Drive is not running"})
         gone = tempfile.mkdtemp(prefix="claude-plus-test-away-")
         shutil.rmtree(gone)
-        self.assertEqual(link(gone), {"note": mod.LINK_MISSING})
+        self.assertEqual(link(gone), {"note": "%s: %s" % (mod.LINK_MISSING, gone)})  # "missing" stays here
 
 
 class Page(unittest.TestCase):

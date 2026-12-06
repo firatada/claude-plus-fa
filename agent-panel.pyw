@@ -5578,14 +5578,18 @@ class ReplyApi:
     def close(self):
         self._p.events.put("reply-close")  # its x: the reply window alone closes; the panel's button opens it again
 
-    def link(self, url):
+    def link(self, url, sid=None):
         # a link in a reply: a web address in the default browser, a file or folder with Windows' handler for it;
-        # {ok} or {note} (agent-reply.py open_link: "File not found" and the like, shown at the link)
+        # {ok} or {note} (agent-reply.py open_link: "File not found: <path>" and the like, shown at the link).
+        # sid: the session shown, whose folder a relative or Linux path is found in (where_of(): a WSL session's
+        # \\wsl.localhost\<distro>\...)
         m = self._p.reply_mod
         try:
-            r = m.open_link(str(url)) if m else {"note": "Links cannot open here"}
-            if m and r.get("note") == m.LINK_MISSING:  # on a drive or in a cloud folder not there now: say which
-                away = away_cause(m.link_path(str(url)))
+            s = next((x for x in list(self._p.sessions or []) if x.get("id") == sid), None) if sid else None
+            r = m.open_link(str(url), where_of(s) if s else None) if m else {"note": "Links cannot open here"}
+            gone = r.pop("missing", None)
+            if gone:  # on a drive or in a cloud folder not there now: say which
+                away = away_cause(gone)
                 r = {"note": away["why"]} if away else r
             return r
         except Exception:

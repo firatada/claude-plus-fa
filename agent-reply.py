@@ -14,7 +14,7 @@
 # of its own); every one since the prompt is kept, in order. A prompt the user types starts the list afresh.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
-import ctypes, datetime, json, os, re, subprocess, threading, time, urllib.parse
+import ctypes, datetime, json, ntpath, os, re, subprocess, threading, time, urllib.parse
 
 TAIL = 4 * 1048576     # bytes read from a transcript's end at the first read; MORE when no prompt is in them
 MORE = 32 * 1048576
@@ -1278,14 +1278,24 @@ def open_settings(uri, app=None):
 # so its links open here instead (ReplyApi.link): a web address in the default browser, a file or folder with
 # Windows' own handler for it (os.startfile), never inside the WebView. A Windows path Claude wrote as text or inline
 # code is a link only when it exists, checked here (existing_paths), never guessed by the page.
-LINK_MISSING = "File not found"
+# A path relative to the session's folder (plan/x.md, ./x.md, x.md#heading) or a Linux one (/home/..., file:///home/...)
+# is found from the folder the panel hands (where_of(): \\wsl.localhost\<distro>\... for a session inside WSL).
+LINK_MISSING = "File not found"            # + ": <the path looked for>"
 LINK_FAILED = "Could not open this"
 LINK_UNKNOWN = "Only web and file links open here"
-# a file of these kinds is shown selected in File Explorer instead of being run: a click on a reply's text never
-# starts a program or a script
+LINK_PROGRAM = "Programs and scripts do not open from a link"
+LINK_OUTSIDE = "This path leads out of the session's folder, so it does not open"
+LINK_LINUX = "A Linux path, and this session does not run in WSL"
+LINK_ANCHOR = "This link points at a heading, not a file"
+LINK_NO_FOLDER = "The session's folder is not known, so this path cannot open"
+# a file of these kinds never opens from a link (a note says so): a click on a reply's text never starts a program
+# or a script
 RUN_EXT = {".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
            ".msi", ".msp", ".scr", ".pif", ".lnk", ".url", ".reg", ".py", ".pyw", ".jar", ".cpl", ".appref-ms"}
 WIN_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/][^\\/\s]+)")  # C:\ or C:/, or \\host\share
+WSL_ROOT = re.compile(r"\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+", re.I)  # a distro's root, written the Windows way
+SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+-]*:(?!\d)")  # mailto:, vscode:...; not README.md:12, not C:\
+LINE_AT = re.compile(r":\d+(?::\d+)?$")  # a file's line (and column) Claude writes after it: a.py:42
 PATHS_MAX = 200        # paths checked in one call
 
 
@@ -1319,9 +1329,57 @@ def existing_paths(paths):
     return out
 
 
-def reveal(path):
-    """File Explorer with the file selected (a program or script is shown, not run)."""
-    subprocess.Popen(["explorer.exe", "/select,", path])
+def under_folder(path, folder):
+    """Whether a normalised Windows path is the folder or under it (compared as Windows compares names)."""
+    p, f = ntpath.normcase(path), ntpath.normcase(folder).rstrip("\\")
+    return p == f or p.startswith(f + "\\")
+
+
+def link_target(url, base=None):
+    r"""What a link in a reply names: ("web", url), ("path", the Windows path) or ("note", why it does not open).
+    base: the session's folder written the Windows way (where_of()). A Windows path or file:// URL is taken as
+    written; a relative one (plan/x.md, ./x.md#heading, x.md%20y) is found in base; a Linux one (/home/a/x.md,
+    file:///home/a/x.md) in base's WSL distro (\\wsl.localhost\<distro>\home\a\x.md). A URL's #heading and ?query
+    are left out. A path with .. may not lead out of base, nor may a relative one."""
+    u = str(url or "").strip()
+    if re.match(r"https?://", u, re.I):
+        return "web", u
+    if u.startswith("#"):
+        return "note", LINK_ANCHOR
+    url_form = u[:7].lower() == "file://"
+    if url_form:
+        u = u.split("#", 1)[0].split("?", 1)[0]  # a literal # or ? in a name is %23 or %3F
+    p, rel, posix = link_path(u), False, None
+    if p is None:
+        if url_form:
+            rest = u[7:]
+            rest = rest[9:] if rest[:9].lower() == "localhost" else rest
+            if not rest.startswith("/"):
+                return "note", LINK_UNKNOWN
+            posix = urllib.parse.unquote(rest)
+        elif SCHEME.match(u):
+            return "note", LINK_UNKNOWN  # mailto:, javascript:, an app's own scheme
+        else:
+            plain = urllib.parse.unquote(u.split("#", 1)[0].split("?", 1)[0])  # a markdown link's own form
+            if not plain:
+                return "note", LINK_ANCHOR
+            posix, rel = (plain, False) if plain.startswith("/") else (None, True)
+        if "\0" in (posix or "") or "\0" in u:
+            return "note", LINK_UNKNOWN
+        if posix is not None:
+            root = WSL_ROOT.match(base or "")
+            if not root:
+                return "note", LINK_LINUX
+            p = root.group(0) + posix.replace("/", "\\")
+        else:
+            if not base:
+                return "note", LINK_NO_FOLDER
+            p = base.rstrip("\\/") + "\\" + plain.replace("/", "\\").lstrip("\\")
+    up = ".." in re.split(r"[\\/]", p)
+    p = ntpath.normpath(p)
+    if (rel or up) and not (base and under_folder(p, ntpath.normpath(base))):
+        return "note", LINK_OUTSIDE
+    return "path", p
 
 
 def let_front():
@@ -1329,26 +1387,27 @@ def let_front():
     ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)
 
 
-def open_link(url, startfile=None, show=reveal, front=let_front):
+def open_link(url, base=None, startfile=None, front=let_front):
     """A click on a link in a reply: {"ok": True} when it was handed on, or {"note": ...}, the short line the page
-    shows at the link (LINK_MISSING when the file or folder is not there)."""
+    shows at the link; a file or folder not there adds "missing", the path looked for (the panel asks whether its
+    drive or cloud folder is away). base: the session's folder (link_target()). A program or script never opens."""
     startfile = startfile or os.startfile
-    u = str(url or "").strip()
     try:
-        if re.match(r"https?://", u, re.I):
+        kind, x = link_target(url, base)
+        if kind == "note":
+            return {"note": x}
+        if kind == "web":
             front()
-            startfile(u)
+            startfile(x)
             return {"ok": True}
-        p = link_path(u)
-        if not p:
-            return {"note": LINK_UNKNOWN}
-        if not os.path.exists(p):
-            return {"note": LINK_MISSING}
+        # Claude writes a heading or a line after a Windows path too: C:\a\x.md#plan, src\a.py:42
+        found = next((q for q in (x, x.split("#", 1)[0], LINE_AT.sub("", x)) if q and os.path.exists(q)), None)
+        if not found:
+            return {"note": "%s: %s" % (LINK_MISSING, x), "missing": x}
+        if os.path.isfile(found) and os.path.splitext(found)[1].lower() in RUN_EXT:
+            return {"note": LINK_PROGRAM}
         front()
-        if os.path.isfile(p) and os.path.splitext(p)[1].lower() in RUN_EXT:
-            show(p)
-        else:
-            startfile(p)
+        startfile(found)
         return {"ok": True}
     except (OSError, ValueError):
         return {"note": LINK_FAILED}

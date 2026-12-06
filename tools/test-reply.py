@@ -2050,8 +2050,8 @@ class SendFront(unittest.TestCase):
 
 
 class Links(unittest.TestCase):
-    """open_link(), link_path(), existing_paths(): what a click on a link in a reply opens. Nothing is opened: the
-    open call, File Explorer and the foreground grant are stand-ins; the files are made up in a temporary folder."""
+    """open_link(), link_target(), link_path(), existing_paths(): what a click on a link in a reply opens. Nothing is
+    opened: the open call and the foreground grant are stand-ins; the files are made up in a temporary folder."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
@@ -2069,8 +2069,8 @@ class Links(unittest.TestCase):
     def url(self, path):
         return "file:///" + path.replace("\\", "/").replace(" ", "%20")
 
-    def go(self, url):
-        return ar.open_link(url, startfile=self.opened.append, show=self.shown.append, front=lambda: None)
+    def go(self, url, base=None):
+        return ar.open_link(url, base, startfile=self.opened.append, front=lambda: None)
 
     def test_decoding(self):
         self.assertEqual(ar.link_path("file:///C:/Users/x/a%20b/shot%231.png"), "C:\\Users\\x\\a b\\shot#1.png")
@@ -2094,9 +2094,12 @@ class Links(unittest.TestCase):
                          [os.path.normcase(self.shot), os.path.normcase(self.sub), os.path.normcase(self.shot)])
         self.assertEqual(self.shown, [])
 
-    def test_a_missing_file_is_a_note_and_opens_nothing(self):
-        self.assertEqual(self.go(self.url(os.path.join(self.sub, "gone.png"))), {"note": "File not found"})
-        self.assertEqual(self.go(os.path.join(self.dir, "nope", "x.txt")), {"note": "File not found"})
+    def test_a_missing_file_is_a_note_naming_it_and_opens_nothing(self):
+        gone = os.path.join(self.sub, "gone.png")
+        self.assertEqual(self.go(self.url(gone)), {"note": "File not found: " + gone, "missing": gone})
+        nope = os.path.join(self.dir, "nope", "x.txt")
+        self.assertEqual(self.go(nope)["note"], "File not found: " + nope)
+        self.assertEqual(self.go("plan/m9.md#steps", self.dir)["note"], "File not found: " + os.path.join(self.dir, "plan", "m9.md"))
         self.assertEqual(self.opened, [])
 
     def test_the_heads_folder_as_shown_opens_in_explorer(self):
@@ -2107,19 +2110,71 @@ class Links(unittest.TestCase):
         self.assertEqual(self.go(odd + "\\"), {"ok": True})
         self.assertEqual([os.path.normcase(p.rstrip("\\")) for p in self.opened], [os.path.normcase(odd)] * 2)
         self.assertEqual(self.shown, [])
-        self.assertEqual(self.go(os.path.join(self.dir, "moved away")), {"note": "File not found"})
+        self.assertEqual(self.go(os.path.join(self.dir, "moved away"))["note"], "File not found: " + os.path.join(self.dir, "moved away"))
         self.assertEqual(len(self.opened), 2)
         self.assertEqual(ar.link_path(r"\\wsl.localhost\Ubuntu\home\x"), r"\\wsl.localhost\Ubuntu\home\x")
 
-    def test_a_program_or_script_is_shown_in_explorer_not_run(self):
-        self.assertEqual(self.go(self.url(self.tool)), {"ok": True})
+    def test_a_program_or_script_is_a_note_and_never_opened(self):
+        for name in ("run.cmd", "go.exe", "x.bat", "s.ps1", "app.js", "s.vbs", "a.lnk", "t.py"):
+            open(os.path.join(self.sub, name), "w").close()
+            self.assertEqual(self.go(self.url(os.path.join(self.sub, name))), {"note": ar.LINK_PROGRAM}, name)
+            self.assertEqual(self.go("a b/" + name, self.dir), {"note": ar.LINK_PROGRAM}, name)
         self.assertEqual(self.opened, [])
-        self.assertEqual([os.path.normcase(p) for p in self.shown], [os.path.normcase(self.tool)])
 
     def test_anything_else_is_a_note(self):
-        self.assertEqual(self.go("./memory.md"), {"note": ar.LINK_UNKNOWN})
-        self.assertEqual(self.go("javascript:alert(1)"), {"note": ar.LINK_UNKNOWN})
+        self.assertEqual(self.go("./memory.md"), {"note": ar.LINK_NO_FOLDER})  # no session folder known
+        for other in ("javascript:alert(1)", "mailto:a@b.c", "vscode://file/x", "slack:open"):
+            self.assertEqual(self.go(other, self.dir), {"note": ar.LINK_UNKNOWN}, other)
+        self.assertEqual(self.go("#step-4", self.dir), {"note": ar.LINK_ANCHOR})
         self.assertEqual(self.opened, [])
+
+    def test_a_relative_path_opens_in_the_sessions_folder(self):
+        plan = os.path.join(self.dir, "plan")
+        os.makedirs(plan)
+        md = os.path.join(plan, "step 3 plan.md")
+        open(md, "w").close()
+        for link in ("plan/step%203%20plan.md", "./plan/step 3 plan.md", "plan\\step 3 plan.md",
+                     "plan/step%203%20plan.md#step-4", "plan/step%203%20plan.md?x=1",
+                     "plan/./sub/../step%203%20plan.md"):
+            self.assertEqual(self.go(link, self.dir), {"ok": True}, link)
+        self.assertEqual(self.go("plan", self.dir), {"ok": True})  # a folder opens the folder
+        self.assertEqual(self.go("plan/", self.dir + "\\"), {"ok": True})
+        self.assertEqual([os.path.normcase(p) for p in self.opened], [os.path.normcase(md)] * 6 + [os.path.normcase(plan)] * 2)
+
+    def test_a_line_or_heading_after_a_path_still_opens_the_file(self):
+        open(os.path.join(self.dir, "README.md"), "w").close()
+        self.assertEqual(self.go("README.md:12", self.dir), {"ok": True})
+        self.assertEqual(self.go(os.path.join(self.dir, "README.md") + "#usage"), {"ok": True})
+        self.assertEqual(self.go(self.url(self.shot) + "#x"), {"ok": True})
+        self.assertEqual(len(self.opened), 3)
+
+    def test_a_path_leading_out_of_the_folder_is_refused(self):
+        inner = os.path.join(self.dir, "proj")
+        os.makedirs(inner)
+        for link in ("../a b/shot%201.png", "plan/../../a b", "..\\a b", self.shot.replace("a b", "proj\\..\\..\\x\\..\\a b")):
+            self.assertEqual(self.go(link, inner), {"note": ar.LINK_OUTSIDE}, link)
+        self.assertEqual(self.go(os.path.join(inner, "..", "a b")), {"note": ar.LINK_OUTSIDE})  # no folder known
+        # an absolute path written whole, without .., is the reply's own: it opens where it is
+        self.assertEqual(self.go(self.shot, inner), {"ok": True})
+        self.assertEqual(self.go(os.path.join(inner, "..", "proj"), inner), {"ok": True})  # .. that stays inside
+        self.assertEqual(len(self.opened), 2)
+
+    def test_a_linux_path_maps_into_the_sessions_wsl_distro(self):
+        base = r"\\wsl.localhost\FakeDistro\home\user\project"
+        t = ar.link_target
+        self.assertEqual(t("plan/step-3.md", base), ("path", base + r"\plan\step-3.md"))
+        self.assertEqual(t("/home/user/project/plan/step-4.md#approvals", base),
+                         ("path", r"\\wsl.localhost\FakeDistro\home\user\project\plan\step-4.md"))
+        self.assertEqual(t("file:///home/user/notes%20x.md", base), ("path", r"\\wsl.localhost\FakeDistro\home\user\notes x.md"))
+        self.assertEqual(t("file://localhost/etc/hosts", base), ("path", r"\\wsl.localhost\FakeDistro\etc\hosts"))
+        self.assertEqual(t("/mnt/c/Users/x.md", r"\\wsl$\Other\srv"), ("path", r"\\wsl$\Other\mnt\c\Users\x.md"))
+        self.assertEqual(t("../../../../etc/passwd", base), ("note", ar.LINK_OUTSIDE))
+        self.assertEqual(t("/home/user/project/../../../etc/passwd", base), ("note", ar.LINK_OUTSIDE))
+        self.assertEqual(t("/home/user/x.md", r"C:\work"), ("note", ar.LINK_LINUX))  # a Windows session
+        self.assertEqual(t("/home/user/x.md"), ("note", ar.LINK_LINUX))
+        # the file looked for and not found is named, in the Windows form that was tried
+        r = self.go("plan/gone.md", base)
+        self.assertEqual(r["note"], "File not found: " + base + r"\plan\gone.md")
 
     def test_a_failed_open_is_a_note(self):
         def boom(_):
@@ -2213,7 +2268,7 @@ PAGE_STUB = r"""<script>
 window.T = {links: [], asked: [], tabs: [], folds: 0};
 const T_API = {
   paths(ps) { T.asked.push(ps); return Promise.resolve(ps.filter(p => /shot|plain/.test(p))); },
-  link(u) { T.links.push(u); return Promise.resolve(/gone/.test(u) ? {note: "File not found"} : {ok: true}); },
+  link(u, sid) { T.links.push(u); (T.linkSids = T.linkSids || []).push(sid); return Promise.resolve(/gone/.test(u) ? {note: "File not found"} : {ok: true}); },
   tab(sid) { T.tabs.push(sid); return Promise.resolve(null); },
   fold() { T.folds++; return Promise.resolve(null); },
   send(sid, list) { (T.sends = T.sends || []).push([sid, list]); return Promise.resolve({t: "Pasted", err: false}); },
@@ -2228,7 +2283,7 @@ PAGE_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   const R = "See [the shot](file:///C:/x/a%20b/shot.png) or file:///C:/x/a%20b/shot.png.\n\n" +
-    "Path `C:\\x\\a b\\shot.png`, C:\\x\\plain.txt and C:\\x\\missing.txt.\n\n- an item [gone](file:///C:/x/gone.png)\n\n" +
+    "Path `C:\\x\\a b\\shot.png`, C:\\x\\plain.txt and C:\\x\\missing.txt.\n\n- an item [gone](file:///C:/x/gone.png)\n- the plan [Step 4](plan/step-4.md#approvals)\n\n" +
     "| file |\n|---|\n| [cell](file:///C:/x/a%20b/shot.png) |";
   reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "",
     pins: [{id: "p1", label: "pinned", when: "09:00", text: "Pinned [old](file:///C:/x/shot-old.png) and `C:\\x\\plain.txt`"}]});
@@ -2242,6 +2297,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   for (const a of document.querySelectorAll("#replies a.lnk")) a.click();
   await later(50);
   o.opened = T.links.slice();
+  o.sids = T.linkSids.slice();
   o.boxesAfterLinks = boxes();
   o.note = [...document.querySelectorAll("#replies .lnote")].map(n => [n.textContent, n.previousElementSibling.textContent]);
   document.querySelector("#replies .lnote").click();
@@ -2319,7 +2375,8 @@ class Page(unittest.TestCase):
         u = "file:///C:/x/a%20b/shot.png"
         self.assertEqual(self.o["links"], [["the shot", u, ""], [u, u, ""], ["C:\\x\\a b\\shot.png", "C:\\x\\a b\\shot.png", ""],
                                            ["C:\\x\\plain.txt", "C:\\x\\plain.txt", ""],
-                                           ["gone", "file:///C:/x/gone.png", "DIV.li"], ["cell", u, "TD"]])
+                                           ["gone", "file:///C:/x/gone.png", "DIV.li"],
+                                           ["Step 4", "plan/step-4.md#approvals", "DIV.li"], ["cell", u, "TD"]])
         self.assertEqual(self.o["cands"], 0)  # the missing path is plain text again
         self.assertEqual(sorted(self.o["asked"][0]), ["C:\\x\\a b\\shot.png", "C:\\x\\missing.txt", "C:\\x\\plain.txt"])
 
@@ -2328,6 +2385,9 @@ class Page(unittest.TestCase):
         self.assertEqual(self.o["boxesAfterLinks"], 0)
         self.assertEqual(self.o["boxesAfterNote"], 0)
         self.assertEqual(self.o["boxesAfterPara"], 1)  # a click elsewhere in the paragraph still opens its box
+
+    def test_a_click_hands_the_session_shown_so_a_relative_path_is_found_in_its_folder(self):
+        self.assertEqual(self.o["sids"], ["s1"] * len(self.o["links"]))
 
     def test_answer_boxes_have_no_spell_check(self):
         self.assertEqual(self.o["spell"], [[False, "off", "off"]] * 2)  # the paragraph's box and the whole reply's
