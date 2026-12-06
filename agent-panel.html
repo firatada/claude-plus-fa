@@ -86,7 +86,12 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 /* a closed card's hero, asleep, in light grey */
 .av.gone { filter: grayscale(1); opacity: .5; }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
-h1 { font-size: 15px; font-weight: 600; }
+/* the title is a brand word, set apart from the Segoe UI text (asked 2026-12-06: the maintainer found it ugly in Segoe UI): Bahnschrift,
+   a DIN face in every Windows 10 and 11, SemiBold and semi-condensed, so at 16 px it stays as narrow as the old 15 px
+   Segoe UI and the 280 px header still holds a three-digit count and its three buttons; tracked open a little, as a
+   condensed face set as a word wants. Segoe UI where Bahnschrift is missing. */
+h1 { font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif; font-size: 16px; font-weight: 600;
+  font-stretch: semi-condensed; letter-spacing: .3px; line-height: 20px; }
 #count {
   min-width: 22px; height: 18px; padding: 0 7px; border-radius: var(--r-pill); background: var(--surface2);
   color: var(--muted); font-size: 11px; font-weight: 600; display: grid; place-items: center;
