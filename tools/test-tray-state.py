@@ -204,6 +204,18 @@ class Picture(unittest.TestCase):
             self.assertEqual(len({len(r) for g in glyphs for r in g}), 1)  # one width for every glyph
             self.assertEqual(len(set(glyphs)), 11)  # no two glyphs alike
 
+    def test_head_fills_the_icon_at_every_tray_size(self):
+        """The head with its cap fills the square, no margin (asked 2026-12-06): each tray size (16, 20, 24, 28,
+        32 for 100 to 200 %) is the .ico's own, cut from the source, mostly opaque, touching all four edges."""
+        from PIL import Image
+        ico = Image.open(os.path.join(os.path.dirname(HERE), "mascot", "agent-panel.ico"))
+        for n in (16, 20, 24, 28, 32):
+            self.assertIn((n, n), ico.ico.sizes())
+            im = panel_ns({}, size=n)["logo_image"](n)
+            self.assertEqual(im.getchannel("A").point(lambda a: 255 if a > 40 else 0).getbbox(), (0, 0, n, n), n)
+            opaque = sum(1 for p in pixels(im) if p[3] > 200) / float(n * n)
+            self.assertGreater(opaque, 0.85, n)
+
     def test_head_greyed_and_faded_without_a_figure(self):
         ns = panel_ns({})
         awake = ns["tray_image"](ns["tray_key"](True))

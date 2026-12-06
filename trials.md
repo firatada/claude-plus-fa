@@ -1473,3 +1473,13 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - First full run: the 16 px line box (21.6 px) failed `test-dpi.py`'s one-line height of 20; `line-height: 20px` keeps the header's line box as it was. `test-credit.py` failed only because the page's working copy had LF endings (it cuts the block at `\r\n`, as a fresh checkout writes it); passes on CRLF, as on a clean HEAD.
 - Tests: `test-title.py` 2 (new), `test-dpi.py` 32.
 - Mindmap followed: `design.md` § Before a UI change, § A top bar has one vertical centre, § Nothing moves after it is drawn (a system font, no swap; the line box kept); `user-facing-text.md` § Headings are Title Case (unchanged). No rule names one font family for the project (`memory.md` § Field Agents: look says Segoe UI for the panel's text), so only the title changed.
+
+## 2026-12-06 The tray's head cut tighter
+- Asked: the tray icon shows only a tiny head; cut the head and cap tighter so they fill the icon, like the pasted reference (the cap with FA, the face, a bit of hair; no body, no margin), each size crisp from the largest source.
+- Seen first: the real tray at 100 % (a screenshot of the notification area, nothing changed): the 16 px head square with air above the cap and the brim's width at the sides, the face a few pixels.
+- Measured on `idle-4`'s 512 px source: the cap's top at row 148, the brim widest 142 to 375 (rows 244 to 252), the ears 148 to 369, the chin's bottom about 345.
+- Four cuts at 16, 20, 24, 32, 48 px on #202020 and #eeeeee: the old one (rows 142 to 354, 212 px), 150 to 346 (196), 154 to 338 (184), 158 to 330 (172). 172 cut the mouth at 16 px; 184 keeps the cap's FA, the eyes, the mouth and the hair over the ears and reaches every edge: chosen (`ICON_TOP` 154, `ICON_CUT` 338).
+- An unsharp mask on the colour after the one Lanczos pass, at 0, 60 and 120 %: 60 firmed up the 16 and 20 px eyes and FA, 120 rang round the outline; 60 % on 16 to 24 px.
+- 28 px added to the `.ico` (the tray at 175 %, until now the 32 shrunk). `hero-export.py` rewrote only the `.ico` (the strips and `logo.png` came out byte for byte the same).
+- Rendered at 16, 20, 24, 32 px (100, 125, 150, 200 %) on a dark and a light taskbar, working and resting (grey at 55 %): the FA reads at 16 px on both. Looked at, then deleted.
+- Tests: `test-tray-state.py` (the head reaching every edge at 16 to 32 px).
