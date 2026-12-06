@@ -185,8 +185,8 @@ class RightDock(unittest.TestCase):
         self.assertEqual(self.card("work")["dotLabel"][:9], "Working, ")
         self.assertEqual(self.signs("workbg"), ["bgw", "dot"])
         self.assertEqual(self.signs("agent"), ["ox"])  # the dashes in the dot's place
-        self.assertEqual(self.card("agent")["ox"][:24], "Waiting on Codex (starte")
-        self.assertTrue(self.card("agent")["ox"].endswith(". The session started it and waits for its answer."))
+        # the agent by name, no start time (2026-12-06: the ring only for agents that are not Claude)
+        self.assertEqual(self.card("agent")["ox"], "Waiting on Codex. The session started it and waits for its answer.")
         # each mark's tooltip says what it means and what its number counts (asked 2026-12-06)
         self.assertEqual(self.card("workbg")["bgwTip"], "2 background runs still going (subagents or tasks this session started), "
                                                          "the oldest for 1:00. Rest the pointer on the card to see them.")
