@@ -1112,8 +1112,23 @@ HALO_EDGE = 0.10       # the 1 px hairline round each window (black at this opac
 HALO_EVERY = 0.015     # seconds between looks at the three windows' places (watch_halos())
 HALO_CORNERS = {"panel": (1, 1, 0, 0), "strip": (1, 1, 1, 1), "reply": (1, 1, 1, 1)}  # top-left, -right,
                        # bottom-right, bottom-left: the panel's bottom corners stay square
-HALO_RGB = {"panel": (0xF4, 0xF6, 0xFB), "strip": (0xFF, 0xFF, 0xFF), "reply": (0xFF, 0xFF, 0xFF)}  # each page's
-                       # colour at its corners (--bg, --panel): the half-covered corner pixels outside the region
+
+
+def page_bg(path=HTML):
+    """The panel page's background, --bg in agent-panel.html, read from its one definition there: the window's colour
+    before the page has drawn (BG) and the panel Halo's corner pixels (HALO_RGB). White (--panel) only when the page
+    cannot be read, and then there is no page to match."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = re.search(r"--bg:\s*#([0-9a-fA-F]{6})\b", f.read())
+    except OSError:
+        m = None
+    return "#" + (m.group(1).lower() if m else "ffffff")
+
+
+BG = page_bg()
+HALO_RGB = {"panel": tuple(bytes.fromhex(BG[1:])), "strip": (0xFF, 0xFF, 0xFF), "reply": (0xFF, 0xFF, 0xFF)}  # each
+                       # page's colour at its corners (--bg, --panel): the half-covered corner pixels outside the region
 DROP_ROOM = 440        # logical pixels under the strip where its menus, tooltips and the set-aside list may open;
                        # the window region shows only the strip and whatever is open there
 TOP_ZONE = 120         # logical pixels: a drag released this close to the top edge docks the panel there
@@ -1166,8 +1181,6 @@ CLICK_EVERY = 0.02     # seconds between looks at Ctrl and the primary mouse but
 LINKS_LOG = os.path.join(STATE_DIR, "links.log")  # every flash judged while a session window was in front
 CREATE_NEW_CONSOLE = 0x10
 CREATE_NO_WINDOW = 0x08000000
-
-BG = "#f4f6fb"          # Spark page background, shown before the page has drawn; the other tokens are in the html
 
 user32, kernel32, shell32 = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.shell32
 user32.GetWindowLongW.restype = ctypes.c_long

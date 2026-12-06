@@ -177,7 +177,8 @@ class RightDock(Common, unittest.TestCase):
 
     def test_no_pop_shadow_on_the_right_dock(self):
         self.assertFalse(self.o["top"])
-        self.assertEqual(self.o["at"]["ready"]["border"], "rgb(226, 232, 245)")  # --line, the quiet line at rest
+        line = re.search(r"--line:\s*#(\w{6})", open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8").read()).group(1)
+        self.assertEqual(self.o["at"]["ready"]["border"], "rgb(%d, %d, %d)" % tuple(bytes.fromhex(line)))  # --line, the quiet line at rest
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

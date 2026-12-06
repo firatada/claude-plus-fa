@@ -81,8 +81,9 @@
      or Copy made opens as the reply it answered, drawn as replies are, each answer in its blue box under the part it
      is about, read-only (sentView, sentPlace, sentDraw; 2026-12-06). -->
 <style>
+/* the neutral greys and --bg as in agent-panel.html, which says why */
 :root {
-  --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
+  --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189; --violet: #5c3bcd; --blue: #1b4df5; --green: #16a34a; --red: #e11d48; --red-deep: #be123c;
   --hit: #dbe4ff; --ans-bg: #f5f8ff; --r-ctl: 10px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88);
   --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
@@ -243,7 +244,7 @@ body.sizing { user-select: none; }
 .chip .ren { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 10px; }
 .chip .ren svg { width: 11px; height: 11px; fill: var(--blue); flex: none; }
 .chip .ren input { width: 140px; height: 20px; padding: 0 3px; border: 0; border-bottom: 1px solid var(--blue); border-radius: 0;
-  background: #f5f8ff; color: var(--text); font: inherit; outline: none; }
+  background: var(--ans-bg); color: var(--text); font: inherit; outline: none; }
 .chip .ren input::placeholder { color: var(--faint); }
 .chip .ren .clr { width: 20px; height: 20px; padding: 0; justify-content: center; color: var(--faint); }
 .chip .ren .clr:hover { color: var(--text); }

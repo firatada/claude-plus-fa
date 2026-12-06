@@ -34,12 +34,16 @@
      The header (the grip on top) drags the panel between the two docks. -->
 <style>
 :root {
-  --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
+  /* --bg is the page background, defined here once: agent-panel.pyw reads it from this line (page_bg()) for the
+     window's colour before the page draws and its Halo's corner pixels. A neutral grey, claude.ai's surface; white
+     cards and boxes (--panel) stand out on it. --surface2, --line and the thumbs are neutral greys as light as the
+     blue-greys they replaced, so they weigh the same on white; the blue accent tints stay blue */
+  --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189;          /* quiet text, still 4.5:1 on --bg */
   --gone: #8a93a8;           /* the closed dot, 3:1 on white */
   --violet: #5c3bcd;         /* the hero's violet (its sleeping "z"): the outside agent's dashes, 7:1 on white */
   --blue: #1b4df5; --green: #16a34a; --gold: #f5a623; --red: #e11d48; --on-accent: #ffffff;
-  --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --green-breath: #c2ead0; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #d5dcea; --thumb-hover: #b5bdd0;
+  --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --green-breath: #c2ead0; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #dcdcdc; --thumb-hover: #bdbdbd;
   --shadow: 0 10px 30px rgba(10, 26, 64, .08);
   --shadow-pop: 0 10px 30px rgba(10, 26, 64, .16); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
   --glow-green: 0 0 14px 2px rgba(22, 163, 74, .45);   /* the working card's breath at its peak */

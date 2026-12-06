@@ -34,12 +34,19 @@ def take(funcs=(), consts=(), methods=(), **extra):
     if meths:
         keep.append(ast.ClassDef(name="P", bases=[], keywords=[], body=meths, decorator_list=[], type_params=[]))
     ns = dict(extra)
+    ns.setdefault("BG", page_bg_of("agent-panel.html"))  # HALO_RGB is made from it
     exec(compile(ast.fix_missing_locations(ast.Module(body=keep, type_ignores=[])), "agent-panel.pyw", "exec"), ns)
     return ns
 
 
 CONSTS = ("HALO_RADIUS", "HALO_BLUR", "HALO_Y", "HALO_PEAK", "HALO_EDGE", "HALO_CORNERS", "HALO_RGB", "_corners")
 FUNCS = ("corner_cover", "corner_radius", "round_insets", "round_region", "halo_margin", "halo_paint")
+
+
+def page_bg_of(name):
+    """The --bg a page defines, as written there."""
+    with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+        return re.search(r"--bg:\s*(#[0-9a-fA-F]{6})\b", f.read()).group(1).lower()
 
 
 def halo_ns():
@@ -228,6 +235,25 @@ class ShapeWindow(unittest.TestCase):
         self.p.shape = "right"
         self.p.shape_window("panel", 9, 1640, 0, 280, 1040)
         self.assertEqual(self.set, [9])
+
+
+class PageColour(unittest.TestCase):
+    """The page background has one definition, --bg in agent-panel.html: the window's colour before the page draws
+    (BG) and the panel Halo's corner pixels (HALO_RGB) are read from it, never a copy of the value."""
+
+    def test_page_bg_reads_the_pages_token(self):
+        ns = take(("page_bg",), (), re=re, HTML=os.path.join(ROOT, "agent-panel.html"))
+        self.assertEqual(ns["page_bg"](), page_bg_of("agent-panel.html"))
+        self.assertEqual(ns["page_bg"](os.path.join(ROOT, "no-such-page.html")), "#ffffff")
+
+    def test_bg_and_the_panels_halo_follow_it(self):
+        self.assertIn("BG = page_bg()", SRC)
+        bg = page_bg_of("agent-panel.html")
+        self.assertEqual(halo_ns()["HALO_RGB"]["panel"], tuple(bytes.fromhex(bg[1:])))
+        self.assertNotIn(bg[1:].lower(), SRC.lower())  # no copy of the value in the .pyw
+
+    def test_the_reply_window_uses_the_same_page_colour(self):
+        self.assertEqual(page_bg_of("agent-reply.html"), page_bg_of("agent-panel.html"))
 
 
 class Windows(unittest.TestCase):
