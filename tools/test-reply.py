@@ -6802,7 +6802,7 @@ class TableRowsPage(unittest.TestCase):
     def test_a_drag_over_rows_frames_them_and_answers_them_as_a_whole(self):
         r = self.o["rows"]
         self.assertEqual(self.o["during"], ["m1#1.2", "m1#1.3"])  # the rows tinted, not the table
-        self.assertEqual((r["key"], r["isArea"], r["pin"], r["agroup"]), ("m1#1.2-3", True, False, 0))
+        self.assertEqual((r["key"], r["isArea"], r["pin"], r["agroup"]), ("m1#1.2-3", True, True, 0))  # Pin as any area
         self.assertEqual(r["framed"], ["m1#1.2", "own", "m1#1.3", "box"])  # row 2's own box inside the frame
         self.assertTrue(r["last"])
         self.assertEqual(r["copied"], ["| # | Topic | Decision | Effect |\n|---|---|---|---|\n"
@@ -6823,6 +6823,176 @@ class TableRowsPage(unittest.TestCase):
                                          "count": self.o["old"]["count"]})
         self.assertTrue(self.o["old"]["count"].startswith("1 answer"))
         self.assertEqual(self.o["oldSent"], [["m0#1", 6, "Old note on the table"]])
+
+
+# Rows of a table framed as a whole and pinned (asked 2026-12-06: every framed area has a Pin, tables too): Pin in the
+# rows' box; the pin keeps the table's header and separator lines and those rows; its chip shows that table alone,
+# framed, with the rows' answer and a row's own; left empty it stays framed; a drag over the next row grows it and the
+# pin follows; unpinned from its chip it goes back to Latest. The panel is a stub keeping the pins as agent-panel.pyw does.
+ROWS_PIN_REPLY = ("Open points.\n\n| # | Topic | Decision |\n|---|---|---|\n| 8 | Invalid answer | Refer |\n"
+                  "| 9 | Age stop | Decline RC |\n| 10 | Income gap | One call |\n| 11 | Collateral | Kept |\n\nAfter.")
+ROWS_PIN_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const R = %s;
+  const PINS = [];
+  T.pinCalls = [];
+  T_API.pin = (sid, id, text, mode, area, old) => {
+    T.pinCalls.push([sid, id, mode, area, old, text === R]);
+    if (mode === "unpin") PINS.splice(PINS.findIndex(p => p.id === id), 1);
+    else if (mode === "move") { const p = PINS.find(p => p.id === old); p.id = id; }
+    else PINS.push({id, label: "Rows", when: "10:00", text, area: true});
+    return Promise.resolve({pins: PINS.map(p => Object.assign({}, p))});
+  };
+  const st = (answers, replies) => ({sid: "s1", name: "x", replies: replies || [{id: "m1", when: "10:00", text: R}], answers,
+    selections: [], note: "", pins: PINS.map(p => Object.assign({}, p)), quick: ["Uygundur"]});
+  reply.show(st({}));
+  await later(50);
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1,
+     pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, detail: 1}));
+  const drag = async (x0, y0, x1, y1) => {
+    const el = document.getElementById("body");
+    ev(el, "pointerdown", x0, y0); ev(el, "mousedown", x0, y0);
+    for (let k = 1; k <= 5; k++) ev(el, "pointermove", x0 + (x1 - x0) * k / 5, y0 + (y1 - y0) * k / 5);
+    ev(el, "pointerup", x1, y1); ev(el, "mouseup", x1, y1); ev(el, "click", x1, y1);
+    await later(30);
+  };
+  const tr = r => document.querySelector(`#replies tr.row[data-key="m1#1.${r}"]`), Q = r => tr(r).getBoundingClientRect();
+  const framed = () => [...document.querySelectorAll("#replies tr[data-rf]")].map(e => e.dataset.key || (e.querySelector(".area") ? "box" : "own"));
+  const chips = () => [...document.querySelectorAll("#chips .chip")].map(c => [c.classList.contains("area"), c.querySelector(".w").textContent]);
+  const typeIn = (t, v) => { t.value = v; t.dispatchEvent(new Event("input", {bubbles: true})); };
+  const box = k => document.querySelector(`.ansrow.area[data-for="${k}"]`);
+  const o = {};
+  // row 9's own answer first, so the pinned rows hold one
+  tr(2).cells[1].click(); await later(20);
+  typeIn(document.activeElement, "Keep this one."); await later(400);
+  document.activeElement.blur(); await later(20);
+  await drag(Q(2).left + 30, Q(2).top + 4, Q(3).left + 200, Q(3).bottom - 4);
+  const t = document.activeElement, row = t.closest(".ansrow"), pin = row.querySelector(".apin"), q = row.querySelector(".quick button");
+  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tb = t.getBoundingClientRect();
+  o.box = {key: row.dataset.for, pin: pin.textContent, on: pin.classList.contains("on"), tip: pin.dataset.tip,
+    below: row.classList.contains("qbelow"), top: Math.round(pr.top - row.getBoundingClientRect().top), height: Math.round(pr.height) === Math.round(qr.height),
+    sameRow: Math.round(pr.top) === Math.round(qr.top), order: qr.right <= pr.left - 3, under: qr.top >= pr.bottom,
+    inside: pr.right <= tb.right - 5, clearPin: parseFloat(getComputedStyle(t).paddingRight) >= tb.right - pr.left,
+    clear: parseFloat(getComputedStyle(t).paddingRight) >= tb.right - qr.left};
+  o.kept = !ev(pin, "mousedown", pr.left + 4, pr.top + 4);
+  pin.click();
+  await later(30);
+  o.pinned = {call: T.pinCalls[0], chips: chips(), on: row.querySelector(".apin").classList.contains("on"), focus: document.activeElement === t,
+    tip: pin.dataset.tip};
+  t.blur();  // left empty: pinned rows keep their frame
+  await later(30);
+  o.leftEmpty = [framed(), !!box("m1#1.2-3")];
+  box("m1#1.2-3").firstChild.focus();
+  typeIn(box("m1#1.2-3").firstChild, "Both need a test.");
+  await later(400);
+  box("m1#1.2-3").firstChild.blur();
+  await later(30);
+  // the chip: the table alone, its header row and the pinned rows, framed, the answers in place, no whole-reply box
+  showView("m1#1.2-3");
+  await later(50);
+  const table = document.querySelector("#replies div.table");
+  o.view = {rows: [...document.querySelectorAll("#replies tr.row")].map(e => e.dataset.key), head: [...table.querySelectorAll("th")].map(e => e.textContent),
+    blocks: document.querySelectorAll("#replies [data-n]").length, framed: framed(), answer: box("m1#1.2-3").firstChild.value,
+    own: (document.querySelector('.ansrow[data-for="m1#1.2"]') || {firstChild: {}}).firstChild.value,
+    whole: document.getElementById("whole").hidden, count: document.getElementById("count").textContent,
+    on: box("m1#1.2-3").querySelector(".apin").classList.contains("on"), chipOn: document.querySelector("#chips .chip.area").classList.contains("on"),
+    tableTip: table.dataset.tip || "", styled: getComputedStyle(table.querySelector("th")).fontWeight};
+  table.querySelector("th").click();  // the header row: no box (the pin keeps the rows, not the table)
+  await later(30);
+  o.headClick = [!!document.querySelector('.ansrow[data-for="m1#1"]'), document.querySelectorAll("#replies .ansrow").length];
+  document.getElementById("send").click();
+  await later(30);
+  o.sent = T.sends.slice(-1)[0][1].map(a => [a.key, a.text]);
+  // back to Latest: a drag over rows 10 and 11 touches the pinned rows: they grow to 9-11, the pin follows
+  showView(null);
+  await later(50);
+  o.latest = framed();
+  await drag(Q(3).left + 30, Q(3).top + 4, Q(4).left + 200, Q(4).bottom - 4);
+  await later(30);
+  o.moved = {call: T.pinCalls.slice(-1)[0], key: document.activeElement.closest(".ansrow").dataset.for, framed: framed(),
+    answer: document.activeElement.value, pins: PINS.map(p => p.id)};
+  document.activeElement.blur();
+  await later(30);
+  showView("m1#1.2-4");
+  await later(30);
+  o.grown = [...document.querySelectorAll("#replies tr.row")].map(e => e.dataset.key);
+  pinDo("unpin", document.querySelector("#chips .chip.area .x").dataset.unpin);
+  await later(50);
+  o.unpinned = {view: shownReplies().map(r => r.id + (r.area ? "+" : "")), chips: chips(), call: T.pinCalls.slice(-1)[0].slice(1, 3)};
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+""" % json.dumps(ROWS_PIN_REPLY)
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class RowsPinPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(ROWS_PIN_TEST, size="900,800", budget=8000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_the_rows_box_carries_pin_as_an_areas_box_does(self):
+        b = self.o["box"]
+        self.assertEqual((b["key"], b["pin"], b["on"]), ("m1#1.2-3", "Pin", False))
+        self.assertEqual(b["tip"], "Keeps the framed part as a chip under the tabs, after newer prompts and restarts")
+        # the same placing as an area's box: Pin at the top right corner, the quick answers left of it while they fit
+        # beside the placeholder, else on a row of their own under it; the text runs under neither, one height
+        self.assertTrue(b["height"] and b["inside"] and b["clearPin"], b)
+        self.assertLessEqual(b["top"], 8, b)
+        if b["below"]:
+            self.assertTrue(b["under"], b)
+        else:
+            self.assertTrue(b["sameRow"] and b["order"] and b["clear"], b)
+
+    def test_pin_keeps_the_header_and_those_rows_and_the_keyboard(self):
+        p = self.o["pinned"]
+        self.assertTrue(self.o["kept"])
+        self.assertEqual(p["call"][:3], ["s1", "m1#1.2-3", "pin"])
+        self.assertEqual(p["call"][3], "| # | Topic | Decision |\n|---|---|---|\n| 9 | Age stop | Decline RC |\n| 10 | Income gap | One call |")
+        self.assertTrue(p["call"][5])  # the whole reply's text goes with it
+        self.assertEqual(p["chips"], [[False, "Latest"], [True, "10:00"]])
+        self.assertTrue(p["on"] and p["focus"])
+        self.assertEqual(p["tip"], "Unpins the framed part: its chip under the tabs goes")
+
+    def test_pinned_rows_left_empty_keep_their_frame(self):
+        self.assertEqual(self.o["leftEmpty"], [["m1#1.2", "own", "m1#1.3", "box"], True])
+
+    def test_the_chip_shows_the_table_with_those_rows_framed_and_answered(self):
+        v = self.o["view"]
+        self.assertEqual(v["rows"], ["m1#1.2", "m1#1.3"])
+        self.assertEqual(v["head"], ["#", "Topic", "Decision"])
+        self.assertEqual(v["blocks"], 1)
+        self.assertEqual(v["framed"], ["m1#1.2", "own", "m1#1.3", "box"])
+        self.assertEqual((v["answer"], v["own"]), ("Both need a test.", "Keep this one."))
+        self.assertTrue(v["whole"] and v["on"] and v["chipOn"])
+        self.assertTrue(v["count"].startswith("2 answers"), v["count"])
+        self.assertEqual((v["tableTip"], v["styled"]), ("", "600"))  # no hint on the table; still drawn as a table
+        self.assertEqual(self.o["headClick"], [False, 2])
+
+    def test_send_from_the_chip_takes_the_answers_inside(self):
+        self.assertEqual(self.o["sent"], [["m1#1.2", "Keep this one."], ["m1#1.2-3", "Both need a test."]])
+
+    def test_a_drag_touching_pinned_rows_grows_them_and_the_pin_follows(self):
+        m = self.o["moved"]
+        self.assertEqual(self.o["latest"], ["m1#1.2", "own", "m1#1.3", "box"])
+        self.assertEqual(m["key"], "m1#1.2-4")
+        self.assertEqual(m["call"][1:3], ["m1#1.2-4", "move"])
+        self.assertEqual(m["call"][4], "m1#1.2-3")
+        self.assertTrue(m["call"][3].endswith("| 11 | Collateral | Kept |"), m["call"][3])
+        self.assertEqual(m["framed"], ["m1#1.2", "own", "m1#1.3", "m1#1.4", "box"])
+        self.assertEqual((m["answer"], m["pins"]), ("Both need a test.", ["m1#1.2-4"]))
+        self.assertEqual(self.o["grown"], ["m1#1.2", "m1#1.3", "m1#1.4"])
+
+    def test_unpinned_from_its_chip_back_to_latest(self):
+        u = self.o["unpinned"]
+        self.assertEqual((u["view"], u["chips"], u["call"]), (["m1"], [], ["m1#1.2-4", "unpin"]))
 
 
 class TableRowsText(unittest.TestCase):
@@ -6854,6 +7024,33 @@ class TableRowsText(unittest.TestCase):
         self.assertTrue(ar.inside("m1#2.1-2", area))
         self.assertFalse(ar.inside("m1#4.1", area))
         self.assertEqual(ar.stale({"m1#2.3": {"at": 1}, "m1#5.1": {"at": 1}}, 5, {"m1#1-3"}), ["m1#5.1"])
+
+    def test_framed_rows_are_a_pinned_part_holding_their_rows_answers(self):
+        rows = ar.area_of("m1#2.2-4")
+        self.assertEqual(rows, ("m1", 2, 2, 4))
+        self.assertEqual(ar.reply_of("m1#2.2-4"), "m1")
+        self.assertTrue(ar.inside("m1#2.2", rows) and ar.inside("m1#2.4", rows) and ar.inside("m1#2.3-4", rows))
+        self.assertFalse(ar.inside("m1#2.1", rows) or ar.inside("m1#2.5", rows) or ar.inside("m1#2.1-3", rows))
+        self.assertFalse(ar.inside("m1#2", rows) or ar.inside("m1#3.2", rows) or ar.inside("m1#2-2", rows) or ar.inside("m1#whole", rows))
+        gone = {"m1#2.3": {"at": 1}, "m1#2.2-4": {"at": 1}, "m1#2": {"at": 1}, "m1#2.5": {"at": 1}}
+        self.assertEqual(sorted(ar.stale(gone, 5, {"m1#2.2-4"})), ["m1#2", "m1#2.5"])  # the table's own goes
+        self.assertEqual(sorted(ar.stale(gone, None, {"m2"}, "m1#2.2-4")), ["m1#2.2-4", "m1#2.3"])  # unpinned
+
+    def test_framed_rows_chip_words_name_the_first_and_last_rows(self):
+        clip = "| # | Topic |\n|---|---|\n| **9** | a |\n| 10 \"x\" | b |"
+        self.assertEqual(ar.area_label(clip), "Rows \"9\" to \"10 'x'\" of the table")
+        self.assertEqual(ar.area_label("| a | b |\nplain"), "a b")  # no dash row: a line as before
+
+    def test_a_pinned_rows_part_keeps_its_markdown_across_a_restart(self):
+        with tempfile.TemporaryDirectory(prefix="claude-plus-test-") as d:
+            path = os.path.join(d, "pins.json")
+            pins = ar.Pins(path)
+            self.assertEqual(pins.add("s1", "m1#2.2-4", 100, "reply", 1, "| h |\n|---|\n| a |\n| b |"), "added")
+            again = ar.Pins(path).get("s1")
+            self.assertEqual(again[0]["id"], "m1#2.2-4")
+            self.assertEqual(again[0]["area"], "| h |\n|---|\n| a |\n| b |")
+            self.assertTrue(pins.move("s1", "m1#2.2-4", "m1#2.1-4", "| h |\n|---|\n| z |\n| a |\n| b |"))
+            self.assertEqual([(p["id"], p["area"].count("\n")) for p in ar.Pins(path).get("s1")], [("m1#2.1-4", 4)])
 
     def test_the_area_copy_of_rows(self):
         P = panel_methods("seen", "reply_text")

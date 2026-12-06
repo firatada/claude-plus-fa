@@ -290,15 +290,16 @@ body.sizing { user-select: none; }
 .para.h2 { font-size: 15px; }
 .para.quote { border-left: 2px solid var(--line); padding-left: 10px; color: var(--muted); }
 /* a table: one paragraph (one answer box); wider than the window, it scrolls sideways on its own */
-.para.table { overflow-x: auto; padding: 6px 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.para.table table { border-collapse: collapse; font: 400 13px/20px "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-.para.table th, .para.table td { border: 1px solid var(--line); padding: 5px 12px; text-align: left; vertical-align: top; }
-.para.table th { background: var(--surface2); font-weight: 600; }
+div.table { overflow-x: auto; padding: 6px 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+div.table table { border-collapse: collapse; font: 400 13px/20px "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+div.table th, div.table td { border: 1px solid var(--line); padding: 5px 12px; text-align: left; vertical-align: top; }
+div.table th { background: var(--surface2); font-weight: 600; }
+div.table.rowsonly { position: relative; border-radius: 6px; overflow-wrap: anywhere; }  /* pinned rows shown alone: no block, so not .para */
 /* each body row is a block of its own (hover tints the row alone, a click opens its box under it); the header row
    answers the table as a whole, so only hovering it tints the whole table */
 #replies .para.table:not(.inarea):not(.copied):has(tbody:hover) { background: none; }
 /* a row's box: a row of its own under it, one cell as wide as the table; the box adds no width to the table */
-.para.table .boxtr > td { padding: 4px 6px 6px; }
+div.table .boxtr > td { padding: 4px 6px 6px; }
 .boxtr .ansrow, .boxtr .ansrow.area { margin: 0; contain: inline-size; }
 /* rows answered as a whole: one frame on their cells and their boxes' (inset, so nothing moves) */
 :is(#replies, #prompt) tr[data-rf] > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
@@ -1236,11 +1237,11 @@ function draw() {
   const drawn = (r, n) => !r.area || (n >= r.area.a && n <= r.area.b);  // a framed part shown alone: its blocks
   list.innerHTML = reps.map(r => {
     const bs = blocks(r.text), on = pinned.has(r.id);
+    const rows = r.area && r.area.rows, rowIn = j => !rows || (j + 1 >= rows.a && j + 1 <= rows.b);
     bs.forEach((b, n) => {
       if (b.src === undefined || !drawn(r, n)) return;
-      sources[r.id + "#" + n] = b.src;
-      ends[r.id + "#" + n] = b.last;
-      (b.rowSrc || []).forEach((s, j) => { sources[`${r.id}#${n}.${j + 1}`] = s; ends[`${r.id}#${n}.${j + 1}`] = b.rowAt[j]; });
+      if (!rows) { sources[r.id + "#" + n] = b.src; ends[r.id + "#" + n] = b.last; }  // pinned rows: no answer to the whole table
+      (b.rowSrc || []).forEach((s, j) => { if (rowIn(j)) { sources[`${r.id}#${n}.${j + 1}`] = s; ends[`${r.id}#${n}.${j + 1}`] = b.rowAt[j]; } });
     });
     const tip = on ? "Unpins this reply: its chip under the tabs goes" : "Keeps this reply as a chip under the tabs, after newer prompts and restarts";
     // a reply's own Send to Session only beside another reply (asked 2026-12-06): one reply alone has Send All to
@@ -1251,6 +1252,7 @@ function draw() {
   // every block (code blocks and rules too) knows its place in its reply, for the area's Copy (areaMarkdown());
   // the area itself goes: the blocks it touched are not drawn any more
   list.querySelectorAll(".reply").forEach((rep, i) => [...rep.children].filter(el => !el.classList.contains("rtop") && !el.classList.contains("rfoot")).forEach((el, n) => { el.dataset.n = n + (reps[i].area ? reps[i].area.a : 0); }));
+  list.querySelectorAll(".reply").forEach((rep, i) => { if (reps[i].area && reps[i].area.rows) rowsOnly(rep, reps[i].area.rows); });
   areaClear();
   $("empty").hidden = !!reps.length;
   $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
@@ -1261,7 +1263,7 @@ function draw() {
   // the areas answered as a whole: framed, their box open with the answer (one in a reply not shown waits)
   for (const key of Object.keys(answers)) if (areaRange(key)) openAreaBox(key, answers[key].text, false);
   for (const key of Object.keys(answers)) if (rowScope(key)) openRowArea(key, answers[key].text, false);  // rows answered as a whole
-  for (const p of S.pins || []) if (p.area && !answers[p.id]) openAreaBox(p.id, undefined, false);  // pinned: framed, its box open
+  for (const p of S.pins || []) if (p.area && !answers[p.id]) (rowRange(p.id) ? openRowArea : openAreaBox)(p.id, undefined, false);  // pinned: framed, its box open
   wholeSync(reps);
   labelChips();
   mark();
@@ -1399,7 +1401,7 @@ function count() {
   if (answered.length && answered.every(id => isSent(list, id))) parts.push("sent");
   // those not shown: under a pin's chip, or in another exchange of the history list
   // (Latest's own are under its chip while a pin is shown, and in the list's first row while another exchange is)
-  const under = new Set((S && S.pins || []).map(p => p.area ? areaRange(p.id).rid : p.id));
+  const under = new Set((S && S.pins || []).map(p => pinRid(p.id)));
   if (view && S) for (const r of S.replies || []) under.add(r.id);
   const away = all.filter(([k]) => !(k in sources)), chip = away.filter(([k]) => under.has(replyOf(k))).length;
   if (chip) parts.push(`${chip} more under another chip`);
@@ -1542,9 +1544,9 @@ function closeBox(row) {  // only an empty box closes (no text, no picture or fi
 function openRowArea(key, text, animate, files) {
   const g = rowRange(key), rr = g && shownReplies().find(r => r.id === g.rid);
   const rep = rr && [...$("replies").querySelectorAll(".reply")].find(x => x.dataset.id === g.rid);
-  const tb = rep && rep.querySelector(`.para.table[data-n="${g.n}"]`), t0 = blocks(rr ? rr.text : "")[g.n];
-  const trs = tb ? [...tb.querySelectorAll("tr.row")].slice(g.a - 1, g.b) : [];
-  if (!t0 || t0.kind !== "table" || !trs.length || trs.length !== g.b - g.a + 1) return null;
+  const tb = rep && rep.querySelector(`.table[data-n="${g.n}"]`), t0 = blocks(rr ? rr.text : "")[g.n];
+  const trs = tb ? span(g.a, g.b).map(n => tb.querySelector(`tr.row[data-key="${CSS.escape(`${g.rid}#${g.n}.${n}`)}"]`)) : [];
+  if (!t0 || t0.kind !== "table" || !trs.length || trs.some(tr => !tr)) return null;
   sources[key] = t0.rowSrc.slice(g.a - 1, g.b).join("\n");
   ends[key] = t0.rowAt[g.b - 1];
   let row = tb.querySelector(`.ansrow.area[data-for="${CSS.escape(key)}"]`);
@@ -1553,7 +1555,7 @@ function openRowArea(key, text, animate, files) {
     row = document.createElement("div");
     row.className = "ansrow area" + (animate ? " new" : "");
     row.dataset.for = key;
-    row.innerHTML = boxHtml("Your answer to the rows in the frame. Hold Space to speak it.");
+    row.innerHTML = boxHtml("Your answer to the rows in the frame. Hold Space to speak it.") + areaPinHtml(key);
     boxify(row.firstChild);
     const b = boxTr(last, row);
     b.classList.add("rarea", "rfz");
@@ -1568,6 +1570,19 @@ function openRowArea(key, text, animate, files) {
   t.classList.toggle("has", boxFilled(row));
   grow(t);
   return t;
+}
+// Pinned rows shown alone (their chip): the table keeps its header row and those rows; the rest go, and the table is
+// no block of its own here (its header row opens no box: the pin keeps the rows, not the table)
+function rowsOnly(rep, rows) {
+  for (const tb of rep.querySelectorAll(".para.table")) {
+    tb.classList.replace("para", "rowsonly");
+    delete tb.dataset.key;
+    delete tb.dataset.tip;
+    for (const tr of tb.querySelectorAll("tr.row")) {
+      const n = +tr.dataset.key.slice(tr.dataset.key.lastIndexOf(".") + 1);
+      if (n < rows.a || n > rows.b) tr.remove();
+    }
+  }
 }
 // An area's box: its blocks (and the boxes open under them) go into one frame (.agroup), its box last in it. The
 // frame is drawn round them (::before), so no block moves. Answers its box, or null when the reply is not shown.
@@ -2639,11 +2654,15 @@ document.addEventListener("click", e => {
 
 // ---------- pins ----------
 function shownReplies() {  // a pin's reply when its chip is chosen, else the replies since the last prompt
-  const p = view && (S.pins || []).find(p => p.id === view), g = p && p.area && areaRange(p.id);
+  const p = view && (S.pins || []).find(p => p.id === view), g = p && p.area && areaRange(p.id), w = p && p.area && rowScope(p.id) && rowRange(p.id);
   if (g) return [{id: g.rid, when: p.when, text: p.text, area: {a: g.a, b: g.b}}];  // a framed part: its blocks alone
+  // rows framed as a whole: their table alone, its header row and those rows (as the rows' copy builds them)
+  if (w) return [{id: w.rid, when: p.when, text: p.text, area: {a: w.n, b: w.n, rows: {a: w.a, b: w.b}}}];
   if (p) return [{id: p.id, when: p.when, text: p.text}];
   return xview && older && older.id === xview ? older.replies : (S.replies || []);  // a history row's exchange
 }
+// the reply a pin's id names: a framed part's ("<id>#<a>-<b>") or rows' ("<id>#<table>.<a>-<b>") own reply, else the id
+function pinRid(id) { const g = areaRange(id) || rowScope(id) && rowRange(id); return g ? g.rid : id; }
 function pinnedArea(key) { return !!S && (S.pins || []).some(p => p.area && p.id === key); }
 function areaPinHtml(key) {
   const on = pinnedArea(key);
@@ -2906,11 +2925,14 @@ function promptToggle() {
   box.setAttribute("aria-expanded", String(opening));
   promptJob = setTimeout(end, ms + 20);
 }
-function pinDo(mode, id, old) {  // id: a reply's, or a framed part's ("<message id>#<a>-<b>", area: its markdown)
-  if (rowRange(id)) return;  // rows framed as a whole have no Pin: pin a frame round the table
-  const g = areaRange(id), sid = S.sid, r = shownReplies().find(r => r.id === (g ? g.rid : id));
+// id: a reply's, a framed part's ("<message id>#<a>-<b>", area: its markdown) or framed rows' ("<message
+// id>#<table>.<a>-<b>", area: the table's header and separator lines and those rows, as their copy builds them)
+function pinDo(mode, id, old) {
+  const rid = pinRid(id), sid = S.sid, r = shownReplies().find(r => r.id === rid), w = rid !== id && rowRange(id);
+  const clip = w && r ? rowClip(id, w, r.text, {}) : null;
+  const area = rid === id ? "" : w ? (clip ? clip.text : "") : sources[id] || "";
   tipHide();
-  api().pin(sid, id, r ? r.text : "", mode, g ? sources[id] || "" : "", old || "").then(res => {
+  api().pin(sid, id, r ? r.text : "", mode, area, old || "").then(res => {
     if (!res || !S || S.sid !== sid) return;
     if (res.err) { say(res.t, true); return; }
     S.pins = res.pins || [];
@@ -2986,7 +3008,7 @@ document.addEventListener("click", e => {
 function askFull(id, oldest, n) {
   const words = `“${esc(oldest ? oldest.label : "")}”${oldest && oldest.when ? ` (${esc(oldest.when)})` : ""}`;
   $("ask").innerHTML = `<span class="q">A session keeps ${n} pins at most. Unpin the oldest, ${words}, and pin this one?</span>` +
-    `<button type="button" class="b primary" data-swap="${esc(id)}" data-tip="Unpins ${words} and pins this ${areaRange(id) ? "part" : "reply"} in its place">Unpin Oldest and Pin</button>` +
+    `<button type="button" class="b primary" data-swap="${esc(id)}" data-tip="Unpins ${words} and pins this ${pinRid(id) !== id ? "part" : "reply"} in its place">Unpin Oldest and Pin</button>` +
     `<button type="button" class="b" data-cancel data-tip="Keeps the ${n} pins as they are">Cancel</button>`;
   $("ask").hidden = false;
   size();
@@ -3185,7 +3207,8 @@ function areaRows(bs) {
   const hit = el => { const q = el.getBoundingClientRect(), p = bodyPt(q.left, q.top); return p.x < area.x + area.w && p.x + q.width > area.x && p.y < area.y + area.h && p.y + q.height > area.y; };
   const head = bs[0].el.querySelector("thead"), all = [...bs[0].el.querySelectorAll("tr.row")], rows = all.filter(hit);
   if (!rows.length || (head && hit(head))) return null;
-  return {rows, n: bs[0].n, a: all.indexOf(rows[0]) + 1, b: all.indexOf(rows[rows.length - 1]) + 1};
+  const num = tr => +tr.dataset.key.slice(tr.dataset.key.lastIndexOf(".") + 1);  // pinned rows shown alone: not all rows drawn
+  return {rows, n: bs[0].n, a: num(rows[0]), b: num(rows[rows.length - 1])};
 }
 function areaPicks(bs) {  // areaBlocks() as areaMarkdown() takes them
   const picks = [];
@@ -3248,9 +3271,11 @@ function areaEnd() {
   areaClear();
   if (!bs.length) return;  // it touched nothing
   const row = areaSync(bs, rw), frame = row && row.closest(".agroup"), key = row ? row.dataset.for : null;
+  // rows framed as a whole: their frame is on the rows' cells, so "Copied" sits on its top border as on an area's
+  const rf = !frame && row && row.classList.contains("area") && row.closest("table") ? [...row.closest("table").querySelectorAll(`tr[data-rf="${CSS.escape(key)}"]`)] : null;
   const c = key && clipOf(key);  // one reply: what its box answers comes along (an area taken in has one already)
   const text = c ? c.text : areaMarkdown(shownReplies().map(r => r.text), areaPicks(bs));
-  areaCopy(text, c ? c.answers : [], frame ? [frame] : els, key, els);
+  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els);
 }
 // the touched blocks as Claude wrote them, on the clipboard; the keyboard stays where it is. The blocks stay tinted
 // from the release on (areaTint(), no gap after the drag's tint), the tint dropped if the copy fails
@@ -3332,7 +3357,7 @@ function areaSync(bs, rw) {
   $("replies").querySelectorAll(".ansrow.area").forEach(closeBox);  // only an empty one closes
   const rid = bs[0].el.closest(".reply").dataset.id, ns = rw ? [rw.a, rw.b] : bs.map(b => b.n);
   const parse = rw ? rowScope : areaRange, scope = rw ? rid + "#" + rw.n : rid;
-  const pins = rw ? [] : (S.pins || []).filter(p => p.area).map(p => p.id);
+  const pins = (S.pins || []).filter(p => p.area).map(p => p.id);  // areaMerge() reads only those of this scope
   const done = [...new Set(Object.keys(answers).filter(k => parse(k) && filled(answers[k])).concat(pins))];  // a pinned part is kept as an answered one
   const m = areaMerge(done, scope, Math.min(...ns), Math.max(...ns), parse, rw ? rowKey : areaKey);
   const text = m.from.map(k => answers[k] ? String(answers[k].text || "").trim() : "").filter(Boolean).join("\n\n");
@@ -3514,7 +3539,7 @@ function apply() {
       answers[k] = {text, passage: a.passage, files: pathsIn(text)};
     }
     answers = keptAnswers(answers, S.answers || {}, new Set((S.replies || []).concat(S.pins || [], older ? older.replies : [])
-      .map(r => r.area ? areaRange(r.id).rid : r.id).concat(...((S.history || {}).rows || []).map(x => x.replies))));
+      .map(r => r.area ? pinRid(r.id) : r.id).concat(...((S.history || {}).rows || []).map(x => x.replies))));
     draw();
   } else {
     mark();
