@@ -3717,14 +3717,19 @@ def typed_prompt(o):
     return flat(prompt_words(t))
 
 
-PROMPT_FULL = 20000  # characters of a prompt the reply window can open whole (its box shows the first lines)
+# 60,000 since 2026-12-06 (20,000 before): a sent answer quotes Claude's whole reply, and 2 of 300 measured were longer
+PROMPT_FULL = 60000  # characters of a prompt the reply window can open whole (its box shows the first lines)
+PASTE_OPEN = "\ue004"  # before a pasted block in prompt_text(o, marks=True)
+PASTE_SHUT = "\ue005"  # after it
 
 
-def prompt_text(o):
+def prompt_text(o, marks=False):
     """The whole text of a line typed_prompt() takes, for the reply window's prompt box over an older exchange
     (asked 2026-12-06): its lines kept (runs of blank lines as one), pasted blocks unwrapped; a picture is the
     "[Image #N]" Claude Code writes in the text, or "[image]" when the text names none; a document block its title or
-    "[file]" (a file named with @ is already in the text). Cut at PROMPT_FULL with "…"."""
+    "[file]" (a file named with @ is already in the text). Cut at PROMPT_FULL with "…". marks: each pasted block kept
+    between PASTE_OPEN and PASTE_SHUT, so the page tells what was pasted (a Send to Session) from what was typed
+    round it (agent-reply.html sentView())."""
     c = (o.get("attachment") or {}).get("prompt") if o.get("type") == "attachment" else (o.get("message") or {}).get("content")
     parts, pics = [], 0
     for b in [{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else []:
@@ -3736,7 +3741,11 @@ def prompt_text(o):
             pics += 1
         elif b.get("type") == "document":
             parts.append("[%s]" % (b.get("title") or "file"))
-    t = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", (prompt_words("\n".join(parts)) or "").replace("\r\n", "\n"))
+    raw = "\n".join(parts)
+    t = prompt_words(raw) or ""
+    if t and marks:
+        t = PASTED.sub(lambda m: PASTE_OPEN + m.group(2) + PASTE_SHUT, raw.replace("\ufeff", "").strip()).strip()
+    t = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", t.replace("\r\n", "\n"))
     extra = pics - len(re.findall(r"\[Image #\d+\]", t))
     if extra > 0:
         t = (t + "\n" if t else "") + " ".join(["[image]"] * extra)
@@ -8776,7 +8785,8 @@ class Panel:
         with self.hlock:
             h = self.hists.get(s["path"])
             if h is None:
-                h = self.hists[s["path"]] = self.reply_mod.History(s["path"], typed_prompt, prompt_text)
+                h = self.hists[s["path"]] = self.reply_mod.History(s["path"], typed_prompt,
+                                                                    lambda o: prompt_text(o, marks=True))
             try:
                 h.refresh(t.pos)
                 h.older(n + 1, t.pos)
@@ -8796,7 +8806,8 @@ class Panel:
 
     def older_of(self, sid):
         """The exchange the reply window shows in place of Latest (reply_x), {id, replies: [{id, when, text}], prompt:
-        {when, text}} (the prompt whole, prompt_text(), for the box over the replies), its replies noted as handed
+        {when, text}} (the prompt whole, prompt_text() with its pasted blocks marked, for the box over the replies:
+        agent-reply.html shows a sent answer in it as the reply with the answers in place), its replies noted as handed
         (seen()) for Send to Session and Copy; None when it shows Latest or the exchange is not read."""
         if not self.reply_x or self.reply_x[0] != sid:
             return None

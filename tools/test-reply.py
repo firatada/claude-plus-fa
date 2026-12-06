@@ -328,7 +328,7 @@ class HistoryRead(Base):
 
 class PromptText(unittest.TestCase):
     """prompt_text(): an older exchange's prompt whole, for the box over its replies (asked 2026-12-06)."""
-    ns = pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL")
+    ns = pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")
 
     def full(self, content):
         return self.ns["prompt_text"]({"type": "user", "message": {"role": "user", "content": content}})
@@ -347,6 +347,12 @@ class PromptText(unittest.TestCase):
         self.assertEqual(self.full([text("My answers are inside."), img, img]), "My answers are inside.\n[image] [image]")
         self.assertEqual(self.full([text("A report."), {"type": "document", "title": "march.pdf", "source": {}}]),
                          "A report.\n[march.pdf]")
+
+    def test_marks_keep_what_was_pasted_apart_from_what_was_typed(self):
+        o = {"type": "user", "message": {"role": "user", "content":
+             'look:\n<pasted_content id="a1">\nline one\nline two\n</pasted_content id="a1">\n\n then this'}}
+        self.assertEqual(self.ns["prompt_text"](o, True), "look:\nline one\nline two\n\n then this")
+        self.assertEqual(self.ns["prompt_text"](o), "look:\nline one\nline two\n\n then this")  # the box's words
 
     def test_a_queued_prompt_and_the_cut(self):
         q = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": [text("queued\nprompt")]}}
@@ -382,6 +388,180 @@ class PromptText(unittest.TestCase):
             shutil.rmtree(d)
 
 
+def node_page(js):
+    """The page's pure section (from its markdown to its drawing) in node, then js, which prints JSON; its output."""
+    import subprocess
+    with open(os.path.join(ROOT, "agent-reply.html"), encoding="utf-8") as f:
+        page = f.read()
+    keep = [l for l in page.splitlines() if l.startswith(("const esc =", "const CHEV ="))]
+    a, b = page.index("// ---------- Claude's markdown"), page.index("// ---------- drawing ----------")
+    d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+    try:
+        path = os.path.join(d, "sent.js")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(keep) + "\n" + page[a:b] + "\n" + js)
+        r = subprocess.run([shutil.which("node"), path], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+# A reply with every kind of block an answer goes under, and the answers the page would hand the panel for it, by key
+# ("<block>", "<table>.<row>", "<a>-<b>", "<table>.<a>-<b>", "whole"); texts with what mine() changes on the way
+# (a ":N", a line starting with ">", a blank line inside), a picture and a file.
+SENT_A = ("Here is the plan for the release.\n\n## Scope\n\n1. **Pricing:** monthly or yearly?\n2. Ship it on Thursday?\n"
+          "   It depends on QA.\n3. Keep the old export for a month.\n\n| Step | Owner | Due |\n|---|---|---|\n"
+          "| Build | Ada | Mon |\n| Test `:2` cases | Deniz | Tue |\n| Ship | Ada | Thu |\n\n```python\nprint(\"ready\")\n```\n\n"
+          "---\n\n> A note quoted by Claude.\n> Its second line.\n\nShall I start? Say \"go\" or wait.")
+SENT_B = "Second reply.\n\n- one\n- two"
+PIC, DOC = "C:\\x\\shots\\shot one.png", "C:\\x\\notes.txt"
+SENT_A_ANSWERS = [("2", "Monthly. :3 is fine\n> not a quote", []), ("3", "Yes,\n\nif QA passes", []),
+                  ("2-4", "All three are fine.", []), ("5.2", "Deniz is away that week.", []),
+                  ("5.2-3", "Move both a day.", []), ("5", "The table looks right.", []),
+                  ("6", "Use logging, as in \ue000%s\ue001 here." % PIC, [PIC]), ("8", "Agreed.", []),
+                  ("9", "Go.", []), ("whole", "Thanks, see \ue000%s\ue001." % DOC, [DOC])]
+SENT_KEYS_JS = r"""
+const want = %s;
+const out = [];
+for (const [rid, text, list] of want) {
+  const bs = blocks(text);
+  for (const [k, answer] of list) {
+    let line = -1, passage = "";
+    const rr = /^(\d+)\.(\d+)-(\d+)$/.exec(k), r1 = /^(\d+)\.(\d+)$/.exec(k), ar = /^(\d+)-(\d+)$/.exec(k);
+    if (rr) { const t = bs[+rr[1]]; passage = t.rowSrc.slice(rr[2] - 1, +rr[3]).join("\n"); line = t.rowAt[rr[3] - 1]; }
+    else if (r1) { const t = bs[+r1[1]]; passage = t.rowSrc[r1[2] - 1]; line = t.rowAt[r1[2] - 1]; }
+    else if (ar) { passage = areaMarkdown([text], [[0, span(+ar[1], +ar[2])]]); line = bs[+ar[2]].to; }
+    else if (k !== "whole") { passage = bs[+k].src; line = bs[+k].last; }
+    out.push({key: rid + "#" + k, line, passage, text: answer[0], files: answer[1]});
+  }
+}
+console.log(JSON.stringify(out));
+"""
+SENT_VIEW_JS = r"""
+const texts = %s, out = [];
+for (const t of texts) {
+  const v = sentView(t);
+  if (!v) { out.push(null); continue; }
+  out.push(v.parts.map(p => {
+    if (p.kind === "text") return {text: p.text};
+    const pl = sentPlace(p), got = [];
+    for (const [n, as] of Object.entries(pl.own)) for (const a of as) got.push([n, a.text, a.files]);
+    for (const [n, as] of Object.entries(pl.rows)) for (const a of as) got.push([n, a.text, a.files]);
+    for (const g of pl.areas) got.push([g.a + "-" + g.b, g.ans.text, g.ans.files]);
+    for (const g of pl.rowAreas) got.push([g.n + "." + g.a + "-" + g.b, g.ans.text, g.ans.files]);
+    for (const a of pl.whole) got.push(["whole", a.text, a.files]);
+    return {when: p.when, srcs: pl.bs.map(b => b.src === undefined ? b.kind : b.src), got: got.sort(),
+      plain: Object.entries(pl.plain).map(([n, as]) => [n, as.map(a => a.text)]), loose: pl.loose.map(a => (a.lead ? a.lead + " " : "") + a.text)};
+  }));
+}
+out.push(%s.map(t => blocks(t).map(b => b.src === undefined ? b.kind : b.src)));
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class SentView(unittest.TestCase):
+    """An older exchange's prompt that Send to Session (or Copy) pasted, read back by the page's sentView() and
+    sentPlace() (asked 2026-12-06): built with the real send code (the page's keys and lines, the panel's
+    reply_text(), send_pieces() and the paste as Claude Code stores it, prompt_text(marks=True)), parsed back, compared:
+    the reply's blocks as they were, each answer under the block, row, area or rows it answers, as typed."""
+    ns = pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")
+
+    @classmethod
+    def setUpClass(cls):
+        want = [["mA", SENT_A, [[k, [t, f]] for k, t, f in SENT_A_ANSWERS]],
+                ["mB", SENT_B, [["1", ["ok, one", []]], ["whole", ["Both fine.", []]]]]]
+        cls.keys = node_page(SENT_KEYS_JS % json.dumps(want))
+
+    def build(self, answers, split, at=(None, None)):
+        """What the panel pastes (split: Send to Session's pieces) as Claude Code keeps the prompt, then prompt_text()."""
+        P = panel_methods("seen", "reply_text")
+        p = P()
+        p.reply_mod, p.reply_seen = ar, {}
+        p.seen("s1", "mA", SENT_A, at[0])
+        p.seen("s1", "mB", SENT_B, at[1])
+        text = p.reply_text("s1", answers, split=split)
+        if split:  # each picture pasted alone becomes Claude Code's own [Image #N] there; the text pieces are pastes
+            out, pics = [], 0
+            for piece in ar.send_pieces(text):
+                if piece.strip('"') in (PIC,):
+                    pics += 1
+                    out.append("[Image #%d]" % pics)
+                else:
+                    out.append('<pasted_content id="p%d">\n%s\n</pasted_content id="p%d">' % (len(out), piece, len(out)))
+            text = "".join(out)
+        else:
+            text = '<pasted_content id="c1">\n%s\n</pasted_content id="c1">' % text
+        return self.ns["prompt_text"]({"type": "user", "message": {"role": "user", "content": "\n\n" + text + "\n\n Typed after it."}}, True)
+
+    def view(self, *texts):
+        return node_page(SENT_VIEW_JS % (json.dumps(list(texts)), json.dumps([SENT_A, SENT_B])))
+
+    def test_one_reply_sent_every_answer_under_what_it_answers(self):
+        sent = [a for a in self.keys if a["key"].startswith("mA#")]
+        v = self.view(self.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), None)))
+        parts, orig = v[0], v[1]
+        self.assertEqual([list(p) for p in parts], [["when", "srcs", "got", "plain", "loose"], ["text"]])
+        self.assertEqual(parts[1], {"text": "Typed after it."})  # typed round the paste: plain text, never an answer
+        r = parts[0]
+        self.assertEqual(r["srcs"], orig[0])  # the reply's blocks exactly as they were
+        self.assertEqual((r["plain"], r["loose"]), ([], []))
+        got = {k: (t, f) for k, t, f in r["got"]}
+        self.assertEqual(sorted(got), sorted(k for k, _, _ in SENT_A_ANSWERS))
+        self.assertEqual(got["2"], ("Monthly. :3 is fine\n> not a quote", {}))  # mine()'s `:3` and "\>" undone
+        self.assertEqual(got["3"], ("Yes,\n\nif QA passes", {}))
+        self.assertEqual(got["6"], ("Use logging, as in [Image #1] here.", {}))  # pasted alone: Claude Code's own
+        self.assertEqual(got["whole"], ("Thanks, see [File 1].", {"File 1": DOC}))
+        for k in ("2-4", "5.2", "5.2-3", "5", "8", "9"):
+            self.assertEqual(got[k][0], dict((a, b) for a, b, _ in SENT_A_ANSWERS)[k], k)
+
+    def test_copy_names_its_picture_and_file_with_their_paths(self):
+        sent = [a for a in self.keys if a["key"].startswith("mA#")]
+        r = self.view(self.build(sent, split=False))[0][0]
+        got = {k: (t, f) for k, t, f in r["got"]}
+        self.assertEqual(got["6"], ("Use logging, as in [Image 1] here.", {"Image 1": PIC}))
+        # the picture's path alone at the copy's end (for Claude Code to attach it) is no one's words
+        self.assertEqual(got["whole"], ("Thanks, see [File 1].", {"File 1": DOC}))
+        self.assertEqual(r["srcs"], self.view()[0][0])
+
+    def test_two_replies_sent_as_one_each_its_own_answers_the_whole_answer_after_the_newest(self):
+        sent = [a for a in self.keys if a["key"] in ("mA#8", "mB#1", "mB#whole")]
+        v = self.view(self.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), ar.stamp("2026-12-06T10:05:00Z"))))
+        a, b = v[0][0], v[0][1]
+        self.assertEqual((a["when"], b["when"]), (ar.when_of(ar.stamp("2026-12-06T10:00:00Z")), ar.when_of(ar.stamp("2026-12-06T10:05:00Z"))))
+        self.assertEqual((a["srcs"], b["srcs"]), (v[1][0], v[1][1]))
+        self.assertEqual(a["got"], [["8", "Agreed.", {}]])
+        self.assertEqual(b["got"], [["1", "ok, one", {}], ["whole", "Both fine.", {}]])
+
+    def test_a_reply_sent_as_it_is_has_no_answer(self):
+        v = self.view(self.build([{"key": "mB#", "line": -1, "passage": "", "text": ""}], split=True))
+        self.assertEqual((v[0][0]["srcs"], v[0][0]["got"]), (v[1][1], []))
+
+    def test_what_it_cannot_place_stays_as_plain_text(self):
+        sent = ar.format_answered_replies([(SENT_B, "10:05", [(2, "- one", "ok", 0)])])
+        odd = sent.replace("> - two", "a line of my own\n\n> - two") + '\n\nMy answer to row "Nowhere" of the table: lost?'
+        r = self.view(odd)[0][0]
+        self.assertEqual(r["got"], [["1", "ok\n\na line of my own", {}]])  # after an answer: part of it, as it was typed
+        odd = sent.replace(">\n> - one", ">\nstray words\n> - one")
+        r = self.view(odd)[0][0]
+        self.assertEqual(r["plain"], [["0", ["stray words"]]])  # in place, as plain text
+        r = self.view(sent + '\n\nMy answer to row "Nowhere" of the table: lost?')[0][0]
+        self.assertEqual(r["loose"], ['My answer to row "Nowhere" of the table: lost?'])
+
+    def test_a_prompt_in_another_format_stays_plain(self):
+        self.assertEqual(self.view("Run the totals again.", "> a quote\n\nwhat do you think of it?",
+                                   "\ue004pasted log\nline\ue005 what is this?")[:3], [None, None, None])
+
+    def test_an_areas_copy_and_the_older_heading_are_read_too(self):
+        copy = ar.area_copy("- one\n- two", [(1, "- one\n- two", "Both fine.", 2)])  # no heading: quoted from the start
+        old = ar.format_answered_replies([(SENT_B, "10:05", [(2, "- one", "ok", 0)])]).split("\n", 1)[1]
+        v = self.view(copy, 'My answers inside your reply of 10:05 (your reply is quoted with "> "):' + old)
+        self.assertEqual((v[0][0]["when"], v[0][0]["got"]), ("", [["0-1", "Both fine.", {}]]))
+        self.assertEqual((v[1][0]["when"], v[1][0]["got"]), ("10:05", [["1", "ok", {}]]))
+
+
 def history_panel():
     """The panel's history methods on a stand-in panel (taken out of agent-panel.pyw by ast)."""
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
@@ -390,7 +570,7 @@ def history_panel():
     names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen")
     keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
     ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t},
-          "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL")["prompt_text"]}
+          "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")["prompt_text"]}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     import queue
     p = type("P", (), {n: ns[n] for n in names})()
@@ -4371,6 +4551,140 @@ class PromptPage(unittest.TestCase):
         n = self.o["none"]
         self.assertEqual((n["hidden"], n["cut"], n["above"], n["empty"]), (False, True, True, "Claude gave no reply to this prompt."))
         self.assertEqual((self.o["back"]["hidden"], self.o["back"]["open"]), (False, False))
+
+
+SENT_PAGE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const SENT = %s;
+  const OLD = {x2: {replies: [{id: "m2", when: "10:20", text: "Done.\n\nShall I go on?"}], prompt: {when: "10:12", text: SENT}},
+    x1: {replies: [{id: "m1", when: "09:01", text: "Old reply."}], prompt: {when: "09:00", text: "Make the note shorter.\nKeep the dates."}}};
+  T_API.exchange = (sid, id) => Promise.resolve(id ? {older: Object.assign({id}, OLD[id])} : {older: null});
+  const rows = [{id: "x3", when: "10:29", text: "now", latest: true, replies: ["m3"]},
+    {id: "x2", when: "10:12", text: "I read your reply", latest: false, replies: ["m2"]},
+    {id: "x1", when: "09:00", text: "Make the note shorter.", latest: false, replies: ["m1"]}];
+  const state = extra => Object.assign({sid: "s1", name: "gameclub", replies: [{id: "m3", when: "10:30", text: "Latest reply."}],
+    answers: {}, selections: [], note: "", pins: [], history: {rows, more: false}, older: null}, extra || {});
+  reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:30", on: true, full: "gameclub"}],
+    meta: {name: "gameclub", where: "C:\\x", line: "last reply 10:30"}, open: true, hist: true});
+  reply.show(state());
+  await later(80);
+  const P = document.getElementById("prompt"), $$ = q => [...document.querySelectorAll(q)];
+  const vis = el => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().height > 0;
+  const look = () => ({rich: P.classList.contains("rich"), cut: P.classList.contains("cut"), open: P.classList.contains("open"),
+    tip: P.dataset.tip || null, pt: vis(P.querySelector(".pt")), pv: vis(P.querySelector(".pv")),
+    ptText: P.querySelector(".pt") ? P.querySelector(".pt").textContent : null,
+    ptH: P.querySelector(".pt") ? Math.round(P.querySelector(".pt").getBoundingClientRect().height) : 0,
+    bg: getComputedStyle(P).backgroundColor});
+  const o = {};
+  document.querySelector('#hrows .hx[data-x="x2"]').click();
+  await later(80);
+  o.shut = look();
+  o.nat = natural();
+  P.click();
+  await later(300);
+  o.open = look();
+  o.natOpen = natural();
+  const pv = P.querySelector(".pv");
+  o.reply = {n: pv.querySelectorAll(".sreply").length, when: [...pv.querySelectorAll(".sreply .when")].map(e => e.textContent),
+    paras: pv.querySelectorAll(".sreply .para").length, typed: [...pv.querySelectorAll(":scope > .ptx")].map(e => e.textContent)};
+  // each answer in its box, right under what it answers
+  o.boxes = [...pv.querySelectorAll(".ansrow")].map(r => {
+    const tr = r.closest(".boxtr"), prev = tr ? tr.previousElementSibling : r.previousElementSibling;
+    return {text: r.querySelector(".ans").textContent, area: r.classList.contains("area"), framed: !!r.closest(".agroup"),
+      under: tr ? "row " + prev.cells[0].textContent : prev ? (prev.classList.contains("wl") ? "label " + prev.textContent : prev.className) : "",
+      rule: getComputedStyle(r.querySelector(".ans")).borderLeftColor, bg: getComputedStyle(r.querySelector(".ans")).backgroundColor};
+  });
+  o.frames = [...pv.querySelectorAll(".agroup")].map(g => [...g.children].filter(c => c.classList.contains("para")).map(c => c.textContent.slice(0, 14)));
+  o.rowFrame = [...pv.querySelectorAll("tr[data-rf]")].map(t => t.classList.contains("boxtr") ? "box" : t.cells[0].textContent);
+  o.chips = [...pv.querySelectorAll(".ic")].map(c => [c.dataset.label, !!c.querySelector("img")]);
+  // read-only: nothing to type in, no Pin, no send, no quick answers, no block as a target, no answer box in the replies
+  o.ro = {edit: $$("#prompt [contenteditable]").length, pin: $$("#prompt .rpin, #prompt .apin").length,
+    send: $$("#prompt .rsend").length, quick: $$("#prompt .quick").length, keys: $$("#prompt [data-key]").length,
+    tips: $$("#prompt .pv [data-tip]").filter(e => !e.matches("a.lnk, .ic")).length, tabs: $$("#prompt .pv [tabindex]:not([tabindex='-1'])").length,
+    replyBoxes: $$("#replies .ansrow").length};
+  // a click on a paragraph inside shuts it (no box opens); a redraw keeps it open first
+  reply.show(state({older: Object.assign({id: "x2"}, OLD.x2)}));
+  await later(80);
+  o.kept = look();
+  pv.querySelector(".para").click();
+  await later(300);
+  o.shutAgain = Object.assign(look(), {replyBoxes: $$("#replies .ansrow, #prompt .ansrow.new").length, nat: natural()});
+  // never in Copy or a send
+  document.getElementById("send").click();
+  await later(60);
+  o.sent = T.sends.slice(-1)[0][1].map(a => a.key);
+  // a prompt in no such format: plain as before
+  document.querySelector('#hrows .hx[data-x="x1"]').click();
+  await later(80);
+  o.plain = look();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE and shutil.which("node"), "Microsoft Edge or node is not installed")
+class SentPromptPage(unittest.TestCase):
+    """An older exchange whose prompt was a Send to Session (asked 2026-12-06): shut, its first 3 lines as before;
+    opened, the reply it answered drawn as the replies are, each answer in its blue box under what it answers;
+    read-only; a click shuts it; never sent."""
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        SentView.setUpClass()
+        sv = SentView()
+        sent = [a for a in SentView.keys if a["key"].startswith("mA#")]
+        cls.text = sv.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), None))
+        # reduced motion: --dump-dom runs no transition (the ground would stay at its first colour)
+        cls.o = page_run(SENT_PAGE_TEST % json.dumps(cls.text), "820,900", budget=9000, flags=("--force-prefers-reduced-motion",))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_shut_it_is_its_first_three_lines_as_before_and_a_control(self):
+        s = self.o["shut"]
+        self.assertEqual((s["rich"], s["cut"], s["open"], s["pt"], s["pv"], s["ptH"]), (True, True, False, True, False, 51))
+        self.assertTrue(s["ptText"].startswith("I read your reply of ") and "\ue004" not in s["ptText"])
+        self.assertEqual(s["tip"], "Shows the reply you answered, each answer under the part it is about")
+
+    def test_opened_it_is_the_reply_with_every_answer_in_its_box_in_place(self):
+        op, r = self.o["open"], self.o["reply"]
+        self.assertEqual((op["open"], op["pt"], op["pv"], op["tip"], op["bg"]),
+                         (True, False, True, "Shows only the first lines of your prompt", "rgb(255, 255, 255)"))
+        self.assertGreater(self.o["natOpen"], self.o["nat"] + 300)  # the window grows with it
+        self.assertEqual((r["n"], r["when"], r["typed"]), (1, ["Claude's reply of " + ar.when_of(ar.stamp("2026-12-06T10:00:00Z"))], ["Typed after it."]))
+        boxes = {b["text"]: b for b in self.o["boxes"]}
+        self.assertEqual(len(self.o["boxes"]), len(SENT_A_ANSWERS))
+        self.assertEqual(boxes["Monthly. :3 is fine> not a quote"]["under"], "para li")  # its line break is a <br>
+        self.assertTrue(boxes["Monthly. :3 is fine> not a quote"]["framed"])  # inside the area's frame
+        self.assertEqual((boxes["All three are fine."]["area"], boxes["All three are fine."]["framed"]), (True, True))
+        self.assertEqual(boxes["Deniz is away that week."]["under"], "row Test :2 cases")
+        self.assertEqual((boxes["Move both a day."]["area"], boxes["Move both a day."]["under"]), (True, "row Ship"))  # the last of the 2
+        self.assertEqual(boxes["The table looks right."]["under"], "para table")
+        self.assertEqual(boxes["Go."]["under"], "para")
+        self.assertEqual(boxes["Thanks, see ."]["under"], "label Your answer to the whole reply")  # its file a chip
+        for b in self.o["boxes"]:  # the answer's look: blue rule, light blue ground
+            self.assertEqual((b["rule"], b["bg"]), ("rgb(27, 77, 245)", "rgb(245, 248, 255)"), b)
+        self.assertEqual(self.o["frames"], [["1.Pricing: mon", "2.Ship it on T", "3.Keep the old"]])  # marker and text spans
+        self.assertEqual(self.o["rowFrame"], ["Test :2 cases", "box", "Ship", "box"])
+        self.assertEqual(self.o["chips"], [["Image #1", False], ["File 1", False]])
+
+    def test_read_only(self):
+        self.assertEqual(self.o["ro"], {"edit": 0, "pin": 0, "send": 0, "quick": 0, "keys": 0, "tips": 0, "tabs": 0, "replyBoxes": 0})
+
+    def test_a_click_inside_shuts_it_and_a_redraw_keeps_it(self):
+        self.assertEqual((self.o["kept"]["open"], self.o["kept"]["pv"]), (True, True))
+        s = self.o["shutAgain"]
+        self.assertEqual((s["open"], s["pt"], s["pv"], s["replyBoxes"], s["nat"]), (False, True, False, 0, self.o["nat"]))
+
+    def test_never_sent(self):
+        self.assertEqual(self.o["sent"], ["m2#"])
+
+    def test_another_prompt_stays_plain(self):
+        p = self.o["plain"]
+        self.assertEqual((p["rich"], p["cut"], p["pt"], p["ptText"]), (False, False, True, "Make the note shorter.\nKeep the dates."))
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

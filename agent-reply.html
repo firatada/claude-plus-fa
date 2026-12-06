@@ -75,7 +75,9 @@
      choice kept a window narrower than HIST_NARROW starts folded); folded, the strip still lists the exchanges as narrow
      buttons showing their number alone, 1 the Latest (2026-12-06); another session shows its own list. An older
      exchange shows its own prompt over its replies in a quiet box, its first lines cut, opened whole by a click and
-     shut by another; not a reply, so no answer box, never copied or sent (2026-12-06). -->
+     shut by another; not a reply, so no answer box, never copied or sent (2026-12-06). A prompt that Send to Session
+     or Copy made opens as the reply it answered, drawn as replies are, each answer in its blue box under the part it
+     is about, read-only (sentView, sentPlace, sentDraw; 2026-12-06). -->
 <style>
 :root {
   --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
@@ -279,12 +281,12 @@ body[class*="sizing-"] { user-select: none; }
 .para.table .boxtr > td { padding: 4px 6px 6px; }
 .boxtr .ansrow, .boxtr .ansrow.area { margin: 0; contain: inline-size; }
 /* rows answered as a whole: one frame on their cells and their boxes' (inset, so nothing moves) */
-#replies tr[data-rf] > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
+:is(#replies, #prompt) tr[data-rf] > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
   box-shadow: var(--fl), var(--fr), var(--ft), var(--fb); }
-#replies tr[data-rf] > td:first-child { --fl: inset 1.5px 0 rgba(27, 77, 245, .5); }
-#replies tr[data-rf] > td:last-child { --fr: inset -1.5px 0 rgba(27, 77, 245, .5); }
-#replies tr.rf1[data-rf] > td { --ft: inset 0 1.5px rgba(27, 77, 245, .5); }
-#replies tr.rfz[data-rf] > td { --fb: inset 0 -1.5px rgba(27, 77, 245, .5); }
+:is(#replies, #prompt) tr[data-rf] > td:first-child { --fl: inset 1.5px 0 rgba(27, 77, 245, .5); }
+:is(#replies, #prompt) tr[data-rf] > td:last-child { --fr: inset -1.5px 0 rgba(27, 77, 245, .5); }
+:is(#replies, #prompt) tr.rf1[data-rf] > td { --ft: inset 0 1.5px rgba(27, 77, 245, .5); }
+:is(#replies, #prompt) tr.rfz[data-rf] > td { --fb: inset 0 -1.5px rgba(27, 77, 245, .5); }
 .para.pre { font: 400 12px/18px "Cascadia Mono", Consolas, monospace; white-space: pre; overflow-x: auto; }
 a.lnk { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(27, 77, 245, .4); cursor: pointer; }
 a.lnk:hover { text-decoration-color: var(--blue); }
@@ -445,6 +447,23 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #prompt.cut:hover { border-color: var(--blue); }
 #prompt.cut:hover .pl { color: var(--blue); }
 #prompt.cut:active { transform: scale(.99); }
+/* a sent answer opened (asked 2026-12-06): the reply it answers as the replies are drawn, on the replies' white,
+   each answer in its blue box under its part; read-only (no hint, no tint, no Pin or send; a click shuts it) */
+#prompt .pv, #prompt.open.rich .pt { display: none; }
+#prompt.open.rich .pv { display: block; }
+#prompt.rich { transition: border-color .16s ease-out, transform .16s ease-out, background-color .16s ease-out; }
+#prompt.open.rich { background: var(--panel); }
+#prompt.open.rich:active { transform: none; }  /* a tall box would shift under the press */
+.pv { margin-top: 4px; color: var(--text); font: 400 14px/22px "Segoe UI", system-ui, sans-serif; }
+.pv button { pointer-events: none; }  /* a code block's head folds nothing here: the press is the box's */
+.pv .sreply + .sreply { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.pv .ans { cursor: inherit; min-height: 0; }
+.pv .ic { cursor: inherit; }
+.pv .agroup::before { inset: -4px -6px; }  /* inside the box's 10 px padding, never on its border */
+.pv .wl { margin: 8px 0 2px 22px; color: var(--faint); font: 600 11px/16px "Segoe UI", system-ui, sans-serif; }
+.pv .wl + .ansrow { margin-top: 0; }
+.ptx { margin: 4px 0; color: var(--muted); font: 400 12px/17px "Segoe UI", system-ui, sans-serif; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
 #empty[hidden], #miss[hidden] { display: none; }
 /* selections that are not in the reply text */
 #miss { flex: none; padding: 6px 28px 6px var(--edge); border-top: 1px solid var(--line); color: var(--muted);
@@ -1026,6 +1045,157 @@ function oneReply(list, id) {
 function markOlder(list, reps) {
   const newest = reps.length ? reps[reps.length - 1].id : "";
   return list.map(a => a.key.endsWith("#whole") && replyOf(a.key) !== newest ? {...a, older: true} : a);
+}
+
+// ---------- a sent answer read back (asked 2026-12-06; pure, so tools/test-reply.py runs it in node) ----------
+// An older exchange's prompt is often what Send to Session pasted (agent-reply.py answer_block(), together()): a
+// heading line, Claude's reply quoted with "> ", each answer unquoted after the block it answers, led by "My answer
+// to …" naming it. sentView() reads that back, so the prompt's box, opened, shows the reply as this window draws it,
+// each answer in its box under what it answers (sentPlace() finds the block, sentDraw() draws it read-only). text:
+// the prompt as agent-panel.pyw prompt_text(o, marks=True) gives it, each pasted block between PASTE_OPEN and
+// PASTE_SHUT, so what was typed before the first and after the last is plain text. Answers {parts: [{kind: "text",
+// text} | {kind: "reply", when, text, answers: [{kind, line, lead, text, n, name, files}]}]}, or null when nothing
+// pasted is in that format (the box stays plain text, as before). Nothing is dropped: a line it cannot read is a
+// "plain" answer at its place, or a text part.
+const PASTE_OPEN = "\ue004", PASTE_SHUT = "\ue005";  // = agent-panel.pyw
+const SENT = {
+  // HEAD and TOGETHER; before 2026-11-29 "My answers inside your reply of HH:MM (…" or "…:"
+  head: /^(?:I read (?:your reply(?: of (.+?))?|your \d+ replies(?: of .+?)?) and wrote my answers inside (?:it|them)\b|My answers inside your reply(?: of (.+?))?(?: \(|:\s*$))/,
+  plain: /^Your reply(?: of (.+?))?, quoted with "> ":$/,  // PLAIN
+  leads: [  // [kind, the lead]: AREA, ROWS_LEAD, ROW_LEAD, WHOLE_LEAD, ANSWER, ANSWER_BARE
+    ["area", /^My answer to all (\d+) blocks from "([^"]*)" down to here, as a whole:(?: |$)/],
+    ["rows", /^My answer to the (\d+) rows from "([^"]*)" to "([^"]*)" of the table, as a whole:(?: |$)/],
+    ["row", /^My answer to row "([^"]*)" of the table:(?: |$)/],
+    ["whole", /^My answer to your (?:whole reply|\d+ replies)\b.*?, as a whole:(?: |$)/],
+    ["block", /^My answer to "([^"]*)":(?: |$)/],
+    ["block", /^My answer:(?: |$)/]]};
+function sentView(text) {
+  const t = String(text || "").replace(/\r\n/g, "\n"), a = t.indexOf(PASTE_OPEN), b = t.lastIndexOf(PASTE_SHUT);
+  const marks = s => s.replace(/[\ue004\ue005]/g, "");
+  const typed = a < 0 ? ["", ""] : [t.slice(0, a), b > a ? t.slice(b + 1) : ""];
+  const parts = sentParse(marks(a < 0 ? t : b > a ? t.slice(a + 1, b) : t.slice(a + 1)));
+  if (!parts) return null;
+  const words = s => marks(s).trim();
+  return {parts: [...(words(typed[0]) ? [{kind: "text", text: words(typed[0])}] : []), ...parts,
+    ...(words(typed[1]) ? [{kind: "text", text: words(typed[1])}] : [])]};
+}
+function sentParse(src) {
+  const parts = [];
+  let cur = null, ans = null, when = "", found = false;
+  const all = [];
+  const close = () => { if (ans) all.push(ans); ans = null; };
+  const reply = w => (cur = {kind: "reply", when: w, lines: [], answers: [], brk: false}, parts.push(cur), cur);
+  const text = l => { const p = parts[parts.length - 1]; if (p && p.kind === "text") p.text += "\n" + l; else parts.push({kind: "text", text: l}); };
+  const lines = src.split("\n"), first = lines.find(l => l.trim()) || "";
+  // an area's copy (agent-reply.py area_copy()) has no heading: quoted lines from the start, answers inside them
+  found = first.startsWith(">") && lines.some(l => SENT.leads.some(x => x[1].test(l)));
+  for (const raw of lines) {
+    const l = raw.replace(/\s+$/, "");
+    let m;
+    if ((m = SENT.head.exec(l))) { close(); found = true; cur = null; when = m[1] || m[2] || ""; continue; }
+    if ((m = SENT.plain.exec(l))) { close(); found = true; reply(m[1] || ""); continue; }
+    if (found && l.startsWith(">")) {  // a line of the reply
+      close();
+      const r = cur || reply(when);
+      // the blank lines after an answer were left out when it was sent: one keeps the blocks apart again
+      if (r.brk && r.lines.length && r.lines[r.lines.length - 1] !== "") r.lines.push("");
+      r.brk = false;
+      r.lines.push(l.replace(/^> ?/, ""));
+      continue;
+    }
+    const lead = found ? SENT.leads.find(x => x[1].test(l)) : null;
+    if (lead || (found && cur && !ans && l.trim())) {  // an answer, or a line it cannot read, at its place
+      close();
+      const r = cur || reply(when), g = lead ? lead[1].exec(l) : null;
+      ans = {kind: lead ? lead[0] : "plain", line: r.lines.length - 1, lead: g ? g[0].trim() : "", lines: [g ? l.slice(g[0].length) : raw]};
+      if (g && g[1] !== undefined && /^\d+$/.test(g[1]) && (ans.kind === "area" || ans.kind === "rows")) { ans.n = +g[1]; ans.name = g[2]; }
+      else if (g && g[1] !== undefined) ans.name = g[1];
+      r.answers.push(ans);
+      r.brk = true;
+      continue;
+    }
+    if (ans) { ans.lines.push(raw); continue; }
+    if (l.trim()) text(raw);  // before the heading: not part of it
+  }
+  close();
+  if (!found || !parts.some(p => p.kind === "reply")) return null;
+  for (const p of parts) if (p.kind === "reply") { p.text = p.lines.join("\n"); delete p.lines; delete p.brk; }
+  // "[Image 1: <path>]" lines (agent-reply.py with_files()) name an answer's pictures and files; a Copy's last lines,
+  // each picture's path alone (image_tail()), are not anyone's words
+  const NAMED = /^\[((?:Image|File) \d+): (.+)\]$/, named = new Set();
+  for (const a of all) for (const l of a.lines) { const m = NAMED.exec(l.trim()); if (m) named.add(m[2]); }
+  for (const a of all) {
+    a.files = {};
+    const ls = a.lines.filter(l => {
+      const m = NAMED.exec(l.trim());
+      if (m) a.files[m[1]] = m[2];
+      return !m && !named.has(l.trim().replace(/^"(.*)"$/, "$1"));
+    });
+    while (ls.length && !ls[ls.length - 1].trim()) ls.pop();
+    a.text = ls.map(l => l.replace(/^\\(\s*>)/, "$1")).join("\n")  // agent-reply.py mine(): "\>" and `:N` as typed again
+      .replace(/(^|\s)`(:\d+)`(?!\S)/g, "$1$2");
+    delete a.lines;
+  }
+  return parts;
+}
+// a block named as agent-reply.py lead() names it: its first non-blank line (a code block's first line of code), and
+// a table row as first_cell() does: its first cell with text, markdown's marks dropped; both cut at NAME_CUT 60 with
+// "…", double quotes single, a ":N" in backticks
+function nameCut(s) {
+  const cs = Array.from(s);
+  return (cs.length > 60 ? cs.slice(0, 60).join("").trimEnd() + "…" : s).replace(/"/g, "'").replace(/(?<!\S)(:\d+)(?!\S)/g, "`$1`");
+}
+function leadName(src) {
+  const ls = String(src || "").split("\n").map(l => l.trim()).filter(Boolean), f = /^(`{3,}|~{3,})/.exec(ls[0] || "");
+  return nameCut(f && ls.length > 1 && !ls[1].startsWith(f[1]) ? ls[1] : ls[0] || "");
+}
+function firstCell(row) {
+  for (const c of cells(row)) {
+    const w = c.replace(/[`*_~]|\[([^\]]*)\]\([^)]*\)/g, (m, x) => x || "").split(/\s+/).filter(Boolean).join(" ");
+    if (w) return nameCut(w);
+  }
+  return "";
+}
+// where each answer of a reply part goes: own {block: [answers]}, rows {"<table>.<row>": [answers]}, areas [{a, b, ans}]
+// (blocks a to b framed), rowAreas [{n, a, b, ans}] (rows a to b of table n framed), whole [answers] (after the
+// reply), plain {block: [lines it could not read]} and loose [answers whose block is not found] (after the reply, as
+// plain text). A block is found by the line its answer was put after (the block's last line, as answer_block() puts
+// it), else by its name; frames never overlap (a second one over the same blocks is loose).
+function sentPlace(part) {
+  const bs = blocks(part.text), out = {bs, own: {}, rows: {}, areas: [], rowAreas: [], whole: [], plain: {}, loose: []};
+  const add = (o, k, v) => (o[k] = o[k] || []).push(v), taken = [], rowsTaken = [];
+  const named = (b, name) => b.src !== undefined && leadName(b.src) === name;
+  for (const a of part.answers) {
+    if (a.kind === "whole") { out.whole.push(a); continue; }
+    if (a.kind === "plain") {
+      let k = -1;
+      bs.forEach((b, i) => { if (b.from <= a.line) k = i; });
+      if (k < 0) out.loose.push(a); else add(out.plain, k, a);
+      continue;
+    }
+    let j = bs.findIndex(b => (b.last !== undefined ? b.last : b.to) === a.line);
+    if (a.kind === "row" || a.kind === "rows") {
+      const names = j >= 0 && bs[j].kind === "table" ? bs[j].rowSrc.map(firstCell) : [], r = names.indexOf(a.name);
+      if (r < 0) { out.loose.push(a); continue; }
+      if (a.kind === "row") { add(out.rows, j + "." + (r + 1), a); continue; }
+      const g = {n: j, a: r + 1, b: r + a.n, ans: a};
+      if (g.b > names.length || rowsTaken.some(x => x.n === j && g.a <= x.b && x.a <= g.b)) { out.loose.push(a); continue; }
+      rowsTaken.push(g);
+      out.rowAreas.push(g);
+      continue;
+    }
+    if (a.kind === "block") {
+      if (j < 0 && a.name) j = bs.findIndex(b => named(b, a.name));
+      if (j < 0) out.loose.push(a); else add(out.own, j, a);
+      continue;
+    }
+    let s = j < 0 ? -1 : j - a.n + 1;  // an area: its last block, then as many blocks up as it says
+    if (j >= 0 && !(s >= 0 && named(bs[s], a.name))) { for (let k = j; k >= 0; k--) if (named(bs[k], a.name)) { s = k; break; } }
+    if (j < 0 || s < 0 || taken.some(x => s <= x[1] && x[0] <= j)) { out.loose.push(a); continue; }
+    taken.push([s, j]);
+    out.areas.push({a: s, b: j, ans: a});
+  }
+  return out;
 }
 
 // ---------- drawing ----------
@@ -2571,6 +2741,10 @@ function showExchange(id) {
 // the prompt typed, whole as agent-panel.pyw sends it (older.prompt), in a quiet box apart from the replies: no answer
 // box, never in Copy or a send. Its first PROMPT_LINES lines, cut with an ellipsis; when cut, a click anywhere on it
 // opens the whole text and another shuts it (promptOpen: the exchange whose prompt is open, so a redraw keeps it).
+// A sent answer (sentView() read it back) opens as the reply it answers (asked 2026-12-06): the reply's blocks drawn
+// as #replies draws them, each answer in the blue answer box under the part it answers, an area's blocks in their
+// frame, a row's box under its row, the whole reply's answer after it. Read-only: no box to type in, no Pin, no Send
+// to Session, no hint or tint on a block; a click anywhere on it shuts it again (a link still opens).
 const PROMPT_LINES = 3;  // = the -webkit-line-clamp of #prompt .pt
 let promptKey = null, promptOpen = null, promptJob = null;
 function promptOf() {
@@ -2583,27 +2757,96 @@ function promptSync() {
   clearTimeout(promptJob);
   if (promptOpen !== xview) promptOpen = null;
   box.hidden = !p;
-  box.classList.remove("new", "open", "cut");
+  box.classList.remove("new", "open", "cut", "rich");
   if (!p) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="pl"><span>Your prompt${p.when ? " of " + esc(p.when) : ""}</span>${CHEV}</div><div class="pt"></div>`;
-  box.querySelector(".pt").textContent = p.text;
+  box.innerHTML = `<div class="pl"><span>Your prompt${p.when ? " of " + esc(p.when) : ""}</span>${CHEV}</div><div class="pc"><div class="pt"></div><div class="pv"></div></div>`;
+  box.querySelector(".pt").textContent = p.text.replace(/[\ue004\ue005]/g, "");
+  const sent = sentView(p.text);
+  if (sent) { box.classList.add("rich"); sentDraw(box.querySelector(".pv"), sent); }
   box.classList.toggle("open", promptOpen === xview);
   void box.offsetWidth;
   box.classList.add("new");  // it fades in from above, as what appears does
   promptFit();
 }
-// cut or whole at the width it has now; a box that fits whole is no control (no pointer, no tooltip)
+const PIC_SVG = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2.5" width="10" height="9" rx="1.5"/><path d="M2.5 10l3-3 2.5 2.5 1.5-1.5 2 2"/></svg>';
+function roText(a) {  // an answer as its box drew it: its text and line breaks, each picture or file a chip
+  return String(a.text || "").split(/(\[(?:Image|File) #?\d+\])/).map(x => {
+    const m = /^\[(Image|File) (#?)(\d+)\]$/.exec(x);
+    if (!m) return esc(x).replace(/\n/g, "<br>");
+    const img = m[1] === "Image", p = m[2] ? "" : (a.files || {})[m[1] + " " + m[3]] || "";
+    return `<span class="ic${img ? " img" : ""}" data-label="${m[1]} ${m[2]}${m[3]}"${p ? ` data-tip="${esc(p)}"` : ""}>` +
+      (img && p ? `<img src="${esc(fileUrl(p))}" alt="" draggable="false">` : `<span class="fi">${img ? PIC_SVG : FILE_SVG}</span>`) + "</span>";
+  }).join("");
+}
+function roBox(a, area) {
+  const row = document.createElement("div");
+  row.className = "ansrow ro" + (area ? " area" : "");
+  row.innerHTML = `<div class="ans has" role="note" aria-label="Your answer">${roText(a)}</div>`;
+  return row;
+}
+function roPlain(t) { const d = document.createElement("div"); d.className = "ptx"; d.textContent = t; return d; }
+function sentDraw(pv, sent) {
+  pv.innerHTML = "";
+  for (const p of sent.parts) {
+    if (p.kind === "text") { pv.append(roPlain(p.text)); continue; }
+    const pl = sentPlace(p), rep = document.createElement("div");
+    rep.className = "sreply";
+    rep.innerHTML = `<div class="rtop"><span class="when">Claude's reply${p.when ? " of " + esc(p.when) : ""}</span></div>` +
+      pl.bs.map((b, n) => blockHtml(b, "sent#" + n)).join("");
+    const els = [...rep.children].slice(1), end = els.slice();
+    // read-only: no block is a target (no key, no "Click to answer" hint), no button acts or is a Tab stop
+    rep.querySelectorAll("[data-key]").forEach(el => { delete el.dataset.key; delete el.dataset.tip; });
+    rep.querySelectorAll("button").forEach(b => { b.tabIndex = -1; delete b.dataset.tip; });
+    const put = (n, x) => { end[n].after(x); end[n] = x; };
+    for (const [n, as] of Object.entries(pl.own)) for (const a of as) put(+n, roBox(a));
+    for (const [n, as] of Object.entries(pl.plain)) for (const a of as) put(+n, roPlain(a.text));
+    for (const [k, as] of Object.entries(pl.rows)) {  // a row's box in a row of its own under it
+      const [n, r] = k.split(".").map(Number), tr = els[n].querySelectorAll("tr.row")[r - 1];
+      let at = tr;
+      for (const a of as) { const b = boxTr(tr, roBox(a)); at.after(b); at = b; }
+    }
+    for (const g of pl.rowAreas) {  // rows answered as a whole: their frame, their box under the last row's own
+      const trs = [...els[g.n].querySelectorAll("tr.row")].slice(g.a - 1, g.b), last = trs[trs.length - 1];
+      let at = last;
+      while (at.nextElementSibling && at.nextElementSibling.classList.contains("boxtr")) at = at.nextElementSibling;
+      const b = boxTr(last, roBox(g.ans, true));
+      b.classList.add("rarea", "rfz");
+      at.after(b);
+      for (let el = trs[0]; el; el = el.nextElementSibling) { el.dataset.rf = "1"; if (el === b) break; }
+      trs[0].classList.add("rf1");
+    }
+    for (const g of pl.areas) {  // an area: its blocks and the boxes under them in one frame, its own box last
+      const box = document.createElement("div"), stop = end[g.b];
+      box.className = "agroup";
+      els[g.a].before(box);
+      for (let el = box.nextElementSibling; el; ) { const next = el.nextElementSibling; box.append(el); if (el === stop) break; el = next; }
+      box.append(roBox(g.ans, true));
+    }
+    for (const a of pl.whole) {
+      const l = document.createElement("div");
+      l.className = "wl";
+      l.textContent = /replies/.test(a.lead) ? "Your answer to all these replies" : "Your answer to the whole reply";
+      rep.append(l, roBox(a));
+    }
+    for (const a of pl.loose) rep.append(roPlain((a.lead ? a.lead + " " : "") + a.text));
+    pv.append(rep);
+  }
+}
+// cut or whole at the width it has now; a box that fits whole is no control (no pointer, no tooltip); a sent answer
+// is always one (opened, it shows the reply with the answers in place)
 function promptFit() {
-  const box = $("prompt"), t = box.querySelector(".pt");
-  if (box.hidden || !t || !box.offsetParent || t.style.height) return;  // hidden or folded: measured when shown
-  const cut = t.scrollHeight > parseFloat(getComputedStyle(t).lineHeight) * PROMPT_LINES + 1;
+  const box = $("prompt"), t = box.querySelector(".pt"), c = box.querySelector(".pc");
+  if (box.hidden || !t || !box.offsetParent || c.style.height) return;  // hidden or folded: measured when shown
+  const rich = box.classList.contains("rich");
+  const cut = rich || t.scrollHeight > parseFloat(getComputedStyle(t).lineHeight) * PROMPT_LINES + 1;
   if (!cut && promptOpen === xview) { promptOpen = null; box.classList.remove("open"); }
   const open = promptOpen === xview;
   box.classList.toggle("cut", cut);
   if (cut) {
     box.setAttribute("role", "button");
     box.setAttribute("aria-expanded", String(open));
-    box.dataset.tip = open ? "Shows only the first lines of your prompt" : "Shows your whole prompt";
+    box.dataset.tip = open ? "Shows only the first lines of your prompt"
+      : rich ? "Shows the reply you answered, each answer under the part it is about" : "Shows your whole prompt";
   } else {
     box.removeAttribute("role");
     box.removeAttribute("aria-expanded");
@@ -2611,25 +2854,26 @@ function promptFit() {
   }
 }
 function promptToggle() {
-  const box = $("prompt"), t = box.querySelector(".pt"), opening = promptOpen !== xview;
+  const box = $("prompt"), c = box.querySelector(".pc"), opening = promptOpen !== xview;
   clearTimeout(promptJob);
-  t.style.height = "";
-  const from = t.offsetHeight;
+  c.style.height = c.style.overflow = "";
+  const from = c.offsetHeight;
   box.classList.add("open");
-  const full = t.offsetHeight;
+  const full = c.offsetHeight;
   box.classList.remove("open");
-  const shut = t.offsetHeight;
+  const shut = c.offsetHeight;
   promptOpen = opening ? xview : null;
   tipHide();
-  const end = () => { t.style.height = t.style.transition = ""; box.classList.toggle("open", opening); promptFit(); size(); };
+  const end = () => { c.style.height = c.style.transition = c.style.overflow = ""; box.classList.toggle("open", opening); promptFit(); size(); };
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { end(); return; }
   // it grows open from its measured height and shrinks shut, quicker, before the lines are cut again
   box.classList.add("open");
-  t.style.height = from + "px";
-  void t.offsetHeight;
+  c.style.overflow = "hidden";
+  c.style.height = from + "px";
+  void c.offsetHeight;
   const ms = opening ? 160 : 100;
-  t.style.transition = `height ${ms}ms cubic-bezier(0.23, 1, 0.32, 1)`;
-  t.style.height = (opening ? full : shut) + "px";
+  c.style.transition = `height ${ms}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+  c.style.height = (opening ? full : shut) + "px";
   box.setAttribute("aria-expanded", String(opening));
   promptJob = setTimeout(end, ms + 20);
 }
