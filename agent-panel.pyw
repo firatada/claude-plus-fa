@@ -8796,7 +8796,7 @@ class Panel:
     def reply_tabs(self):
         """The open sessions the reply window can show, each read up to now, newest prompt first. Not a headless
         run, nor a session Codex holds (its replies are in Codex, not in this transcript). A transcript is read
-        only while its session is not busy: its replies change when a turn ends."""
+        every pass while its session is not busy, every LIVE_POLL seconds while it works (its text so far shows)."""
         tabs = []
         for s in self.sessions:
             if not s.get("status") or not s.get("pid") or s.get("headless"):
@@ -8807,7 +8807,7 @@ class Panel:
             t = self.reads.get(s["path"])
             if not t:
                 t = self.reads[s["path"]] = self.reply_mod.Transcript(s["path"], typed_prompt)
-            read = s["status"] != "busy" or t.pos is None
+            read = t.due(s["status"] == "busy")  # a busy session's text so far, every few seconds
             if read:
                 try:
                     t.read()
@@ -8875,6 +8875,11 @@ class Panel:
         self.reply_sid = sid
         self.push_reply()
 
+    @staticmethod
+    def live_of(s):
+        """Whether the session's turn is still running (the card's red-to-green dot "work"): its replies are live."""
+        return s["status"] == "busy" and not s.get("waiting")
+
     def head_state(self):
         """The reply window's head: a tab per open session, the shown one marked, and the line naming it; None when no
         session is open."""
@@ -8882,7 +8887,8 @@ class Panel:
             return None
         tabs, meta = [], None
         for x in self.tabs:
-            s, reps = x["s"], x["t"].replies()
+            s = x["s"]
+            reps = x["t"].replies(self.live_of(s))
             name = s.get("name") or s.get("title") or "Claude Code"
             dot = "ask" if s.get("waiting") else "work" if s["status"] == "busy" else "open"
             when = time.strftime("%H:%M", time.localtime(reps[-1]["at"])) if reps and reps[-1]["at"] else ""
@@ -8898,7 +8904,7 @@ class Panel:
                     line = "last reply %s" % when + (", after your prompt of %s" % pt if pt else "")
                 else:
                     line = "no reply since your prompt of %s" % pt if pt else "no reply yet"
-                meta = {"name": name, "where": where_of(s), "line": line}
+                meta = {"name": name, "where": where_of(s), "line": line, "live": dot == "work"}
         return {"tabs": tabs, "meta": meta, "open": self.reply_open, "hist": self.hist_open}
 
     def push_head(self, head):
@@ -8918,8 +8924,10 @@ class Panel:
         if not x or not self.reply_ready:
             return
         s, t = x["s"], x["t"]
+        live = self.live_of(s)
+        now = t.replies(live)
         reps = [{"id": r["id"], "text": r["text"],
-                 "when": time.strftime("%H:%M", time.localtime(r["at"])) if r["at"] else ""} for r in t.replies()]
+                 "when": time.strftime("%H:%M", time.localtime(r["at"])) if r["at"] else ""} for r in now]
         with self.qlock:
             lst = self.qlists.get(s["id"]) if self.quote_on else None
             sels = [{"n": i["n"], "text": i["text"]} for i in (lst or {}).get("items", [])]
@@ -8928,13 +8936,13 @@ class Panel:
         if reps:
             note = ""
         elif s["status"] == "busy":
-            note = "Claude is working on your prompt%s. Its reply shows here when the turn ends." % (" of " + pt if pt else "")
+            note = "Claude is working on your prompt%s. Its text shows here as it is written." % (" of " + pt if pt else "")
         else:
             note = "No reply since your prompt%s yet." % (" of " + pt if pt else "")
-        state = {"sid": s["id"], "name": name, "replies": reps, "selections": sels, "note": note,
+        state = {"sid": s["id"], "name": name, "replies": reps, "live": live, "selections": sels, "note": note,
                  "answers": self.drafts.get(s["id"]) if self.drafts else {}, "pins": self.pins_of(s["id"]),
                  "quick": quick_answers(), "history": self.history_rows(x), "older": self.older_of(s["id"])}
-        for r in t.replies():
+        for r in now:
             self.seen(s["id"], r["id"], r["text"], r["at"])
         for p in (self.pinned.get(s["id"]) if self.pinned else []):  # an area's pin holds its whole reply
             self.seen(s["id"], self.reply_mod.reply_of(p["id"]) if "area" in p else p["id"], p["text"], p.get("at"))

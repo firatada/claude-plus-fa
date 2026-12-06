@@ -831,6 +831,85 @@ class HistoryPanel(Base):
 
 
 
+class LiveRead(Base):
+    """While a session works its text so far is read every LIVE_POLL seconds and shown (asked 2026-12-07)."""
+
+    def test_the_text_of_a_message_that_ends_in_tool_use_shows_only_while_the_turn_runs(self):
+        self.add(user("go", 1), part("m1", text("I will check the log."), "tool_use", 2), part("m1", TOOL, "tool_use", 2),
+                 tool_result(3), part("m2", text("Asking you: A or B?"), "tool_use", 4), part("m2", TOOL, "tool_use", 4))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        self.assertEqual([r["text"] for r in t.replies(True)], ["I will check the log.", "Asking you: A or B?"])
+        self.assertEqual(t.replies(), [])  # not live: only what ended a turn, as before
+
+    def test_not_a_subagent_an_error_or_thinking_even_live(self):
+        self.add(user("go", 1), part("m1", text("sub"), "tool_use", 2, isSidechain=True),
+                 part("m2", text("API Error"), "end_turn", 3, isApiErrorMessage=True),
+                 part("m3", THINK, "tool_use", 4), part("m4", text("real"), "tool_use", 5))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        self.assertEqual([r["text"] for r in t.replies(True)], ["real"])
+
+    def test_the_ids_stay_when_the_turn_ends(self):
+        self.add(user("go", 1), part("m1", text("First, a look."), "tool_use", 2), part("m1", TOOL, "tool_use", 2),
+                 part("m2", text("Writing it up."), "tool_use", 3))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        live = {r["id"]: r for r in t.replies(True)}
+        self.add(part("m2", text(" More."), "end_turn", 4), part("m3", text("All done."), "end_turn", 5))
+        t.read()
+        final = {r["id"]: r for r in t.replies()}
+        self.assertEqual(list(live), ["m1", "m2"])
+        self.assertEqual(list(final), ["m2", "m3"])
+        self.assertEqual(final["m2"]["text"], "Writing it up.\n\n More.")  # one message, one id, no second copy of its text
+        self.assertEqual([r["id"] for r in t.replies(True)], ["m1", "m2", "m3"])
+
+    def test_a_read_while_busy_loses_no_line_and_waits_for_a_whole_one(self):
+        self.add(user("go", 1), part("m1", text("one"), "tool_use", 2))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        line = json.dumps(part("m2", text("two"), "tool_use", 3)).encode("utf-8")
+        self.add(raw=line[:30])  # a line still being written
+        self.assertFalse(t.read())
+        self.assertEqual([r["text"] for r in t.replies(True)], ["one"])
+        self.add(raw=line[30:] + b"\n")
+        self.assertTrue(t.read())
+        self.assertEqual([r["text"] for r in t.replies(True)], ["one", "two"])
+        self.add(part("m3", text("three"), "tool_use", 4))
+        t.read()
+        self.assertEqual([r["text"] for r in t.replies(True)], ["one", "two", "three"])
+
+    def test_a_busy_session_is_read_every_few_seconds_a_resting_one_every_pass(self):
+        self.add(user("go", 1), part("m1", text("one"), "tool_use", 2))
+        t = ar.Transcript(self.path, typed)
+        self.assertTrue(t.due(True))  # first sight
+        t.read()
+        self.assertFalse(t.due(True))
+        self.assertTrue(t.due(False))
+        t.at -= ar.LIVE_POLL + 1
+        self.assertTrue(t.due(True))
+
+    def test_another_session_not_working_shows_what_it_showed(self):
+        self.add(user("go", 1), part("m1", text("narration"), "tool_use", 2), part("m2", text("Done."), "end_turn", 3))
+        t = ar.Transcript(self.path, typed)
+        self.assertEqual(self.replies(t), ["Done."])
+
+    def test_live_text_never_makes_an_exchange_of_its_own(self):
+        self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2), user("two", 3),
+                 part("m2", text("working on it"), "tool_use", 4))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        p = history_panel()
+        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
+        p.tabs = [x]
+        rows = p.history_rows(x)["rows"]
+        self.assertEqual([(r["text"], r["replies"]) for r in rows], [("two", []), ("one", ["m1"])])
+        self.add(part("m3", text("finished"), "end_turn", 5))
+        t.read()
+        rows = p.history_rows(x)["rows"]
+        self.assertEqual([(r["text"], r["replies"]) for r in rows], [("two", ["m3"]), ("one", ["m1"])])
+
+
 class Drafts(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
@@ -4757,6 +4836,118 @@ class BackToLatestPage(unittest.TestCase):
     def test_an_exchange_a_rewind_took_falls_back_to_latest(self):
         r = self.o["rewound"]
         self.assertEqual((r["shown"], r["asked"]), (["m3", "m4", "m5", "m6", "m7"], ["s1", ""]))
+
+
+# The turn still runs (the state says live; asked 2026-12-07): the replies on Latest are text so far. No box opens on a
+# click, no area, no quick answers, Pin and Send to Session say why when pressed; a note with a ring sits in the head's
+# line; a draft kept stays; when the turn ends the same replies (same ids) work as ever.
+LIVE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.pins = []; T.sent = 0;
+  T_API.pin = (...a) => { T.pins.push(a); return Promise.resolve(null); };
+  T_API.send = () => { T.sent++; return Promise.resolve(null); };
+  const reps = [{id: "m1", when: "10:30", text: "Let me look.\n\nSecond paragraph."}, {id: "m2", when: "10:31", text: "Which one?"}];
+  const head = live => reply.head({tabs: [{sid: "s1", name: "gameclub", dot: live ? "work" : "open", when: "10:31", on: true, full: "gameclub"}],
+    meta: {name: "gameclub", where: "C:\\x", line: live ? "working on your prompt of 10:29" : "last reply 10:31", live}, open: true, hist: false});
+  const state = (live, extra) => Object.assign({sid: "s1", name: "gameclub", replies: reps, live, answers: {}, selections: [],
+    note: "", pins: [], quick: [{text: "Agreed."}], history: {rows: [], more: false}, older: null}, extra || {});
+  const $$ = q => [...document.querySelectorAll(q)];
+  const o = {};
+  head(true);
+  reply.show(state(true, {answers: {"m1#0": {text: "An earlier draft", passage: "Let me look."}}}));
+  await later(80);
+  const hh0 = document.getElementById("head").offsetHeight;
+  o.liveBody = document.body.classList.contains("live");
+  o.note = document.getElementById("meta").textContent.includes("Still working, answers open when it finishes");
+  o.ring = document.querySelectorAll("#meta .spin").length;
+  o.draft = $$("#replies .ans").map(t => t.value);
+  $$("#replies .para")[1].click();
+  await later(30);
+  o.boxesAfterClick = $$("#replies .ansrow").length;  // the draft's box only
+  o.areaLive = areaPress({button: 0, ctl: false, scrollbar: false, code: false, live: true});
+  o.areaRest = areaPress({button: 0, ctl: false, scrollbar: false, code: false, live: false});
+  $$("#replies .rpin")[0].click();
+  await later(20);
+  o.pinned = T.pins.length;
+  o.say = document.getElementById("say").textContent;
+  o.pinAria = $$("#replies .rpin")[0].getAttribute("aria-disabled");
+  document.getElementById("send").click();
+  await later(20);
+  o.sent = T.sent;
+  o.sendAria = document.getElementById("send").getAttribute("aria-disabled");
+  o.quickShown = $$(".quick").filter(q => getComputedStyle(q).visibility !== "hidden").length;
+  o.copyOn = getComputedStyle(document.getElementById("copy")).pointerEvents !== "none";
+  // the turn ends: the same ids, the box opens, the note and ring go, the draft stays, nothing moved in the head
+  head(false);
+  reply.show(state(false, {answers: {"m1#0": {text: "An earlier draft", passage: "Let me look."}}}));
+  await later(80);
+  o.endBody = document.body.classList.contains("live");
+  o.endNote = document.getElementById("meta").textContent.includes("Still working");
+  o.endRing = document.querySelectorAll("#meta .spin").length;
+  o.endDraft = $$("#replies .ans").map(t => t.value);
+  o.endIds = $$("#replies .reply").map(r => r.dataset.id);
+  o.endPinAria = $$("#replies .rpin")[0].getAttribute("aria-disabled");
+  $$("#replies .para")[2].click();
+  await later(30);
+  o.endBoxes = $$("#replies .ansrow").length;
+  $$("#replies .rpin")[0].click();
+  await later(20);
+  o.endPinned = T.pins.length;
+  o.headSame = Math.abs(document.getElementById("head").offsetHeight - hh0) <= 1;
+  // a pin's chip shown while text arrives is not live: its reply works as ever
+  head(true);
+  reply.show(state(true, {pins: [{id: "p1", label: "pinned", when: "09:00", text: "A pinned reply."}]}));
+  await later(60);
+  showView("p1");
+  await later(60);
+  o.pinView = document.body.classList.contains("live");
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class LivePage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(LIVE_TEST, "820,700", budget=6000, flags=("--force-prefers-reduced-motion",))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_nothing_opens_pins_or_sends_while_the_turn_runs(self):
+        o = self.o
+        self.assertTrue(o["liveBody"])
+        self.assertEqual(o["boxesAfterClick"], 1)  # the draft's own box; the click opened no other
+        self.assertEqual((o["areaLive"], o["areaRest"]), ("", "area"))
+        self.assertEqual((o["pinned"], o["sent"]), (0, 0))
+        self.assertEqual((o["pinAria"], o["sendAria"]), ("true", "true"))
+        self.assertEqual(o["say"], "Still working, answers open when it finishes")  # a press says why
+        self.assertEqual(o["quickShown"], 0)
+
+    def test_a_note_and_a_ring_in_the_head_and_a_draft_kept(self):
+        self.assertTrue(self.o["note"])
+        self.assertEqual(self.o["ring"], 1)
+        self.assertEqual(self.o["draft"], ["An earlier draft"])
+
+    def test_when_the_turn_ends_the_same_replies_work_as_ever(self):
+        o = self.o
+        self.assertFalse(o["endBody"])
+        self.assertFalse(o["endNote"])
+        self.assertEqual(o["endRing"], 0)
+        self.assertEqual(o["endIds"], ["m1", "m2"])
+        self.assertEqual(o["endDraft"], ["An earlier draft"])
+        self.assertIsNone(o["endPinAria"])
+        self.assertEqual(o["endBoxes"], 2)
+        self.assertEqual(o["endPinned"], 1)
+        self.assertTrue(o["headSame"])  # the head's height is the same live and finished: nothing moved
+
+    def test_a_pin_shown_meanwhile_is_not_live(self):
+        self.assertFalse(self.o["pinView"])
 
 
 class HistoryPage(unittest.TestCase):

@@ -337,6 +337,12 @@ a.lnk code { color: var(--blue); }
 .lnote { margin-left: 6px; font-size: 12px; color: #92400e; }  /* a link that could not open: "File not found: <path>" */
 .para.li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
 .para.li > .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* a live reply (the turn runs): nothing opens, pins or sends; Copy stays */
+.livenote { display: inline-flex; align-items: center; gap: 6px; vertical-align: top; }
+body.live #replies .rpin, body.live #replies .rsend, body.live #replies .apin, body.live #send, body.live #whole { opacity: .45; cursor: default; }
+body.live #whole { pointer-events: none; }  /* the buttons stay pressable: a press says why (design.md: a blocked action points at what blocks it) */
+body.live .quick { visibility: hidden; }  /* its room stays: nothing moves when the turn ends */
+body.live #replies .para:hover { background: none; }
 #replies .para:hover { background: rgba(27, 77, 245, .04); }  /* with its tooltip, the hint that a click answers it */
 #replies { cursor: default; }  /* a drag on text draws the area, it does not select: no I-beam */
 .ans, #replies .code pre { cursor: text; }  /* a drag in a box or on a code block's text selects it, as in any editor */
@@ -859,7 +865,7 @@ function holdsUpdates(o) { return !!(o.box && o.focused) || !!o.dictating; }
 //     clipboard stayed (measured 2026-12-06)
 // c: {button, ctl, scrollbar, code}. Answers "area" or "".
 function areaPress(c) {
-  return c.button !== 0 || c.ctl || c.scrollbar || c.code ? "" : "area";
+  return c.button !== 0 || c.ctl || c.scrollbar || c.code || c.live ? "" : "area";  // live: the turn still runs, nothing to copy or answer yet
 }
 // The rectangle while it is drawn: the press at p {x, y}, the pointer at q, b {w, h} the replies' own size. It spans
 // the two points whichever way the pointer went, kept inside b.
@@ -1336,6 +1342,7 @@ function draw() {
   for (const key of Object.keys(answers)) if (rowScope(key)) openRowArea(key, answers[key].text, false);  // rows answered as a whole
   for (const p of S.pins || []) if (p.area && !answers[p.id] && !ownPart(p.id)) (rowRange(p.id) ? openRowArea : openAreaBox)(p.id, undefined, false);  // pinned: framed, its box open
   wholeSync(reps);
+  liveSync();
   labelChips();
   mark();
   count();
@@ -2639,6 +2646,7 @@ addEventListener("blur", release);  // another window in front: the box keeps th
 // Tab and Shift+Tab keep the box's text and open the next (previous) block's box with the caret in it, scrolled into
 // view; a box left empty closes, so tabbing past blocks leaves no trail; at the last (first) block the box is only left.
 function tabMove(t, back) {
+  if (liveOn()) return;  // no new box opens while the turn runs
   // a table's rows, then the table itself (its box, the header row's, stands under the table)
   const row = t.parentElement, all = inOrder($("replies"), ".para");
   const before = all.filter(p => !p.contains(row) && p.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length;  // an area's box
@@ -2705,6 +2713,7 @@ function clickTarget(e) {
 }
 document.addEventListener("click", e => {
   const tg = clickTarget(e);
+  if (liveOn() && tg.closest(".rpin, .rsend, .apin")) { say(LIVE_SAY, true); return; }  // the turn still runs: no Pin, no Send to Session yet
   const ap = tg.closest(".apin");
   if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.dataset.for); return; }  // its box keeps the keyboard
   const sb = tg.closest(".rsend");
@@ -2746,7 +2755,7 @@ document.addEventListener("click", e => {
     const p = $("replies").querySelector(`.para[data-key="${CSS.escape(hit.dataset.key)}"]`);
     const box = ownRow(p);
     const s = getSelection(), selected = !s.isCollapsed && !!p && p.contains(s.anchorNode);  // a code block's text selected
-    const act = !p ? "" : clickAction({own: false, detail: e.detail, box: !!box, text: !!(box && boxFilled(box)),
+    const act = !p ? "" : clickAction({own: liveOn(), detail: e.detail, box: !!box, text: !!(box && boxFilled(box)),
       moved: dragged(e), selected});
     tipHide();
     if (act === "open") openBox(p, undefined, true).focus();
@@ -3234,7 +3243,8 @@ function sendSync() {
     if (run) {
       b.setAttribute("aria-disabled", "true");
       b.dataset.tip = `Pasting into ${sendState.name} now. Press again once it is done.`;
-    } else b.removeAttribute("aria-disabled");
+    } else if (liveOn()) b.setAttribute("aria-disabled", "true");
+    else b.removeAttribute("aria-disabled");
   }
   for (const rep of $("replies").querySelectorAll(".reply")) {
     const n = rep.querySelector(".rsay");
@@ -3274,6 +3284,7 @@ function sendReply(id) {  // a reply's own Send to Session: that reply alone
   paste(oneReply(ordered(), id), id);
 }
 $("send").addEventListener("click", () => {  // Send All to Session
+  if (liveOn()) { say(LIVE_SAY, true); return; }
   const list = ordered(), reps = S ? shownReplies() : [];
   if (!reps.length) { say(NO_REPLY, true); return; }
   // one reply shown (under Latest, a pin's chip, a History row): this is that reply's own send (asked 2026-12-06),
@@ -3530,7 +3541,7 @@ function dropArea(k) {  // an area taken into another: its answer, draft and box
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre")};
+  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre"), live: liveOn()};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   if (areaPress(c) !== "area") return;
   if (typing()) document.activeElement.blur();  // as a press outside a box always did: the box is left
@@ -3579,6 +3590,7 @@ function typing() { return !!document.activeElement && document.activeElement.cl
 function tipShow(el) {
   tipJob = null;
   if (!document.body.contains(el) || !el.dataset.tip) return;
+  if (liveOn() && el.classList.contains("para")) return;  // nothing answers a live reply
   if (typing() && el.classList.contains("para")) return;  // no "Click to answer" hint while an answer box has the keyboard
   tip = document.createElement("div");
   tip.className = "tip";
@@ -3648,6 +3660,18 @@ let pending = false, held = null, heldHead = null, lastState = null;
 // The view (a pin's chip, a History row) goes back to Latest when the session shown gets a new reply: a reply id in
 // next's Latest that prev's did not have, the same session (asked 2026-12-06). Not another session, not a state
 // that only pages the history or refreshes the head, not the first state the page gets. Pure: node-tested.
+// The turn still runs (the panel's state says live): the replies on Latest are text so far, which nothing answers, pins
+// or sends yet. A pin's chip or a History row shows older replies, which work as ever.
+const LIVE_SAY = "Still working, answers open when it finishes";
+function liveOn() { return !!S && !!S.live && !view && !xview; }
+function liveSync() {
+  const was = document.body.classList.contains("live"), on = liveOn();
+  document.body.classList.toggle("live", on);
+  for (const b of document.querySelectorAll("#replies .rpin, #replies .rsend, #replies .apin, #send")) {
+    if (on) b.setAttribute("aria-disabled", "true"); else if (!sendRunning()) b.removeAttribute("aria-disabled");
+  }
+  if (was && !on) quickRefit();  // the quick answers hidden meanwhile measure again
+}
 function newReply(prev, next) {
   if (!prev || !next || prev.sid !== next.sid) return false;
   const had = new Set((prev.replies || []).map(r => r.id));
@@ -3681,6 +3705,7 @@ function apply() {
   // the exchange shown has left the history (a rewind took it, or newer prompts pushed it out): Latest again
   if (xview && S.history && !(S.history.rows || []).some(r => r.id === xview)) { xview = null; older = null; api().exchange(S.sid, ""); }
   quickSync(S.quick);
+  liveSync();
   drawChips();
   drawHist();
   const key = JSON.stringify([S.sid, view, shownReplies().map(r => [r.id, r.text]), (S.pins || []).map(p => p.id)]);
@@ -3783,7 +3808,11 @@ function drawHead(h) {
   f.dataset.tip = h.open ? "Folds the reply window to its tabs" : "Opens the reply window";
   f.setAttribute("aria-label", h.open ? "Fold the reply window" : "Open the reply window");
   // the folder is a link: a click opens it in File Explorer (as a folder link in a reply opens); the name stays text
-  $("meta").innerHTML = h.meta ? `<b>${esc(h.meta.name)}</b> · <a class="lnk" data-url="${esc(h.meta.where)}" data-tip="Opens this folder in File Explorer">${esc(h.meta.where)}</a>${h.meta.line ? " · " + esc(h.meta.line) : ""}` : "";
+  // the turn runs: the line's place holds the ring and the note instead (the row stays, nothing moves; waiting.md: a wait
+  // beside content in use gets the fixed line alone)
+  const line = h.meta && h.meta.live ? ` · <span class="livenote" role="status"><span class="spin" aria-hidden="true"></span>Still working, answers open when it finishes</span>`
+    : h.meta && h.meta.line ? " · " + esc(h.meta.line) : "";
+  $("meta").innerHTML = h.meta ? `<b>${esc(h.meta.name)}</b> · <a class="lnk" data-url="${esc(h.meta.where)}" data-tip="Opens this folder in File Explorer">${esc(h.meta.where)}</a>${line}` : "";
   document.body.classList.toggle("folded", !h.open);
   if (h.open) document.querySelectorAll("#replies .ansrow, #whole.made").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
   tipHide();

@@ -8,9 +8,10 @@
 # by Send to Session as in Copy; pictures saved by clip_files() in FILES.
 #
 # A reply is the text of one main-thread assistant message that ended its turn (stop_reason "end_turn"): its text
-# blocks, joined. Not a reply: thinking, tool calls and their results, the text Claude writes between tool calls
-# (a message that ended in "tool_use"), a subagent's lines (isSidechain), Claude Code's own <synthetic> messages
-# and API error messages. Several replies can follow one prompt (a background task's notification starts a turn
+# blocks, joined. While the session's turn runs (live), the text of every main-thread message so far counts, also
+# the text Claude writes between tool calls (a message that ended in "tool_use"; counts()), and goes when the turn
+# ends. Not a reply: thinking, tool calls and their results, a subagent's lines (isSidechain), Claude Code's own
+# <synthetic> messages and API error messages. Several replies can follow one prompt (a background task's notification starts a turn
 # of its own); every one since the prompt is kept, in order. A prompt the user types starts the list afresh.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
@@ -18,6 +19,7 @@ import ctypes, datetime, json, ntpath, os, re, subprocess, threading, time, urll
 
 TAIL = 4 * 1048576     # bytes read from a transcript's end at the first read; MORE when no prompt is in them
 MORE = 32 * 1048576
+LIVE_POLL = 3          # seconds between two reads of a transcript while its session works
 DRAFTS = os.path.join(os.path.expanduser("~"), ".claude", "state", "agent-panel", "reply-drafts.json")
 PINS = os.path.join(os.path.expanduser("~"), ".claude", "state", "agent-panel", "reply-pins.json")
 FILES = os.path.join(os.path.expanduser("~"), ".claude", "state", "agent-panel", "reply-files")  # pictures pasted into a box
@@ -91,6 +93,13 @@ def reply_part(o):
     return m.get("id") or o.get("uuid"), [t for t in texts if t.strip()], m.get("stop_reason"), stamp(o.get("timestamp"))
 
 
+def counts(m, live):
+    """Whether a message (as Transcript keeps it) is a reply shown. The one place that picks them: a message that ended
+    its turn; while the turn runs (live) every main-thread message with text, also one that ended in tool_use. A
+    filter on the live text is a change here alone."""
+    return bool(m["texts"]) and (live or m["stop"] == "end_turn")
+
+
 class Transcript:
     """One session's transcript, read from where the last read stopped: the prompt last typed ({"at", "text"}) and
     the assistant messages since it. typed(o) is the panel's typed_prompt(): the text of a line the user typed, else
@@ -99,10 +108,12 @@ class Transcript:
     def __init__(self, path, typed):
         self.path, self.typed = path, typed
         self.pos, self.prompt, self.msgs, self.seen = None, None, {}, set()
+        self.at = 0  # when it was last read (due())
 
     def read(self):
         """Reads what was written since the last read (the first time, the end of the file back to the prompt);
         a file that got shorter is read again from the start. True when anything new was read."""
+        self.at = time.time()
         size = os.path.getsize(self.path)
         if self.pos is not None and size < self.pos:
             self.pos, self.prompt, self.msgs, self.seen = None, None, {}, set()
@@ -161,10 +172,16 @@ class Transcript:
         m["stop"] = stop or m["stop"]
         m["at"] = at or m["at"]
 
-    def replies(self):
-        """[{"id", "at", "text"}], every reply since the prompt, oldest first."""
+    def due(self, busy):
+        """Whether the transcript is read now: always when its session is not busy and at first sight; while the
+        session works, every LIVE_POLL seconds (the turn's text shows as it is written)."""
+        return not busy or self.pos is None or time.time() - self.at >= LIVE_POLL
+
+    def replies(self, live=False):
+        """[{"id", "at", "text"}], every reply since the prompt, oldest first. live: the session's turn is still
+        running, so its text so far is shown too (counts())."""
         return [{"id": mid, "at": m["at"], "text": "\n\n".join(m["texts"])} for mid, m in self.msgs.items()
-                if m["stop"] == "end_turn" and m["texts"]]
+                if counts(m, live)]
 
 
 # ---------- the history list: a session's earlier exchanges ----------
