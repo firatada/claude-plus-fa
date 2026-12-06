@@ -302,7 +302,7 @@ class Windows(unittest.TestCase):
                                       SetWindowPos=lambda *a: moves.append(a), GetWindowRect=rect,
                                       IsWindowVisible=lambda h: True)
             ns = take(("put", "fit_zoom"), ("ALERT_W", "ALERT_ROWS", "STRIP", "SHAPERS"), ("show_alert",), user32=u,
-                      gdi32=types.SimpleNamespace(CreateRoundRectRgn=lambda *a: 1),
+                      round_region=lambda *a: 1, corner_radius=lambda w, h, s: 0,
                       MonitorFromWindow=lambda h, f: mon, GetMonitorInfo=info, MONITORINFO=mi,
                       monitor_scale=lambda m: s, where_of=lambda x: "C:\\x", json=json, os=os, KNOCK="")
             p = ns["P"]()

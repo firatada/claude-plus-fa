@@ -8275,8 +8275,8 @@ class Panel:
         scale *= zoom
         w, h = int(round(ALERT_W * scale)), int(round(h_css * scale))
         x, y = wa.left + (wa.right - wa.left - w) // 2, wa.top + gap
-        rgn = gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, int(32 * scale), int(32 * scale))
-        user32.SetWindowRgn(self.alert_hwnd, rgn, True)
+        # rounded as the panel, the strip and the Reply window (HALO_RADIUS, the cards' --r-card, at this scale)
+        user32.SetWindowRgn(self.alert_hwnd, round_region(w, h, corner_radius(w, h, scale), (1, 1, 1, 1)), True)
         # HWND_TOPMOST, SWP_NOACTIVATE: over everything, the keyboard stays where it was. Shown by ShowWindow,
         # whose WM_SHOWWINDOW tells WinForms and so WebView2 (which draws nothing in a window shown by SetWindowPos
         # alone); not pywebview's show(), which activates it (Form.Activate) and so takes the keyboard
@@ -9356,8 +9356,8 @@ class Panel:
             if not self.view_watch:  # watching before it shows, so an Esc right away already closes it
                 self.view_watch = Outside(self.view_close, (self.view_hwnd, self.strip_hwnd))
             self.view.evaluate_js("shotView.show(%s)" % json.dumps(at))
-            rr = int(round(24 * s))
-            user32.SetWindowRgn(self.view_hwnd, gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, rr, rr), True)
+            # rounded as the panel, the strip and the Reply window (HALO_RADIUS, the cards' --r-card, at this scale)
+            user32.SetWindowRgn(self.view_hwnd, round_region(w, h, corner_radius(w, h, s), (1, 1, 1, 1)), True)
             put(self.view_hwnd, -1, x, y, w, h, 0x0010 | 0x0040)  # topmost, shown, not activated
         self.strip.evaluate_js("shotStrip.open(%s)" % json.dumps(at))
 

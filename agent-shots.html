@@ -46,7 +46,7 @@
 <style>
 :root {
   --panel: #ffffff; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672; --blue: #1b4df5; --green: #16a34a;
-  --red-deep: #be123c; --red: #e11d48; --violet: #5c3bcd; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
+  --red-deep: #be123c; --red: #e11d48; --violet: #5c3bcd; --r-card: 14px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
@@ -119,7 +119,7 @@ body.moving, body.moving * { cursor: grabbing !important; }
 }
 @keyframes fade { from { opacity: 0; } }
 /* the preview: a 36 px head (name, Delete, Copy as Text, Copy as Image, Open) over the picture, 8 px round it */
-#view { display: none; height: 100%; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; }
+#view { display: none; height: 100%; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-card); }
 body.view #strip { display: none; }
 body.view #view { display: flex; }
 #head { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; }

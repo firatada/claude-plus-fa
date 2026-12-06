@@ -13,7 +13,7 @@
 :root {
   --panel: #ffffff; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672; --faint: #687189;
   --red: #e11d48; --red-deep: #be123c; --red-tint: #fde8ec; --blue: #1b4df5;
-  --r-ctl: 10px; --ease: cubic-bezier(.23, 1, .32, 1);
+  --r-card: 14px; --r-ctl: 10px; --ease: cubic-bezier(.23, 1, .32, 1);
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
@@ -24,7 +24,7 @@ body {
 button { font: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 /* the card is the whole window: a red frame drawn inside it, the window region rounds the corners */
-.card { height: 100%; border: 3px solid var(--red); border-radius: 16px; padding: 13px 13px 10px 13px; }
+.card { height: 100%; border: 3px solid var(--red); border-radius: var(--r-card); padding: 13px 13px 10px 13px; }
 .top { display: flex; align-items: center; gap: 12px; height: 56px; }
 .mascot { flex: none; width: 56px; height: 56px; background-repeat: no-repeat; background-position: 0 0; }
 .head { flex: 1; min-width: 0; }

@@ -7,7 +7,9 @@
 #   - put() hands a rounded window its region before the new size, never for a move alone; shape_window() sets a
 #     region only when the size or radius changes, and the panel's only while it is docked on the right;
 #   - the windows: the strip and the Reply window are made without DWM's frame (shadow=False), the panel's frame is
-#     off on both docks, the radius is the panel cards' (--r-card), and the strip's page draws no edge of its own.
+#     off on both docks, the radius is the panel cards' (--r-card), and the strip's page draws no edge of its own;
+#   - the alert and the screenshot preview: the same radius on all four corners at their scale, their frames drawn
+#     at --r-card, no DWM frame.
 # Run: python -I tools/test-halo.py
 import ast, ctypes, math, os, re, unittest
 from ctypes import wintypes as wt
@@ -259,6 +261,30 @@ class Windows(unittest.TestCase):
         rule = re.search(r"\n#strip \{([^}]*)\}", page).group(1)
         self.assertNotIn("border", rule)
         self.assertIn("padding: 6px", rule)  # SHOT_PAD: the cards keep their place
+
+
+class AlertAndPreview(unittest.TestCase):
+    """The alert and the screenshot preview take the panel's corner radius (asked 2026-12-06)."""
+
+    def test_regions_use_the_shared_radius(self):
+        for name, scale in (("show_alert", "scale"), ("view_show", "s")):
+            meth = next(m for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "Panel"
+                        for m in n.body if isinstance(m, ast.FunctionDef) and m.name == name)
+            body = ast.get_source_segment(SRC, meth)
+            self.assertIn("round_region(w, h, corner_radius(w, h, %s), (1, 1, 1, 1))" % scale, body, name)
+            self.assertNotIn("CreateRoundRectRgn", body, name)
+
+    def test_their_frames_are_drawn_at_the_cards_radius(self):
+        ns = halo_ns()
+        for page, rule in (("agent-alert.html", r"\n\.card \{([^}]*)\}"), ("agent-shots.html", r"\n#view \{([^}]*)\}")):
+            text = open(os.path.join(ROOT, page), encoding="utf-8").read()
+            self.assertEqual("%dpx" % ns["HALO_RADIUS"], re.search(r"--r-card: (\d+px)", text).group(1), page)
+            self.assertIn("border-radius: var(--r-card)", re.search(rule, text).group(1), page)
+
+    def test_no_dwm_frame(self):
+        for title in ("ALERT_TITLE", "VIEW_TITLE"):
+            kw = Windows.window(self, title)
+            self.assertIs(kw["shadow"].value, False, title)
 
 
 if __name__ == "__main__":
