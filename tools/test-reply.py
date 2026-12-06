@@ -606,6 +606,165 @@ def history_panel():
     return p
 
 
+class Rewind(Base):
+    """A rewind (Esc Esc, /rewind; asked 2026-12-06): Claude Code writes nothing until the next prompt, which it chains
+    (parentUuid) to the line the conversation went back to; the file only grows (measured on this PC's transcripts).
+    The history list shows only the conversation as it stands; the branch left goes, its replies' ids in gone."""
+
+    def chain(self, *objs, parent="last"):
+        """Lines as Claude Code writes them: "parentUuid" first, each chained to the line before (or to parent)."""
+        out = []
+        for o in objs:
+            p = self.last if parent == "last" else parent
+            parent = "last"
+            out.append({"parentUuid": p, **o})
+            self.last = o["uuid"]
+        self.add(*out)
+
+    def setUp(self):
+        super().setUp()
+        self.last, self.block = None, ar.BLOCK
+
+    def tearDown(self):
+        ar.BLOCK = self.block
+        super().tearDown()
+
+    def exchange(self, k, sec, extra=0):
+        """Prompt k, a tool call, its result, a status line, and reply m<k>; returns the reply's last line's uuid."""
+        self.chain(user("prompt %s" % k, sec), part("t%s" % k, TOOL, "tool_use", sec), tool_result(sec),
+                   {"type": "system", "uuid": "s%s" % k, "subtype": "status"},
+                   part("m%s" % k, text("reply %s" % k), "end_turn", sec + 1))
+        if extra:
+            with open(self.path, "ab") as f:  # a long tool output inside the exchange, so it spans blocks
+                f.write(json.dumps({"parentUuid": self.last, "type": "user", "uuid": "big%s" % k,
+                                    "toolUseResult": {"stdout": "x"}, "message": {"content": [
+                                        {"type": "tool_result", "tool_use_id": "t", "content": "y" * extra}]}}).encode() + b"\n")
+            self.last = "big%s" % k
+            self.chain(part("m%sb" % k, text("reply %s again" % k), "end_turn", sec + 1))
+        return self.last
+
+    def rows(self, h):
+        return [e["text"] for e in h.x]
+
+    def test_a_rewind_then_a_new_prompt_leaves_the_branch_out(self):
+        after1 = self.exchange(1, 10)
+        self.exchange(2, 20)
+        self.exchange(3, 30)
+        self.last = after1  # back to the end of exchange 1: 2 and 3 are the branch left
+        self.exchange(4, 40)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["prompt 4", "prompt 1"])
+        self.assertEqual(h.gone, {"m2", "m3"})
+        self.assertEqual([r["text"] for r in h.replies(1)], ["reply 1"])
+        t = ar.Transcript(self.path, typed)  # Latest: the new prompt's reply
+        t.read()
+        self.assertEqual([r["text"] for r in t.replies()], ["reply 4"])
+        self.assertEqual(h.replies(0), t.replies())
+
+    def test_a_rewind_with_no_new_prompt_yet_changes_nothing_in_the_file(self):
+        self.exchange(1, 10)
+        self.exchange(2, 20)
+        size = os.path.getsize(self.path)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        # nothing is written until the next prompt (measured): the list stays as the file says
+        self.assertEqual(os.path.getsize(self.path), size)
+        self.assertEqual(self.rows(h), ["prompt 2", "prompt 1"])
+
+    def test_two_rewinds_in_a_row(self):
+        after1 = self.exchange(1, 10)
+        self.exchange(2, 20)
+        self.last = after1
+        after3 = self.exchange(3, 30)
+        self.exchange(4, 40)
+        self.last = after1  # back again, before 3
+        self.exchange(5, 50)
+        self.last = after1  # and again
+        self.exchange(6, 60)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["prompt 6", "prompt 1"])
+        self.assertEqual(h.gone, {"m2", "m3", "m4", "m5"})
+        self.assertNotEqual(after3, None)
+
+    def test_a_rewind_to_the_middle_keeps_what_came_before(self):
+        self.exchange(1, 10)
+        after2 = self.exchange(2, 20)
+        self.exchange(3, 30)
+        self.last = after2
+        self.exchange(4, 40)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["prompt 4", "prompt 2", "prompt 1"])
+
+    def test_a_long_branch_across_blocks_and_show_older(self):
+        ar.BLOCK = 2048  # the branch left spans many blocks; the line gone back to is blocks away
+        after = [self.exchange(k, k * 10, extra=1500) for k in range(1, 6)]
+        for k in range(6, 12):
+            self.exchange(k, k * 10, extra=1500)
+        self.last = after[-1]  # back to the end of exchange 5
+        self.exchange(12, 200, extra=1500)
+        h = ar.History(self.path, typed)
+        h.older(3)
+        self.assertEqual(self.rows(h)[:3], ["prompt 12", "prompt 5", "prompt 4"])
+        h.older(100)
+        self.assertTrue(h.done)
+        self.assertEqual(self.rows(h), ["prompt 12"] + ["prompt %d" % k for k in range(5, 0, -1)])
+        self.assertEqual(h.gone, {"m%d" % k for k in range(6, 12)} | {"m%db" % k for k in range(6, 12)})
+
+    def test_read_on_a_rewind_drops_the_rows_it_left(self):
+        after1 = self.exchange(1, 10)
+        self.exchange(2, 20)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["prompt 2", "prompt 1"])
+        self.last = after1
+        self.exchange(3, 30)
+        self.assertTrue(h.refresh(os.path.getsize(self.path)))
+        self.assertEqual(self.rows(h), ["prompt 3", "prompt 1"])
+        self.assertEqual(h.gone, {"m2"})
+
+    def test_read_on_a_rewind_further_back_than_read_reads_back_again(self):
+        after1 = self.exchange(1, 10)
+        for k in range(2, 6):
+            self.exchange(k, k * 10)
+        end = os.path.getsize(self.path)
+        h = ar.History(self.path, typed)
+        h.older(2, end)  # only the last exchanges read
+        h.low = h.where[after1] + 1  # as if the read stopped right after exchange 1
+        h.where.pop(after1)
+        self.last = after1
+        self.exchange(6, 60)
+        self.assertTrue(h.refresh(os.path.getsize(self.path)))
+        h.older(20, os.path.getsize(self.path))
+        self.assertEqual(self.rows(h), ["prompt 6", "prompt 1"])
+        self.assertTrue({"m2", "m3", "m4", "m5"} <= h.gone)
+
+    def test_a_parent_in_no_line_hides_nothing(self):
+        self.exchange(1, 10)
+        self.exchange(2, 20)
+        self.last = "not-in-this-file"
+        self.exchange(3, 30)
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["prompt 3", "prompt 2", "prompt 1"])
+        self.assertEqual(h.gone, set())
+
+    def test_a_queued_prompt_is_never_a_rewind(self):
+        self.exchange(1, 10)
+        mid = self.last
+        self.chain(user("prompt 2", 20), part("t2", TOOL, "tool_use", 20))
+        # a prompt typed while Claude works: an attachment chained to the line then last, the work going on beside it
+        self.chain({"type": "attachment", "uuid": "q1", "timestamp": ts(21),
+                    "attachment": {"type": "queued_command", "prompt": "queued words", "commandMode": "prompt"}},
+                   parent=mid)
+        self.chain(part("m2", text("reply 2"), "end_turn", 22), parent="t2-line")
+        h = ar.History(self.path, typed)
+        h.older(20)
+        self.assertEqual(self.rows(h), ["queued words", "prompt 2", "prompt 1"])
+
+
 class HistoryPanel(Base):
     """The rows the reply window is handed, Show Older's rows, and an exchange shown in place of Latest."""
 

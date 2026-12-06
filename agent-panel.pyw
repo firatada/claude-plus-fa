@@ -8809,6 +8809,7 @@ class Panel:
                     # Latest's go with a newer prompt
                     shown = self.reply_mod.shown_ids(t.replies(), self.pinned.get(s["id"]) if self.pinned else [])
                     shown |= self.listed_ids(s, t)
+                    shown |= self.left_ids(s)  # a rewind's branch: hidden with it, never deleted
                     self.drafts.expire(s["id"], t.prompt["at"], shown)
                 except OSError:
                     pass
@@ -8989,6 +8990,12 @@ class Panel:
         with self.hlock:
             return {r["id"] for i in range(1, min(len(h.x), self.hist_n.get(s["id"], self.reply_mod.PAGE)))
                     for r in h.replies(i)}
+
+    def left_ids(self, s):
+        """The reply ids of exchanges a rewind left (History.gone): their answers are kept, hidden with them."""
+        with self.hlock:
+            h = self.hists.get(s["path"])
+            return set(h.gone) if h else set()
 
     def older_of(self, sid):
         """The exchange the reply window shows in place of Latest (reply_x), {id, replies: [{id, when, text}], prompt:

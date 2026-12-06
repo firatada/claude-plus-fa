@@ -1522,3 +1522,13 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Tests: `test-card-click.py` 7 (new), `test-hover-raise.py` 49, `test-reply.py` 465, `test-tray-front.py` 35, `test-link-front.py` 15.
 - Not seen on the live panel (never the maintainer's windows); the real press on a real Windows Terminal is for the maintainer to try.
 - Mindmap followed: `design.md` § Before a UI change (the short routine: no other doc read).
+
+## 2026-12-06 The Reply window follows a rewind
+- Asked: after Esc Esc or `/rewind`, the exchanges left go from the Reply window; Latest is the surviving last reply and History lists only what survived. Drafts typed on a left exchange kept hidden, never deleted; pins never dropped; the view goes back to Latest only when what it showed is gone.
+- Measured read-only on this PC's transcripts: the file only grows; a rewind writes nothing until the next typed prompt, whose `parentUuid` points back to the line the conversation went back to (in the example an attachment line), the lines between it and the prompt being the branch left. Parallel tool-use forks share a parent too but are no prompts; queued prompts are attachment lines.
+- Fix: `History` follows each prompt's parent, back (`skip`, `passed`) and on (`where`, `off`); the left exchanges' reply ids go to `gone`, which `left_ids()` hands to the drafts' `expire()`. The page leaves an exchange no longer in the list for Latest. `Transcript` (Latest) needed nothing: the new typed prompt already starts it afresh.
+- Compared on 200 real transcripts, old and new History: one difference, the one transcript with a genuine rewind (two prompts with one parent). 6.5 s against 5.6 s.
+- `tools/rewind-trial.py` in the hidden test instance at 100 %: 4 chained exchanges, a rewind to the end of the 2nd, a new prompt; the list shows `Latest · 19:25 Do not delete it…`, `18:45 Now the April…`, `18:35 Check the totals…`, the reply *Marked for review. Nothing deleted.*; looked at, deleted.
+- Tests: `test-reply.py` `Rewind` 9 (new).
+- Limit: a rewind with no new prompt yet cannot be seen in the transcript; the window follows at the next prompt.
+- Docs: `memory/history.md`, `memory/reply.md`; `memory/reply.md` § Pins moved whole to `memory/pins.md` (reply.md had grown past one read).

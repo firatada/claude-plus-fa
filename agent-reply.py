@@ -182,6 +182,11 @@ def _new_msg():
     return {"texts": [], "stop": None, "at": None}
 
 
+def replies_ids(msgs):
+    """The ids of an exchange's messages that are replies (replies_of())."""
+    return {r["id"] for r in replies_of(msgs)}
+
+
 def replies_of(msgs):
     """[{"id", "at", "text"}] of an exchange's messages, as Transcript.replies() gives them."""
     return [{"id": mid, "at": m["at"], "text": "\n\n".join(m["texts"])} for mid, m in msgs.items()
@@ -189,15 +194,22 @@ def replies_of(msgs):
 
 
 class History:
-    """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs"}], id the prompt line's uuid (its
-    offset when it has none), text the prompt cut at PROMPT_CUT, full the whole prompt as full(o) gives it (the box
-    over an older exchange's replies; left out without full), msgs its messages as Transcript keeps them. Read back
-    from `end` (the offset Transcript read up to, so the newest exchange here is the one the window shows as Latest)
-    by older(), and on as Transcript reads on by refresh(end). typed(o) is the panel's typed_prompt(), full(o) its
-    prompt_text()."""
+    """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs", "off"}], id the prompt line's uuid
+    (its offset when it has none), text the prompt cut at PROMPT_CUT, full the whole prompt as full(o) gives it (the
+    box over an older exchange's replies; left out without full), msgs its messages as Transcript keeps them, off the
+    prompt line's offset. Read back from `end` (the offset Transcript read up to, so the newest exchange here is the
+    one the window shows as Latest) by older(), and on as Transcript reads on by refresh(end). typed(o) is the
+    panel's typed_prompt(), full(o) its prompt_text().
+
+    Only the conversation as it stands is listed (asked 2026-12-06): a rewind (Esc Esc, /rewind) writes nothing until
+    the next prompt, which Claude Code chains (parentUuid) to the line the conversation went back to, so every line
+    between that line and the prompt in the file is a branch the rewind left. Read back, a prompt's parent is looked
+    for and everything after it up to the prompt is passed over (`skip`); read on, a prompt whose parent stands before
+    exchanges already listed drops them. Their replies' ids are kept in `gone`, so their answers are kept (hidden)."""
 
     def __init__(self, path, typed, full=None):
         self.path, self.typed, self.full = path, typed, full
+        self.gone = set()
         self.reset()
 
     def reset(self):
@@ -205,36 +217,44 @@ class History:
         self.top = self.low = None  # read from low up to top
         self.carry = b""  # the start of the line the last block read back began inside
         self.done = False  # read back to the file's start
+        self.skip = None  # read back: the parent of the last prompt read, until it is found (a rewind's branch)
+        self.passed = []  # the lines passed over meanwhile, newest first (read again when that line is not found)
+        self.where = {}  # uuid -> offset of every line of the conversation read (read on: a prompt's parent)
 
     def events(self, data, base):
-        """("prompt", {id, at, text}) and ("part", reply_part()) of the whole lines in data (base: data's offset in the
-        file), in file order; a line seen before (its uuid) is left out."""
+        """(kind, value, uuid, parent) of the whole lines in data (base: data's offset in the file), in file order:
+        ("prompt", {id, at, text, off}), ("part", reply_part()) and ("line", None) for any other line of the
+        conversation (Claude Code writes "parentUuid" first on each; its parent is followed through a rewind); a line
+        seen before (its uuid) and a sidechain's are left out."""
         out, at = [], base
         for line in data.split(b"\n"):
             off, at = at, at + len(line) + 1
-            if b'"assistant"' not in line and b'"user"' not in line and b'"queued_command"' not in line:
+            if b'"assistant"' not in line and b'"user"' not in line and b'"queued_command"' not in line \
+                    and not line.startswith(b'{"parentUuid"'):
                 continue
             try:
                 o = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(o, dict):
+            if not isinstance(o, dict) or o.get("isSidechain"):
                 continue
             uid = o.get("uuid")
             if uid:
                 if uid in self.seen:
                     continue
                 self.seen.add(uid)
+                self.where[uid] = off
+            parent = o.get("parentUuid") or o.get("logicalParentUuid")
             t = self.typed(o)
             if t:
-                e = {"id": uid or "@%d" % off, "at": stamp(o.get("timestamp")), "text": t[:PROMPT_CUT]}
+                e = {"id": uid or "@%d" % off, "at": stamp(o.get("timestamp")), "text": t[:PROMPT_CUT], "off": off}
                 if self.full:
                     e["full"] = self.full(o)
-                out.append(("prompt", e))
+                # a rewind writes a typed prompt (a user line); a prompt queued while Claude works is never one
+                out.append(("prompt", e, uid, parent if o.get("type") == "user" else None))
                 continue
             p = reply_part(o)
-            if p:
-                out.append(("part", p))
+            out.append(("part", p, uid, parent) if p else ("line", None, uid, parent))
         return out
 
     def older(self, want, end=None, look=LOOK):
@@ -266,20 +286,42 @@ class History:
                     self.carry, data = data[:cut], data[cut:]
                 else:
                     self.carry, cut, self.done = b"", 0, True
-                for kind, v in reversed(self.events(data, start + cut)):
-                    if kind == "prompt":
-                        v["msgs"], self.pending = self.pending, {}
-                        self.x.append(v)
-                        continue
-                    mid, texts, stop, at = v
-                    m = self.pending.get(mid)
-                    if m is None:
-                        m = _new_msg()
-                        self.pending = {mid: m, **self.pending}
-                    m["texts"] = texts + m["texts"]
-                    m["stop"] = m["stop"] or stop  # read back: the newest line's word stands
-                    m["at"] = m["at"] or at
+                for ev in reversed(self.events(data, start + cut)):
+                    self.back(ev)
+            if self.done and self.skip:  # the line went back to is not in the file: nothing was a rewind's branch
+                self.skip, passed, self.passed = None, self.passed, []
+                for ev in passed:
+                    self.back(ev, replay=True)
         return len(self.x) > n
+
+    def back(self, ev, replay=False):
+        """One line read back (events()' tuple, newest first)."""
+        kind, v, uid, parent = ev
+        if self.skip:  # on a branch a rewind left: passed over up to the line the prompt went back to
+            if uid != self.skip:
+                self.passed.append(ev)
+                return
+            self.skip = None
+            for k, w, _, _ in self.passed:
+                if k == "part" and w[2] == "end_turn" and w[1]:
+                    self.gone.add(w[0])
+            self.passed = []
+        if kind == "prompt":
+            v["msgs"], self.pending = self.pending, {}
+            self.x.append(v)
+            if not replay:
+                self.skip = parent
+            return
+        if kind == "line":
+            return
+        mid, texts, stop, at = v
+        m = self.pending.get(mid)
+        if m is None:
+            m = _new_msg()
+            self.pending = {mid: m, **self.pending}
+        m["texts"] = texts + m["texts"]
+        m["stop"] = m["stop"] or stop  # read back: the newest line's word stands
+        m["at"] = m["at"] or at
 
     def refresh(self, end):
         """Reads on from where the last read stopped up to end (Transcript.pos, always after a whole line): a prompt
@@ -295,10 +337,20 @@ class History:
             data = f.read(end - self.top)
         evs = self.events(data, self.top)
         self.top = end
-        for kind, v in evs:
+        for kind, v, uid, parent in evs:
             if kind == "prompt":
+                back = self.where.get(parent) if parent else None
+                if parent and back is None:  # went back before anything read: read back again, the branch passed over
+                    for e in self.x:
+                        self.gone.update(replies_ids(e["msgs"]))
+                    self.reset()
+                    return True
+                while self.x and back is not None and self.x[0]["off"] > back:  # a rewind: the exchanges it left go
+                    self.gone.update(replies_ids(self.x.pop(0)["msgs"]))
                 v["msgs"] = {}
                 self.x.insert(0, v)
+                continue
+            if kind == "line":
                 continue
             mid, texts, stop, at = v
             m = (self.x[0]["msgs"] if self.x else self.pending).setdefault(mid, _new_msg())

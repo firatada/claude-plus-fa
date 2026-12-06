@@ -3653,6 +3653,8 @@ function apply() {
   if (!same) { view = null; if (xview) { xview = null; older = null; api().exchange(S.sid, ""); } askHide(); histAsked = 0; }  // another session: its latest replies
   if (view && !(S.pins || []).some(p => p.id === view)) view = null;  // the pin shown was unpinned
   if (S.older && S.older.id === xview) older = S.older;  // the exchange shown, as read now
+  // the exchange shown has left the history (a rewind took it, or newer prompts pushed it out): Latest again
+  if (xview && S.history && !(S.history.rows || []).some(r => r.id === xview)) { xview = null; older = null; api().exchange(S.sid, ""); }
   quickSync(S.quick);
   drawChips();
   drawHist();
