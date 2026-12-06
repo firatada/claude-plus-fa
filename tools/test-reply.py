@@ -3081,18 +3081,16 @@ const pinOf = k => document.querySelector(`#replies .apin[data-for="${k}"]`);  /
     drafts: T.drafts.map(d => [d[1], d[3]])};
   document.activeElement.blur();
   await later(30);
-  // a newer prompt: Latest is another reply; the chip still shows the part with its answer
+  // a newer prompt: its new reply sends the chip's view back to Latest; the chip still shows the part with its answer
   showView("m1#1-5");
   await later(30);
   const kept = {"m1#1-5": {text: "Konuşalım", passage: ""}};
   reply.show(st(kept, [{id: "m2", when: "10:20", text: "A newer reply."}]));
   await later(50);
-  o.afterPrompt = {drawn: drawn(), frame: frame(), answer: box("m1#1-5").firstChild.value};
-  showView(null);
-  await later(30);
   o.latest = [drawn(), frame(), document.getElementById("whole").hidden];
   showView("m1#1-5");
   await later(30);
+  o.afterPrompt = {drawn: drawn(), frame: frame(), answer: box("m1#1-5").firstChild.value};
   pinDo("unpin", document.querySelector('#chips .chip.area .x').dataset.unpin);  // the chip's x
   await later(50);
   o.unpinned = {view: shownReplies().map(r => r.id), chips: chips(), call: T.pinCalls.slice(-1)[0].slice(1, 3)};
@@ -3160,9 +3158,9 @@ class AreaPinPage(unittest.TestCase):
         self.assertEqual(len(m["chips"]), 2)
 
     def test_a_newer_prompt_keeps_the_part_and_its_answer(self):
+        self.assertEqual(self.o["latest"], [[0], [], False])  # its new reply: Latest at once, its whole box
         a = self.o["afterPrompt"]
         self.assertEqual((a["drawn"], a["frame"], a["answer"]), ([1, 2, 3, 4, 5], [[1, 2, 3, 4, 5]], "Konuşalım"))
-        self.assertEqual(self.o["latest"], [[0], [], False])  # Latest: the newer reply, its whole box
 
     def test_unpinned_from_its_chip_latest_shows_again(self):
         u = self.o["unpinned"]
@@ -4560,6 +4558,89 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
 """
+BACK_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const OLD = {u2: [{id: "m2", when: "10:10", text: "Older reply.\n\nShall I keep it?"}]};
+  T.exchanges = [];
+  T_API.exchange = (sid, id) => { T.exchanges.push([sid, id]); return Promise.resolve(id ? {older: {id, replies: OLD[id]}} : {older: null}); };
+  const rows = [{id: "u3", when: "10:29", text: "third prompt", latest: true, replies: ["m3"]},
+                {id: "u2", when: "10:10", text: "second prompt", latest: false, replies: ["m2"]}];
+  const pins = [{id: "p1", label: "pinned", when: "09:00", text: "A pinned reply.\n\nWith a second paragraph."}];
+  const latest = [{id: "m3", when: "10:30", text: "Latest reply."}];
+  const state = (extra) => Object.assign({sid: "s1", name: "gameclub", replies: latest, answers: {}, selections: [],
+    note: "", pins, history: {rows, more: false}, older: null}, extra || {});
+  reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:30", on: true, full: "gameclub"}], meta: {name: "gameclub", where: "C:\\x", line: ""}, open: true, hist: true});
+  reply.show(state());
+  await later(80);
+  const $$ = q => [...document.querySelectorAll(q)];
+  const shown = () => $$("#replies .reply").map(r => r.dataset.id);
+  const chipOn = () => $$("#chips .chip.on .go").map(b => b.dataset.view);
+  const rowOn = () => $$("#hrows .hx.on").map(b => b.dataset.x);
+  const o = {};
+  const fresh = [{id: "m3", when: "10:30", text: "Latest reply."}, {id: "m4", when: "10:41", text: "A new reply."}];
+  // 1. a pin's chip shown; the same state again, the history paged, another session's dots: it stays
+  showView("p1");
+  await later(40);
+  reply.show(state({history: {rows, more: true}}));
+  await later(40);
+  // another session gets a new reply: only its tab changes in the head; the state of the session shown is the same
+  reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:30", on: true, full: "gameclub"},
+                     {sid: "s2", name: "invoices", dot: "unread", when: "10:45", on: false, full: "invoices"}],
+              meta: {name: "gameclub", where: "C:\\x", line: ""}, open: true, hist: true});
+  reply.show(state());
+  await later(40);
+  o.pinStays = {shown: shown(), chip: chipOn()};
+  o.pure = [newReply({sid: "s1", replies: [{id: "a"}]}, {sid: "s2", replies: [{id: "a"}, {id: "b"}]}),
+            newReply({sid: "s1", replies: [{id: "a"}]}, {sid: "s1", replies: [{id: "a"}]}),
+            newReply(null, {sid: "s1", replies: [{id: "a"}]}),
+            newReply({sid: "s1", replies: [{id: "a"}]}, {sid: "s1", replies: [{id: "a"}, {id: "b"}]})];
+  // a new reply of the session shown: Latest at once
+  reply.show(state({replies: fresh}));
+  await later(60);
+  o.pinBack = {shown: shown(), chip: chipOn()};
+  // 2. a History row shown; a new reply: Latest, the exchange let go at the panel
+  document.querySelector('#hrows .hx[data-x="u2"]').click();
+  await later(60);
+  o.rowShown = {shown: shown(), row: rowOn()};
+  const fresher = fresh.concat([{id: "m5", when: "10:50", text: "Another one."}]);
+  reply.show(state({replies: fresher, history: {rows, more: false}}));
+  await later(60);
+  o.rowBack = {shown: shown(), row: rowOn(), asked: T.exchanges.slice(-1)[0]};
+  // 3. already Latest: a new reply only shows, nothing else asked
+  const n = T.exchanges.length;
+  reply.show(state({replies: fresher.concat([{id: "m6", when: "11:00", text: "Sixth."}])}));
+  await later(60);
+  o.latestStays = {shown: shown(), asked: T.exchanges.length - n};
+  // 4. typing in an answer box of a pin's view when a new reply comes: Latest, the draft saved, nothing lost
+  showView("p1");
+  await later(40);
+  $$("#replies .para")[1].click();
+  await later(20);
+  document.execCommand("insertText", false, "Keep this");
+  const before = (T.drafts || []).length;
+  reply.show(state({replies: fresher.concat([{id: "m6", when: "11:00", text: "Sixth."}, {id: "m7", when: "11:05", text: "Seventh."}])}));
+  await later(60);
+  o.typedBack = {shown: shown(), chip: chipOn(), drafts: (T.drafts || []).slice(before).map(d => d.slice(1)), focus: document.activeElement.className};
+  // the draft is back when the pin is shown again (the panel's store has it now)
+  const st = state({replies: fresher.concat([{id: "m6", when: "11:00", text: "Sixth."}, {id: "m7", when: "11:05", text: "Seventh."}]),
+                    answers: {"p1#1": {text: "Keep this", passage: "With a second paragraph."}}});
+  reply.show(st);
+  await later(40);
+  showView("p1");
+  await later(60);
+  o.draftBack = $$("#replies .ans").map(t => t.value);
+  // 5. a rewind took the exchange shown: Latest
+  showView(null);
+  document.querySelector('#hrows .hx[data-x="u2"]').click();
+  await later(60);
+  reply.show(Object.assign(st, {history: {rows: [rows[0]], more: false}}));
+  await later(60);
+  o.rewound = {shown: shown(), asked: T.exchanges.slice(-1)[0]};
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
 NARROW_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -4582,6 +4663,45 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class BackToLatestPage(unittest.TestCase):
+    """A new reply of the session shown sends a pin's or a History row's view back to Latest (asked 2026-12-06)."""
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(BACK_TEST, "820,700", budget=6000, flags=("--force-prefers-reduced-motion",))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_a_pin_view_stays_until_a_new_reply_then_latest(self):
+        self.assertEqual(self.o["pinStays"], {"shown": ["p1"], "chip": ["p1"]})
+        self.assertEqual(self.o["pinBack"], {"shown": ["m3", "m4"], "chip": [""]})
+
+    def test_a_history_row_goes_back_to_latest(self):
+        self.assertEqual(self.o["rowShown"]["shown"], ["m2"])
+        b = self.o["rowBack"]
+        self.assertEqual((b["shown"], b["row"], b["asked"]), (["m3", "m4", "m5"], [""], ["s1", ""]))
+
+    def test_another_sessions_reply_changes_nothing(self):
+        self.assertEqual(self.o["pinStays"], {"shown": ["p1"], "chip": ["p1"]})  # its tab changed; the chip stays
+        self.assertEqual(self.o["pure"], [False, False, False, True])  # newReply(): only the same session's new id
+
+    def test_latest_already_changes_nothing(self):
+        self.assertEqual(self.o["latestStays"], {"shown": ["m3", "m4", "m5", "m6"], "asked": 0})
+
+    def test_typing_meanwhile_keeps_every_keystroke(self):
+        t = self.o["typedBack"]
+        self.assertEqual((t["shown"], t["chip"]), (["m3", "m4", "m5", "m6", "m7"], [""]))
+        self.assertIn(["p1#1", "With a second paragraph.", "Keep this"], t["drafts"])
+        self.assertEqual(self.o["draftBack"], ["Keep this"])
+
+    def test_an_exchange_a_rewind_took_falls_back_to_latest(self):
+        r = self.o["rewound"]
+        self.assertEqual((r["shown"], r["asked"]), (["m3", "m4", "m5", "m6", "m7"], ["s1", ""]))
+
+
 class HistoryPage(unittest.TestCase):
     o = None
 

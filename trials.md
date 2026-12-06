@@ -1532,3 +1532,10 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Tests: `test-reply.py` `Rewind` 9 (new).
 - Limit: a rewind with no new prompt yet cannot be seen in the transcript; the window follows at the next prompt.
 - Docs: `memory/history.md`, `memory/reply.md`; `memory/reply.md` § Pins moved whole to `memory/pins.md` (reply.md had grown past one read).
+
+## 2026-12-06 A new reply sends the Reply window back to Latest
+- Asked: the window remembers its view (a pin's chip, a History row); when the session shown gets a new reply it goes back to Latest at once and shows it. Only a new reply of the session shown; drafts and pins untouched; no hint (the switch is the signal); a box being typed in still goes, its draft saved, no keystroke lost.
+- Done in the page: `show()` compares the state with the last one of the same session (`newReply()`, pure: a reply id under Latest the last state lacked) and, with a view open, runs `backToLatest()` before the hold check: the focused box's pending draft is saved at once (not 300 ms later) and the box left, so the redraw is not held; `view` cleared and the exchange let go at the panel (`exchange(sid, "")`).
+- `test-reply.py` `AreaPinPage`'s newer-prompt case changed with it: the new reply now shows Latest, and the part with its answer is back when its chip is pressed.
+- `tools/back-to-latest-trial.py` in the hidden test instance at 100 %: a History row open with *Keep* typed in its box, then a new prompt and reply written to the transcript: the window showed **Latest · 19:44** with *May adds up.*, the draft saved (`m1#0` *Keep*), the row's dot and *1 more in another exchange* kept. Looked at, deleted.
+- Tests: `test-reply.py` `BackToLatestPage` 7 (new), the whole file 481.

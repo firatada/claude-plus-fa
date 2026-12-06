@@ -3639,7 +3639,27 @@ function size() {
 // box keeps the focus then, the window does not): the page goes on being the session drawn, so the answers typed meanwhile are saved, counted and
 // sent as that session's. (Before 2026-11-23 S was swapped at once while only the redraw waited, so those answers were
 // saved under the other session and were gone when this one was shown again.)
-let pending = false, held = null, heldHead = null;
+let pending = false, held = null, heldHead = null, lastState = null;
+// The view (a pin's chip, a History row) goes back to Latest when the session shown gets a new reply: a reply id in
+// next's Latest that prev's did not have, the same session (asked 2026-12-06). Not another session, not a state
+// that only pages the history or refreshes the head, not the first state the page gets. Pure: node-tested.
+function newReply(prev, next) {
+  if (!prev || !next || prev.sid !== next.sid) return false;
+  const had = new Set((prev.replies || []).map(r => r.id));
+  return (next.replies || []).some(r => !had.has(r.id));
+}
+// Latest again: a box with the keyboard first has its draft saved now (not 300 ms later: the redraw takes the box
+// away) and is left, so nothing typed is lost and the redraw is not held; the exchange shown is let go at the panel
+function backToLatest(sid) {
+  const t = typing() ? document.activeElement : null;
+  if (t && t.parentElement && t.parentElement.dataset.for) {
+    const key = t.parentElement.dataset.for;
+    if (saveJob[key]) { clearTimeout(saveJob[key]); delete saveJob[key]; api().draft(S.sid, key, sources[key] || "", t.value, boxFiles(t.parentElement)); }
+    t.blur();
+  }
+  view = null;
+  if (xview) { xview = null; older = null; api().exchange(sid, ""); }
+}
 function holding() { return holdsUpdates({box: typing(), focused: document.hasFocus(), dictating: !!rec || busy.size > 0}); }
 function release() { setTimeout(() => { if (pending && !holding()) { pending = false; flush(); } }, 0); }
 function flush() {
@@ -3721,6 +3741,11 @@ window.reply = {
   // state: {sid, name, replies: [{id, when, text}], answers: {key: {text, passage}}, selections: [{n, text}], note,
   // pins: [{id, label, when, text}] in the order pinned, quick: the quick answers in order, [{label, text, tip}]}
   show(state) {
+    // a new reply of the session shown sends a pin's or a History row's view back to Latest at once, a box being
+    // typed in too (its draft saved first): the switch itself says a new answer came (asked 2026-12-06)
+    const back = newReply(lastState, state) && !!(view || xview);
+    lastState = state;
+    if (back) backToLatest(state.sid);
     if (holding() && S) { held = state; pending = true; return natural(); }
     S = state;
     apply();
