@@ -204,6 +204,21 @@ class Picture(unittest.TestCase):
             self.assertEqual(len({len(r) for g in glyphs for r in g}), 1)  # one width for every glyph
             self.assertEqual(len(set(glyphs)), 11)  # no two glyphs alike
 
+    def test_weekly_figure_without_a_5h_window(self):
+        """Only seven_day: the weekly figure drawn as the 5h one would be (same tile, same colour steps); with
+        neither figure current, the head."""
+        week = lambda pct, ahead=86400: {"seven_day": {"used_percentage": pct, "resets_at": time.time() + ahead}}
+        for pct, colour in ((8, GREEN), (65, GOLD), (90, RED)):
+            ns = panel_ns(week(pct))
+            im = ns["tray_image"](ns["tray_key"](True))
+            self.assertEqual(self.px(im, 8, 1)[:3], colour, pct)
+            alone = panel_ns(limits(pct))
+            self.assertEqual(list(im.getdata()), list(alone["tray_image"](alone["tray_key"](True)).getdata()))
+        ns = panel_ns(week(30, ahead=-5))  # past its reset: no figure, the head
+        head = panel_ns({})
+        self.assertEqual(list(ns["tray_image"](ns["tray_key"](True)).getdata()),
+                         list(head["tray_image"](head["tray_key"](True)).getdata()))
+
     def test_head_fills_the_icon_at_every_tray_size(self):
         """The head with its cap fills the square, no margin (asked 2026-12-06): each tray size (16, 20, 24, 28,
         32 for 100 to 200 %) is the .ico's own, cut from the source, mostly opaque, touching all four edges."""

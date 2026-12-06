@@ -1483,3 +1483,10 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - 28 px added to the `.ico` (the tray at 175 %, until now the 32 shrunk). `hero-export.py` rewrote only the `.ico` (the strips and `logo.png` came out byte for byte the same).
 - Rendered at 16, 20, 24, 32 px (100, 125, 150, 200 %) on a dark and a light taskbar, working and resting (grey at 55 %): the FA reads at 16 px on both. Looked at, then deleted.
 - Tests: `test-tray-state.py` (the head reaching every edge at 16 to 32 px).
+
+## 2026-12-06 The weekly figure in the tray when there is no 5-hour window
+- Asked: the figure on the tray icon went once the 5h window left the limit data (c43c875: a verified Ultra account has none); show the weekly figure there instead, in the same style and place, with the Week row's colour steps; with a 5h window as before; never an empty or stale figure, nothing when neither is known.
+- What it was: `tray_image()` draws the 5h `used_percentage` (`five_hour()`) as the digit tile; with no `five_hour` key `five_hour()` gave None, so the tray fell back to the hero's head and `tray_tip()` dropped its 5h part.
+- Done: `tray_key()` takes the 5h figure while `five_hour_window()`, else `seven_day`'s (its reset as the Week row shows it, `%a %H:%M`); the tile, digits and `LEVELS` are the bar's steps for both rows (green under 50, gold under 80, red); the tooltip says `Week 8 %, resets Wed 15:00`. A weekly figure past its reset or missing: the head, and no words.
+- On this PC now: `rate_limits.json` holds `seven_day` 8 % alone, so the tray shows a green 8 after the restart.
+- Tests: `test-five-hour-window.py` (5h present, only `seven_day`, none or stale), `test-tray-state.py` (the weekly tile at each colour step, the head once it is stale).

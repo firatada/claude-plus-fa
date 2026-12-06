@@ -4,7 +4,8 @@
 #   - five_hour_window() over made-up limit data: present (current, past its reset), absent, absent then present
 #     again, unreadable (no file, a torn read, not an object, no window at all);
 #   - read_limits() on a made-up rate_limits.json (never the real one) feeding it;
-#   - Panel.state() sends limits.hide5h; the tray's key and tooltip drop the 5h figure and bring it back;
+#   - Panel.state() sends limits.hide5h; the tray's key and tooltip show the weekly figure in the 5h one's place
+#     and bring the 5h back; a weekly figure past its reset or missing says nothing;
 #   - the real page (agent-panel.html) in headless Edge, on both docks: no 5h row when hide5h, both rows otherwise; a
 #     5h row that leaves while the panel is up shrinks out, one that comes back grows in, both at once under reduced
 #     motion.
@@ -123,7 +124,8 @@ class StateSendsIt(unittest.TestCase):
 
 
 class Tray(unittest.TestCase):
-    """The tray's key and tooltip: the 5h figure while there is a window, none while there is not, back after."""
+    """The tray's key and tooltip: the 5h figure while there is a window, the weekly one while there is not, back
+    after."""
 
     def ns(self, lim):
         ns = pyw("five_hour_window", "five_hour", "tray_key", "tray_tip")
@@ -142,14 +144,28 @@ class Tray(unittest.TestCase):
         self.assertEqual(self.tip(dict(WINDOW, five_hour={"used_percentage": 9, "resets_at": NOW - 1}), 0),
                          "Field Agents: all idle · 5h no figure yet")
 
-    def test_no_window(self):
-        self.assertEqual(self.tip(NO_WINDOW, 2), "Field Agents: 2 working")
-        self.assertEqual(self.tip(NO_WINDOW, 0), "Field Agents: all idle")
-        self.assertEqual(self.tip(NO_WINDOW, None), "Field Agents")
-        self.assertEqual(self.ns(NO_WINDOW)["tray_key"](True)[3:], (False, None, None))
+    def test_no_window_shows_the_week(self):
+        """Only seven_day (a verified Ultra account): the weekly figure takes the 5h one's place, its reset with
+        the day, as the Week row shows it."""
+        reset = time.strftime("%a %H:%M", time.localtime(WEEK["resets_at"]))
+        self.assertEqual(self.tip(NO_WINDOW, 2), "Field Agents: 2 working · Week 3 %%, resets %s" % reset)
+        self.assertEqual(self.tip(NO_WINDOW, 0), "Field Agents: all idle · Week 3 %%, resets %s" % reset)
+        self.assertEqual(self.tip(NO_WINDOW, None), "Field Agents: Week 3 %%, resets %s" % reset)
+        self.assertEqual(self.ns(NO_WINDOW)["tray_key"](True)[3:], ("Week", 3, reset))
+
+    def test_week_past_its_reset_says_nothing(self):
+        """Never a stale figure: the weekly one past its reset, or missing, leaves no figure and no words."""
+        stale = {"seven_day": {"used_percentage": 40, "resets_at": NOW - 1}, "at": NOW}
+        self.assertEqual(self.tip(stale, 2), "Field Agents: 2 working")
+        self.assertEqual(self.ns(stale)["tray_key"](True)[3:], ("Week", None, None))
+        empty = {"seven_day": {"resets_at": NOW + 60}, "at": NOW}
+        self.assertEqual(self.tip(empty, 0), "Field Agents: all idle")
+
+    def test_five_hour_wins_over_the_week(self):
+        self.assertEqual(self.ns(WINDOW)["tray_key"](True)[3:5], ("5h", 37))
 
     def test_absent_then_present_again(self):
-        self.assertEqual(self.tip(NO_WINDOW, 1), "Field Agents: 1 working")
+        self.assertTrue(self.tip(NO_WINDOW, 1).startswith("Field Agents: 1 working · Week 3 %, resets "))
         self.assertTrue(self.tip(WINDOW, 1).startswith("Field Agents: 1 working · 5h 37 %, resets "))
 
     def test_unreadable_keeps_the_figure(self):

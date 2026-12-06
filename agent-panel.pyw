@@ -4917,12 +4917,13 @@ def resting(im):
     return grey
 
 
-def five_hour(lim, now):
-    """(percent, reset time) of the 5h window, or None when there is no figure or it is past its reset."""
-    v = lim.get("five_hour")
+def five_hour(lim, now, window="five_hour", shown="%H:%M"):
+    """(percent, reset time) of the 5h window (or another window, its reset shown as shown), or None when there is
+    no figure or it is past its reset."""
+    v = lim.get(window)
     try:
         if v and v.get("used_percentage") is not None and float(v.get("resets_at")) > now:
-            return float(v["used_percentage"]), time.strftime("%H:%M", time.localtime(float(v["resets_at"])))
+            return float(v["used_percentage"]), time.strftime(shown, time.localtime(float(v["resets_at"])))
     except (TypeError, ValueError):
         pass
     return None
@@ -4938,17 +4939,21 @@ def working(s):
 
 def tray_key(busy=None):
     """What the tray's picture shows: (icon size, any session working: True, False, or None before the first
-    scan, drawn as working, light taskbar, whether the limit data carries a 5h window (five_hour_window()), 5h
-    percent or None while there is no current figure, reset time)."""
+    scan, drawn as working, light taskbar, the figure's window: "5h" while the limit data carries a 5h window
+    (five_hour_window()), else "Week" (the weekly figure in its place, the same tile and colour steps as the Week
+    row; asked 2026-12-06), percent or None while there is no current figure, reset time)."""
     lim = read_limits()
-    u = five_hour(lim, time.time())
-    return (tray_size(), busy, light_taskbar(), five_hour_window(lim)) + (
+    if five_hour_window(lim):
+        label, u = "5h", five_hour(lim, time.time())
+    else:
+        label, u = "Week", five_hour(lim, time.time(), "seven_day", "%a %H:%M")
+    return (tray_size(), busy, light_taskbar(), label) + (
         (None, None) if u is None else (int(round(max(0, min(100, u[0])))), u[1]))
 
 
 def tray_image(key):
-    """The picture for a tray_key(): the 5h figure, or the hero's head while there is none; on a white tile, or the
-    head greyed, while no session works."""
+    """The picture for a tray_key(): the 5h figure (the weekly one while there is no 5h window), or the hero's head
+    while there is none; on a white tile, or the head greyed, while no session works."""
     n, busy, light, _, pct, _ = key
     if pct is None:
         return resting(logo_image(n)) if busy is False else logo_image(n)
@@ -4956,12 +4961,14 @@ def tray_image(key):
 
 
 def tray_tip(key, count=None):
-    """The tooltip: how many sessions work (count; None before the first scan says nothing), then the 5h figure;
-    none while the limit data carries no 5h window."""
-    window, pct, reset = key[-3:]
+    """The tooltip: how many sessions work (count; None before the first scan says nothing), then the figure the
+    icon shows: the 5h one (or that it has none yet), else the weekly one, said only while it is current."""
+    label, pct, reset = key[-3:]
     parts = [] if count is None else ["%d working" % count if count else "all idle"]
-    if window:
-        parts.append("5h no figure yet" if pct is None else "5h %d %%, resets %s" % (pct, reset))
+    if pct is not None:
+        parts.append("%s %d %%, resets %s" % (label, pct, reset))
+    elif label == "5h":
+        parts.append("5h no figure yet")
     return "Field Agents" + (": " + " · ".join(parts) if parts else "")
 
 
@@ -9886,9 +9893,10 @@ class Panel:
             time.sleep(STATUS_EVERY)
 
     def tray_update(self):
-        """The tray follows the 5h figure and whether any session works (working(), every live pass): the picture
-        is redrawn only when working or not, the number, its reset or the icon size changes, and goes back to the
-        hero's head once the figure is gone or past its reset; the tooltip changes alone when only the count does."""
+        """The tray follows the 5h figure (the weekly one without a 5h window) and whether any session works
+        (working(), every live pass): the picture is redrawn only when working or not, the number, its window, its
+        reset or the icon size changes, and goes back to the hero's head once the figure is gone or past its reset;
+        the tooltip changes alone when only the count does."""
         if not self.icon:
             return
         count = sum(1 for s in self.sessions if working(s)) if self.scanned else None
