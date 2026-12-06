@@ -104,10 +104,10 @@ def act(panel, ns, result):
                 "settled": snap()}
 
     def size(dx):
-        """The right edge sized as its grip's press does (reply_resize()), the pointer moved dx, let go."""
+        """The right edge sized as its grip's press does (band_resize()), the pointer moved dx, let go."""
         r = rect(R)
         btn.pt, btn.down = (r[2] - 3, r[1] + 200), True
-        panel.reply_resize("r")
+        panel.band_resize("reply", "r")
         for i in range(1, 7):
             btn.pt = (r[2] - 3 + dx * i // 6, r[1] + 200)
             time.sleep(0.05)

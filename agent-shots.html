@@ -42,6 +42,10 @@
      Close (2026-12-02, the maintainer): an x in the strip's top-right corner, on the cards' top row, in a slim
      column of its own right of them (agent-panel.pyw SHOT_X), so it covers no card's Copy. It closes the strip
      alone; the panel's screenshot strip button opens it again.
+     Sizing and moving (2026-12-06, the maintainer): grips on every edge and corner size the strip; rows it is too
+     short for scroll inside it. Dragged, it moves alone: dropped beside the Reply window's side it joins it again
+     (one top and height, moved by the Reply window's head), elsewhere it stands apart (agent-panel.pyw sized(),
+     snap()).
 -->
 <style>
 :root {
@@ -57,7 +61,27 @@ body {
 button { font: inherit; cursor: pointer; }
 #strip {
   height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 6px 30px 6px 6px;
+  overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
 }  /* 30 = SHOT_PAD + SHOT_X: the close button's column */  /* no edge of its own: the window's Halo draws it (hairline and shadow), round its rounded region */
+/* rows the window is too short for scroll inside it (sized by the user, or joined to a shorter Reply window); the
+   scroll bar stays in the close button's column, clear of the cards */
+#strip::-webkit-scrollbar { width: 6px; }
+#strip::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+/* the grips (2026-12-06): every edge and corner sizes the window (agent-panel.pyw follows the pointer while the
+   button is held; joined to the Reply window, a top or bottom edge sizes both). 6 px bands over the strip's own
+   padding, 12 px corners clear of the close button; a double click forgets that size. Over the cards, under the
+   tooltip; never in the preview. */
+.grip { position: fixed; z-index: 15; }
+.grip[data-edge="l"] { top: 0; left: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.grip[data-edge="r"] { top: 0; right: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.grip[data-edge="t"] { left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; }
+.grip[data-edge="b"] { left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
+.grip[data-edge="lt"] { left: 0; top: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip[data-edge="rb"] { right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip[data-edge="rt"] { right: 0; top: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.grip[data-edge="lb"] { left: 0; bottom: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+body.view .grip { display: none; }
+body.sizing, body.sizing * { cursor: var(--sizing) !important; }
 body.moving, body.moving * { cursor: grabbing !important; }
 /* a card: SHOT_W x --h (150 wide so the top row holds a pinned 2-digit badge, Pin and "Reading…"; --h from
    agent-panel.pyw, 73 for a reply window head of 85). The whole card is the button that opens the preview; its text
@@ -148,6 +172,7 @@ body.view #view { display: flex; }
 </head>
 <body>
 <div id="strip"><div id="shots"></div><button type="button" id="close" aria-label="Close the screenshot strip" data-full="Close the screenshot strip"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+<div class="grip" data-edge="l" aria-hidden="true"></div><div class="grip" data-edge="r" aria-hidden="true"></div><div class="grip" data-edge="t" aria-hidden="true"></div><div class="grip" data-edge="b" aria-hidden="true"></div><div class="grip" data-edge="lt" aria-hidden="true"></div><div class="grip" data-edge="rt" aria-hidden="true"></div><div class="grip" data-edge="lb" aria-hidden="true"></div><div class="grip" data-edge="rb" aria-hidden="true"></div>
 <div id="view"><div id="head"><span id="badge" class="num" aria-hidden="true"></span><span id="name"></span><button type="button" id="del" aria-label="Delete: move it to the Recycle Bin">Delete</button><button type="button" id="copy">Copy as Text</button><button type="button" id="copyimg">Copy as Image</button><button type="button" id="open">Open</button></div><div id="big"></div></div>
 <script>
 /*MODE*/
@@ -269,6 +294,27 @@ strip.addEventListener("pointerup", e => {
   });
 });
 strip.addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
+
+// The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes
+// the strip until the button is let go (joined to the Reply window, a top or bottom edge sizes both, an inner side
+// carries it along); the cursor stays the resize cursor meanwhile. The press is the grip's alone: no drag of the
+// strip, no tooltip. A double click forgets that size (the width its screenshots', the height its rows').
+for (const g of document.querySelectorAll(".grip")) {
+  g.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    tipHide();
+    document.body.style.setProperty("--sizing", getComputedStyle(g).cursor);
+    document.body.classList.add("sizing");
+    api().resize(g.dataset.edge);
+  });
+  const done = () => document.body.classList.remove("sizing");
+  g.addEventListener("pointerup", done);
+  g.addEventListener("lostpointercapture", done);
+  g.addEventListener("dblclick", e => { e.preventDefault(); api().unsize(g.dataset.edge); });
+}
 
 // ----- the preview -----
 // every picture of the strip is kept here at full size, decoded, so showing one is instant; items:

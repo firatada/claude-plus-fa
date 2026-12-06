@@ -265,6 +265,7 @@ class Windows(unittest.TestCase):
     def panel(self, ns):
         p = ns["P"]()
         p.hwnd, p.head_h, p.reply_want, p.reply_h, p.reply_open = 9, 85, [None, None], 400, True
+        p.joined, p.strip_want, p.reply_gap, p.reply_at = True, [None, None], None, None
         works = {1: wt.RECT(0, 0, 1920, 1040), 2: wt.RECT(1920, 0, 4480, 1380)}
         p.work_area = lambda rect=None: works[2 if rect and rect[0] >= 1920 else 1]
         return p, works
@@ -430,6 +431,7 @@ class Fit(unittest.TestCase):
         ns["monitor_scale"] = lambda m: 2.1875
         p = ns["P"]()
         p.hwnd, p.head_h, p.reply_want, p.reply_h, p.reply_open = 9, 85, [None, None], 400, True
+        p.joined, p.strip_want, p.reply_gap, p.reply_at = True, [None, None], None, None
         p.work_area = lambda rect=None: wt.RECT(0, 0, 1920, 1040)
         rect, cols, zoom = p.strip_rect(3, True, (1290, 0, wt.RECT(0, 0, 1920, 1040)))
         self.assertLess(zoom, 1.0)
