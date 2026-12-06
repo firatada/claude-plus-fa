@@ -11,6 +11,7 @@ Owns: the § Rename block (`clean_name()`, `title_lines()`, `append_once()`, `co
 - The terminal title is `✳ ` + the last `custom-title`, else the last `ai-title`, else `Claude Code` (a fresh session). The prompt's top rule shows a name only after a /rename.
 - The session file's `name` is not that title unless the user gave it: at every start (a resume too) Claude Code writes a made-up one, `<folder>-<2 hex>` with `nameSource` `derived` (`work-02`, resumed `work-75`), which no title or rule shows. /rename sets `nameSource` `user`.
 - So the panel takes `name` only when `nameSource` is not `derived` (`running()`; `claude_name()` in the limit window the same): an unnamed open session's card, its Reply window tab and the tab-matching (`tab_session()`, `in_front()`, Send to Session) go by the transcript's title, which is what the tab shows.
+- `claude --name <name>` at the start gives a session the same name, title and rule as /rename, from its first frame (measured on 2.1.337; New Folder… uses it: [`new-session.md`](./new-session.md) § The name typed in New Folder…).
 - Outside writes a running session ignores: the session file's `name` rewritten (title unchanged, the file keeps the new value until the session writes it again), `custom-title` and `agent-name` appended (nothing follows). Typing `/rename <name>` into its prompt is the only way a live session changes its name and title.
 
 ## What /rename does (measured on 2.1.334, the same on 2.1.337)

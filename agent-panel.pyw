@@ -15,7 +15,7 @@
 # PowerShell clipboard read (agent-panel-paste.py, a process of its own, started and watched by watch_paste()).
 # A link Ctrl+clicked in a session's terminal whose program Windows keeps behind it (the foreground lock) is brought
 # to the front (follow_links()).
-import base64, ctypes, ctypes.wintypes as wt, datetime, glob, importlib.util, io, json, math, os, queue, re, shutil, subprocess, sys, tempfile, threading, time, uuid
+import base64, ctypes, ctypes.wintypes as wt, datetime, glob, importlib.util, io, json, math, os, queue, re, shlex, shutil, subprocess, sys, tempfile, threading, time, uuid
 import urllib.request
 import webview
 
@@ -1030,6 +1030,7 @@ VIEW_MARGIN = 24       # logical pixels the preview keeps from the screen's edge
 SESSION_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$")
 RESUME = "claude --resume %s --dangerously-skip-permissions"
 NEW = "claude --dangerously-skip-permissions --session-id %s"  # a new session from the header's "+" (start_new())
+NAME_VAR = "CLAUDE_PLUS_NAME"  # carries the name New Folder… typed to cmd's --name, so cmd never reads its & or %
 NEW_MAX = 10           # recent folders the "+" menu lists
 NEW_FILE = os.path.join(STATE_DIR, "new-folders.json")  # [{path, at}] made by New Folder…, newest first (made_folders())
 FRESH_FILE = os.path.join(STATE_DIR, "fresh.json")  # the "+" menu's sessions with no transcript yet (save_fresh())
@@ -2206,22 +2207,37 @@ def show_in_explorer(path, run=None):
 
 
 def open_session(s, cmd=None):
-    """Resume a session in a new console in its folder; returns the console's process."""
+    """Resume a session in a new console in its folder; returns the console's process. s["new_name"], when set (a
+    new session from New Folder…), goes to Claude Code as --name: its session name, prompt rule and terminal title from
+    the first frame, as /rename would give them (memory/new-session.md § The name typed in New Folder…)."""
     cmd = cmd or RESUME % s["id"]
     title = "claude: " + clean(s["title"])
+    name = s.get("new_name")  # never "name": a listed session carries its session file's name there
+    env = clean_env()
     if s["distro"]:  # a session started inside WSL: resume it there. --exec, not --: wsl.exe hands what follows --
         # to a shell of its own first, which expands KEEP_OPEN's $? and $ec before bash sees them
+        if name:
+            cmd += " --name " + shlex.quote(name)
         return subprocess.Popen(["wsl.exe", "-d", s["distro"], "--cd", s["cwd"], "--exec", "bash", "-lic",
-                                 "%s; %s" % (cmd, KEEP_OPEN)], creationflags=CREATE_NEW_CONSOLE, env=clean_env())
+                                 "%s; %s" % (cmd, KEEP_OPEN)], creationflags=CREATE_NEW_CONSOLE, env=env)
     # "//host/share/..." is a UNC folder too (a transcript may write it so); cmd started there stands in C:\Windows
     cwd = s["cwd"].replace("/", "\\") if s["cwd"].startswith("//") else s["cwd"]
     trust_folder(cwd)  # before the console: Claude Code reads its trust flag when it starts
+    if name:
+        env[NAME_VAR] = name
     if cwd.startswith("\\\\"):  # cmd cannot stand in a UNC folder; PowerShell can
+        if name:  # a variable is one argument however many spaces it holds
+            cmd += " --name $env:" + NAME_VAR
         return subprocess.Popen(["powershell.exe", "-NoLogo", "-NoExit", "-Command",
                                  "$Host.UI.RawUI.WindowTitle = '%s'; %s" % (title.replace("'", ""), cmd)],
-                                cwd=cwd, creationflags=CREATE_NEW_CONSOLE, env=clean_env())
+                                cwd=cwd, creationflags=CREATE_NEW_CONSOLE, env=env)
+    if name:  # written out whole: Popen's list form would send the inner quotes as \", which cmd does not undo.
+        # cmd /k drops the first and the last quote; the name is a variable inside quotes, so its & ^ ( ) and % stay
+        # text (Windows allows no " in a folder name)
+        return subprocess.Popen('cmd.exe /k "title %s& %s --name "%%%s%%""' % (title, cmd, NAME_VAR),
+                                cwd=cwd, creationflags=CREATE_NEW_CONSOLE, env=env)
     return subprocess.Popen(["cmd.exe", "/k", "title %s& %s" % (title, cmd)],
-                            cwd=cwd, creationflags=CREATE_NEW_CONSOLE, env=clean_env())
+                            cwd=cwd, creationflags=CREATE_NEW_CONSOLE, env=env)
 
 
 # ---------- a new session from the header's "+" ----------
@@ -2303,13 +2319,14 @@ def recent_folders(sessions, exists=folder_exists, n=NEW_MAX, made=()):
     return out
 
 
-def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=None, fresh=None):
+def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=None, fresh=None, title=None):
     """A new Claude Code session (NEW) in a new console in `path`, started as a closed session is resumed
     (open_session(): cmd, PowerShell for a UNC folder, wsl.exe --cd inside a distro); a folder inside a WSL distro
     the way its own sessions run (new_way()). Its session id is chosen here (--session-id), so the card that shows at
     once (fresh(sid, name, cwd, distro, process)) is that session's from the start: never a second card. A folder gone
     since the menu listed it, or the picker showed it, is said so and nothing starts. watch(process, name, sid): told of
-    every console started, to say so when it ends at once."""
+    every console started, to say so when it ends at once. title: the name New Folder… typed, given to Claude Code as
+    --name (open_session()) and to the card; a picked folder has none, so its session starts unnamed."""
     path = (path or "").strip()
     if not path:
         return None
@@ -2319,11 +2336,12 @@ def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=Non
     distro, cwd = new_way(path, sessions, probe)
     sid = str(uuid.uuid4())
     try:
-        proc = launch({"id": None, "cwd": cwd, "distro": distro, "title": name}, NEW % sid)
+        proc = launch({"id": None, "cwd": cwd, "distro": distro, "title": title or name, "new_name": title},
+                      NEW % sid)
     except OSError as e:
         return err("Claude Code could not start in %s: %s" % (name, e.strerror or e))
     if fresh:
-        fresh(sid, name, cwd, distro, proc)
+        fresh(sid, title or name, cwd, distro, proc)
     if watch and proc is not None:
         watch(proc, name, sid if fresh else None)
     return dict(ok("Starting a new session in %s…" % name), fresh=sid)
@@ -2419,9 +2437,9 @@ def load_fresh(live):
 
 def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in, watch=None, remember=None, fresh=None):
     """New Folder…: makes `name` inside `parent` (one level, never the folders above it) and starts a new session in
-    it as a picked folder does (start_new()). What stops the folder being made answers with "field": the page keeps
-    the form open and says it under the name. Nothing is ever deleted: a folder whose session then fails to start
-    stays, empty, and the failure is said above the bottom link."""
+    it as a picked folder does (start_new()), named as typed (Claude Code's --name). What stops the folder being
+    made answers with "field": the page keeps the form open and says it under the name. Nothing is ever deleted: a
+    folder whose session then fails to start stays, empty, and the failure is said above the bottom link."""
     parent = (parent or "").strip()
     if not parent or not os.path.isdir(parent):
         return dict(err("%s is not there any more. Change… picks another folder." % (parent or "The folder")), field=True)
@@ -2435,7 +2453,7 @@ def make_folder(parent, name, launch=open_session, sessions=(), probe=claude_in,
         return dict(err("Windows could not make the folder: %s" % (e.strerror or e)), field=True)
     if remember:
         remember(path)
-    return start_new(path, launch=launch, sessions=sessions, probe=probe, watch=watch, fresh=fresh)
+    return start_new(path, launch=launch, sessions=sessions, probe=probe, watch=watch, fresh=fresh, title=name)
 
 
 # ---------- bringing an open session's window forward ----------

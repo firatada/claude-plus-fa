@@ -26,7 +26,7 @@
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. subprocess.Popen is a fake that records, so no console is ever opened; folders are made on a temp folder with
 # the claude-plus-test- prefix and removed after.
-import ast, atexit, json, os, re, shutil, tempfile, threading, time, unittest, uuid
+import ast, atexit, json, os, re, shlex, shutil, tempfile, threading, time, unittest, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -37,7 +37,7 @@ NAMES = ("RESUME", "NEW", "NEW_MAX", "WSL_UNC", "KEEP_OPEN", "PROBE_WAIT", "QUIC
          "wsl_folder", "claude_in", "new_way", "ended_quickly", "quick_exit_note", "recent_folders", "start_new", "ok",
          "err", "opening", "NEW_FILE", "BAD_CHARS", "RESERVED", "name_problem", "default_parent", "made_folders",
          "remember_made", "make_folder", "slug", "FRESH_RENAME_WAIT", "FRESH_FAILED_KEEP", "FRESH_FILE",
-         "save_fresh", "load_fresh")
+         "save_fresh", "load_fresh", "NAME_VAR")
 STATE = tempfile.mkdtemp(prefix="claude-plus-test-newstate-")  # the panel's state folder: new-folders.json
 atexit.register(shutil.rmtree, STATE, True)
 
@@ -96,7 +96,7 @@ def panel():
         return got
     sub = type("S", (), {"Popen": Popen, "run": Run(), "TimeoutExpired": TimeoutExpired, "DEVNULL": -3,
                          "SubprocessError": Exception})
-    ns = {"os": os, "re": re, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
+    ns = {"os": os, "re": re, "shlex": shlex, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
           "trust_folder": lambda folder: None,  # the trust flag is agent-panel-trust.py's (test-trust.py), never the real ~/.claude.json here
           "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE,
@@ -201,6 +201,31 @@ class Start(Base):
         self.assertNotIn("--resume", args[2])
         self.assertEqual(kw["cwd"], self.dirs["with space"])
         self.assertEqual(kw["creationflags"], P["CREATE_NEW_CONSOLE"])
+
+    def test_picked_folder_unnamed(self):
+        # a picked folder has no typed name: the list form, no --name, no variable
+        P["start_new"](self.dirs["alpha"])
+        args, kw = Popen.starts[0]
+        self.assertIsInstance(args, list)
+        self.assertNotIn("--name", args[2])
+        self.assertNotIn(P["NAME_VAR"], kw["env"])
+
+    def test_resume_never_named(self):
+        # a listed session carries its session file's "name": a resume must not turn it into --name
+        P["open_session"]({"id": SID, "cwd": self.dirs["alpha"], "distro": None, "title": "alpha", "name": "Kept"})
+        P["open_session"]({"id": SID, "cwd": "/home/u/p", "distro": "Ubuntu", "title": "p", "name": "Kept"})
+        P["open_session"]({"id": SID, "cwd": "\\\\host\\share\\p", "distro": None, "title": "p", "name": "Kept"})
+        self.assertEqual(len(Popen.starts), 3)
+        for args, kw in Popen.starts:
+            self.assertNotIn("--name", " ".join(args))
+            self.assertNotIn(P["NAME_VAR"], kw["env"])
+
+    def test_named_inside_the_distro_shell_quoted(self):
+        P["open_session"]({"id": None, "cwd": "/home/u/p", "distro": "Ubuntu", "title": "p", "new_name": "it's & ok"},
+                          P["NEW"] % SID)
+        args, kw = Popen.starts[0]
+        line = args[-1][:-len("; " + P["KEEP_OPEN"])]
+        self.assertEqual(shlex.split(line)[-2:], ["--name", "it's & ok"])
 
     def test_gone_at_launch(self):
         p = self.dirs["gone"]
@@ -561,10 +586,22 @@ class Make(Base):
         self.assertNotIn("field", r)
         self.assertEqual(r["t"], "Starting a new session in fresh one…")
         args, kw = Popen.starts[0]
-        self.assertEqual(args[:2], ["cmd.exe", "/k"])
-        self.assertRegex(args[2], "& " + NEW_RX + "$")
+        # named as typed: one command line written out whole, the name in a variable inside quotes
+        self.assertRegex(args, '^cmd\\.exe /k "title claude: fresh one& ' + NEW_RX + ' --name "%CLAUDE_PLUS_NAME%""$')
+        self.assertEqual(kw["env"][P["NAME_VAR"]], "fresh one")
         self.assertEqual(kw["cwd"], path)
         self.assertEqual(self.kept, [path])
+
+    def test_typed_name_to_launch_and_card(self):
+        got, cards = [], []
+        r = self.make(self.tmp, "Quiet Garden & Notes", launch=lambda s, c: got.append((s, c)),
+                      fresh=lambda sid, name, cwd, distro, proc: cards.append(name))
+        self.assertFalse(r["err"])
+        (s, c), = got
+        self.assertEqual(s["new_name"], "Quiet Garden & Notes")
+        self.assertEqual(s["title"], "Quiet Garden & Notes")
+        self.assertRegex(c, "^" + NEW_RX + "$")
+        self.assertEqual(cards, ["Quiet Garden & Notes"])
 
     def test_refused_names_make_nothing(self):
         before = sorted(os.listdir(self.tmp))
@@ -631,6 +668,8 @@ class Make(Base):
         self.assertEqual(made, ["\\\\host\\share\\work\\proj"])
         args, kw = Popen.starts[0]
         self.assertEqual(args[0], "powershell.exe")
+        self.assertTrue(args[-1].endswith(" --name $env:CLAUDE_PLUS_NAME"))
+        self.assertEqual(kw["env"]["CLAUDE_PLUS_NAME"], "proj")
         self.assertEqual(kw["cwd"], "\\\\host\\share\\work\\proj")
 
     def test_wsl_folder_inside_the_distro(self):
@@ -639,7 +678,7 @@ class Make(Base):
         self.assertEqual(made, ["\\\\wsl.localhost\\Ubuntu\\home\\u\\proj"])
         args, kw = Popen.starts[0]
         self.assertEqual(args[:6], ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/u/proj", "--exec"])
-        self.assertRegex(args[-1], "^" + NEW_RX + "; ")
+        self.assertRegex(args[-1], "^" + NEW_RX + " --name proj; ")
 
     def test_wsl_folder_without_claude_inside(self):
         r, made = self.unc("\\\\wsl.localhost\\Ubuntu\\home\\u", "proj", False)
