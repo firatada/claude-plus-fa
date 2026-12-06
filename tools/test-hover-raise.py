@@ -26,7 +26,7 @@ def take(names, ns, methods=()):
 
 
 METHODS = ("hover_turn", "band", "hover_holds", "hover_raise", "hover_back", "above_panel", "covered", "surface",
-           "keep_under", "covers", "lift", "beneath", "stay_over", "find_windows")
+           "keep_under", "covers", "lift", "beneath", "own_over", "stay_over", "find_windows")
 ns = take({"HOVER_WAIT", "HOVER_EVERY", "LIFT_AGAIN"}, {"ctypes": ctypes}, METHODS)
 WAIT = ns["HOVER_WAIT"]
 

@@ -7110,7 +7110,7 @@ class Panel:
         the band goes back only once the pointer has left it (hover_back())."""
         if not self.visible or self.dragging or not hwnd or user32.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST
             return
-        if self.hover_holds() or self.beneath(hwnd):  # already right under it: nothing to move
+        if self.hover_holds() or (self.beneath(hwnd) and not self.own_over(hwnd)):  # already right under it, all of it
             return
         flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         user32.SetWindowPos(self.hwnd, hwnd, 0, 0, 0, 0, flags)  # hWndInsertAfter: right below that window
@@ -7191,6 +7191,16 @@ class Panel:
         flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
         user32.SetWindowPos(self.hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+
+    def own_over(self, hwnd):
+        """One of this process's shown windows stands above this window (the reply window alone over the terminal, the
+        rest of the band right under it: beneath() alone would call that in place)."""
+        h = user32.GetWindow(hwnd, 3)  # GW_HWNDPREV
+        while h:
+            if own(h) and user32.IsWindowVisible(h):
+                return True
+            h = user32.GetWindow(h, 3)
+        return False
 
     def beneath(self, hwnd):
         """The panel is directly under this window: below it, with nothing between them but this process's own

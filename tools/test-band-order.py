@@ -30,7 +30,7 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("keep_under", "covers", "lift", "beneath", "surface", "place_reply", "hover_holds")
+METHODS = ("keep_under", "covers", "lift", "beneath", "own_over", "surface", "place_reply", "hover_holds")
 ns = take({"REPLY_BELOW", "bring_front", "put"}, {"math": __import__("math"), "ctypes": ctypes,
                                                  "wt": __import__("ctypes.wintypes").wintypes}, METHODS)
 

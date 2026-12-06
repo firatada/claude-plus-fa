@@ -99,13 +99,13 @@ class Host:
     def __init__(self, z=(TERM, REPLY, STRIP, PANEL, OTHER), fg=PANEL):
         self.u = User32(z, fg)
         ns = take({"focus_session", "bring_front", "put_away"},
-                  {"click", "lift", "beneath", "hover_holds", "quiet"})
+                  {"click", "lift", "beneath", "own_over", "hover_holds", "quiet"})
         ns.update(user32=self.u, window_of=lambda pid: TERM, window_title=lambda h: "✳ invoice",
                   shown_name=lambda t: t[2:], folder_exists=lambda s: True, own=lambda h: h in BAND,
                   press=lambda *k: self.u.rec("press", k), err=lambda t: {"t": t, "err": True},
                   ok=lambda t: {"t": t, "err": False})
         self.ns = ns
-        P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "hover_holds", "quiet")})
+        P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet")})
         p = self.p = P()
         p.hwnd, p.visible, p.dragging, p.hover, p.used, p.raised, p.returns, p.wins = PANEL, True, False, None, 0, None, {}, {}
         s = {"id": "a", "pid": 7, "status": "idle", "name": "invoice"}

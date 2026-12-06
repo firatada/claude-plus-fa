@@ -1539,3 +1539,7 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - `test-reply.py` `AreaPinPage`'s newer-prompt case changed with it: the new reply now shows Latest, and the part with its answer is back when its chip is pressed.
 - `tools/back-to-latest-trial.py` in the hidden test instance at 100 %: a History row open with *Keep* typed in its box, then a new prompt and reply written to the transcript: the window showed **Latest · 19:44** with *May adds up.*, the draft saved (`m1#0` *Keep*), the row's dot and *1 more in another exchange* kept. Looked at, deleted.
 - Tests: `test-reply.py` `BackToLatestPage` 7 (new), the whole file 481.
+
+## 2026-12-06 The whole suite after the four changes: two old tests caught two misses
+- `test-band-order.py` `test_reply_window_alone_over_the_terminal` failed: the card-click fix's shortcut in `lift()` (the panel already `beneath()` the terminal) also held when the Reply window alone stood over it, so it stayed there. Fix: the shortcut also needs no band window above the terminal (`own_over()`). `test-band-order.py`, `test-card-click.py`, `test-hover-raise.py`, `test-tray-front.py` OK.
+- `test-card-glyphs.py` still expected the ring's old tooltip with its start time (*Waiting on Codex (started 14:02)*); the ring change words it *Waiting on Codex. The session started it and waits for its answer.* Expectation updated.
