@@ -47,7 +47,7 @@ def main():
     child = {}
 
     class Args:
-        dsf, dock, pyw, wait = None, "right", os.path.join(HERE, "..", "agent-panel.pyw"), 0
+        dsf, dock, pyw, wait = 1.0, "right", os.path.join(HERE, "..", "agent-panel.pyw"), 0
 
     def act(panel, ns):
         def look(name, tip=False):
@@ -68,6 +68,11 @@ def main():
         print("throwaway codex.exe pid", child["p"].pid, "under", os.getpid(), flush=True)
         look("1-idle-codex")
         look("1-idle-codex-tooltip", tip=True)
+        child["q"] = subprocess.Popen([fake, "-n", "600", "127.0.0.1"], stdout=subprocess.DEVNULL,
+                                      creationflags=0x08000000)  # a second run: "Waiting on Codex, 2 runs"
+        look("1-idle-codex-2-runs-tooltip", tip=True)
+        child["q"].kill()
+        child["q"].wait()
         sf = os.path.join(os.environ["USERPROFILE"], ".claude", "sessions", "%d.json" % os.getpid())
         with open(sf) as f:
             o = json.load(f)
@@ -85,9 +90,10 @@ def main():
     try:
         ist.run(Args, out, base, act=act)
     finally:
-        if child.get("p") and child["p"].poll() is None:
-            child["p"].kill()
-            child["p"].wait()
+        for k in ("p", "q"):
+            if child.get(k) and child[k].poll() is None:
+                child[k].kill()
+                child[k].wait()
         time.sleep(0.5)
         shutil.rmtree(base, ignore_errors=True)
 

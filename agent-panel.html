@@ -205,10 +205,10 @@ body.top #find { display: contents; }
 /* open and waiting for you: no dot at all (2026-12-04, the maintainer: the still violet ring went; only work, a
    question and a closed session carry a sign). fill() hides it; the words "Open, waiting for you" stay in the
    card's label */
-/* waiting on an outside agent the session started (Codex, a `claude -p` run, Gemini: agent-panel.pyw
-   outside_agents()): three violet dashes turning, apart from the working arc by colour and by shape, in the dot's
-   place while the session itself is not working, beside the dot (left of it) when it is (or asks). Its tooltip names the agent and
-   when it started. Under reduced motion the dashes stand still, still a different shape from the still arc */
+/* waiting on an outside agent the session started that is not Claude (Codex, Gemini: agent-panel.pyw
+   outside_agents(); a claude -p run is the badge's alone): three violet dashes turning, apart from the working arc by
+   colour and by shape, in the dot's place while the session itself is not working, beside the dot (left of it) when
+   it is (or asks). Its tooltip names the agent and how many runs. Under reduced motion the dashes stand still, still a different shape from the still arc */
 .ox { flex: none; width: 10px; height: 10px; color: var(--violet); }
 .ox[hidden], .dot[hidden] { display: none; }
 .ox svg { display: block; animation: spin 1.6s linear infinite; }
@@ -1001,7 +1001,7 @@ const EXCLUDED_TIP = "Excluded sessions are the hidden, deleted and headless one
 const usable = s => s.here || !!s.away;
 const STATUS = {ask: "A prompt in it waits for your answer", busy: "Working", idle: "Open, waiting for you", "": "Closed"};
 // an open session with child runs or subagents running (the badge on the right of its card), or waiting on an
-// outside agent it started (the violet dashes at its dot)
+// outside agent that is not Claude it started (the violet dashes at its dot)
 const delegated = s => !!s.status && !!((s.bg || []).length || (s.agents || []).length);
 // the session's own state, which its dot shows: the turning arc means it works itself
 // a session the "+" menu just started (agent-panel.pyw fresh_view()) counts as open from its first moment: its
@@ -1032,10 +1032,15 @@ function clock(ms) {
 // Background work never makes it say working: that is the badge's ("2 background runs, 3:10")
 const said = (s, st) => s.starting ? "Starting" : st === "busy" && own(s) ? "Working, " + clock(Date.now() - s.turn)
                        : STATUS[st];
-// the outside agents a session waits on: "Waiting on Codex (started 14:02)", several joined with "and"
+// the agents that are not Claude a session waits on (a claude -p run is the badge's): "Waiting on Codex", with more
+// than one run "Waiting on Codex, 2 runs"; several kinds "Waiting on Codex (2 runs) and Gemini"; a kind the panel
+// cannot name "another model"
 function agentsSaid(s) {
-  const a = (s.agents || []).map(x => x.name + " (started " + hm(x.since) + ")");
-  return a.length ? "Waiting on " + (a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0]) : "";
+  const a = s.agents || [], runs = x => Math.max(1, x.runs || 1), who = x => x.name || "another model";
+  if (!a.length) return "";
+  if (a.length === 1) return "Waiting on " + who(a[0]) + (runs(a[0]) > 1 ? ", " + runs(a[0]) + " runs" : "");
+  const w = a.map(x => who(x) + (runs(x) > 1 ? " (" + runs(x) + " runs)" : ""));
+  return "Waiting on " + w.slice(0, -1).join(", ") + " and " + w[w.length - 1];
 }
 function bgSaid(s) {
   const n = (s.bg || []).length;
@@ -1057,7 +1062,8 @@ function dotTip(s, st) {
   if (st === "ask") return "Asking: a prompt in this session waits for your answer.";
   return st === "" ? "Closed: this session is not running. Double-click the card to open it." : STATUS[st] + ".";
 }
-const agentsTip = s => agentsSaid(s) + ". The session started it and waits for its answer.";
+const agentsTip = s => agentsSaid(s) + ((s.agents || []).reduce((n, x) => n + Math.max(1, x.runs || 1), 0) > 1
+  ? ". The session started them and waits for their answers." : ". The session started it and waits for its answer.");
 
 // green under 50 %, gold under 80 %, red above, as on the status line; colour and figure both
 // come from the same rounded value, so the two can never disagree

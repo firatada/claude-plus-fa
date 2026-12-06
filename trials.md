@@ -1506,3 +1506,11 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Looked at in the hidden test instance at 100 % (`state-rings-trial.py`): the area box open, the rows framed and answered with a block's own box, the chips, tabs and History rows; the corners zoomed 6 times: the tab's top and right edges on the frame's, no gap. Screenshots deleted.
 - Tests: `test-reply.py` 465 (AreaPinPage, RowsPinPage, QuickPage, TableRowsPage find Pin on its frame's corner), `test-states.py` 6.
 - Mindmap followed: `design.md` § Before a UI change.
+
+## 2026-12-06 The dashed ring only for agents that are not Claude
+- Asked: a `claude -p` run lit both the badge and the dashed ring; the ring is now only for another model (Codex, Gemini, Qwen Code, OpenCode, Aider), and its tooltip names what runs.
+- `outside_agents()` no longer adds `child_runs()` as *Claude Code* (its `runs` argument went); each kind counts its runs, a process under another agent process being part of that run (the companion, `codex.js` and `codex.exe` of one task are 1).
+- Checked that the working tests still hold for a `claude -p` run alone: it is in `bg`, so `groupOf()`, `delegated()`, `bg_start()` and the tray's `working()` count it as before; for Codex they count `agents` as before.
+- Tests: `test-outside-agents.py` 20 (Codex only, `claude -p` only, both, none; one run and two; the tooltip words; the card's group and the tray's count in each).
+- Looked at in the hidden test instance at 100 % (`tools/outside-agent-trial.py`, a copy of PING.EXE named codex.exe, then a second): *Waiting on Codex, 2 runs. The session started them and waits for their answers.* Screenshots deleted.
+- Mindmap followed: `tooltip.md` (the tooltip says what the mark means), `design.md` § Before a UI change.

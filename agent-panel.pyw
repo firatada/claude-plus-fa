@@ -3555,20 +3555,25 @@ def job_session(job):
     return None
 
 
-def outside_agents(live, table, runs, cache):
-    """{session id: [{"name", "since", "pid"}]}: the outside agents each open session waits on, one per agent, the
-    oldest start kept. A process counts while it lives and either its chain of parents reaches the session's own
-    process (each parent older than its child, the nearest session winning, as child_runs()) or it is a detached
-    Codex task-worker whose job record names the session. A Claude Code run the session started (`claude -p`,
-    child_runs()) counts as "Claude Code". cache: (pid, parent, name) -> (agent, job, session of the job) or None,
-    so a command line is read once per process."""
+def outside_agents(live, table, cache):
+    """{session id: [{"name", "since", "pid", "runs"}]}: the outside agents each open session waits on, agents that
+    are not Claude (Codex, Gemini, ...), one entry per kind, the oldest start kept and its runs counted. A process
+    counts while it lives and either its chain of parents reaches the session's own process (each parent older than
+    its child, the nearest session winning, as child_runs()) or it is a detached Codex task-worker whose job record
+    names the session; one whose parent chain passes another agent process first is part of that run, not a run of
+    its own. A Claude Code run the session started (`claude -p`, child_runs()) is never one: it is the badge's.
+    cache: (pid, parent, name) -> (agent, job, session of the job) or None, so a command line is read once per
+    process."""
     by_pid = {int(r["pid"]): sid for sid, r in live.items()}
-    out = {}
+    out, kind = {}, {}
 
     def add(sid, who, since, pid):
         have = out.setdefault(sid, {})
-        if who not in have or since < have[who]["since"]:
-            have[who] = {"name": who, "since": since, "pid": pid}
+        if who not in have:
+            have[who] = {"name": who, "since": since, "pid": pid, "runs": 0}
+        elif since < have[who]["since"]:
+            have[who].update(since=since, pid=pid)
+        have[who]["runs"] += 1
     for pid, (ppid, name) in table.items():
         n = name.lower()
         if n not in AGENT_IMAGES and n not in SCRIPT_HOSTS:
@@ -3577,13 +3582,13 @@ def outside_agents(live, table, runs, cache):
         if key not in cache:
             got = agent_of(name, command_line(pid) if n in SCRIPT_HOSTS else None)
             cache[key] = got and (got[0], got[1], job_session(got[1]) if got[1] else None)
-        got = cache[key]
-        if not got:
-            continue
+        if cache[key]:
+            kind[pid] = cache[key]
+    for pid, got in kind.items():
         t = t0 = born(pid)
         if not t:
             continue
-        cur, sid = pid, None
+        cur, sid, inner = pid, None, False
         for _ in range(24):
             up = table.get(cur, (0, ""))[0]
             bu = born(up) if up else None
@@ -3592,15 +3597,17 @@ def outside_agents(live, table, runs, cache):
             sid = by_pid.get(up)
             if sid:
                 break
+            if up in kind:
+                inner = True
+                break
             cur, t = up, bu
+        if inner:
+            continue
         sid = sid or (got[2] if got[2] in live else None)
         if sid and int(live[sid]["pid"]) != pid:
             add(sid, got[0], (t0 - FT_EPOCH) / 1e7, pid)
     for key in [k for k in cache if k[0] not in table]:
         del cache[key]
-    for sid, items in runs.items():
-        for r in items:
-            add(sid, "Claude Code", r["since"], r["pid"])
     return {sid: sorted(v.values(), key=lambda a: a["since"]) for sid, v in out.items()}
 
 
@@ -6866,7 +6873,7 @@ class Panel:
         except Exception:
             table, runs = {}, {}
         try:
-            agents = outside_agents(live, table, runs, self.cmds)
+            agents = outside_agents(live, table, self.cmds)
         except Exception:
             agents = {}
         for s in self.sessions:
@@ -9880,7 +9887,7 @@ class Panel:
                              "viaOpen": bool((self.returns.get(s["id"]) or {}).get("open")),
                              "credit": credit.get(s["id"]), "lead": s["id"] in leads,
                              "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])],
-                             "agents": [{"name": a["name"], "since": int(a["since"] * 1000)}
+                             "agents": [{"name": a["name"], "since": int(a["since"] * 1000), "runs": a.get("runs", 1)}
                                         for a in s.get("agents", [])] if s["status"] else [],
                              **self.fresh_view(s)}
                             for s in self.sessions if shown(s, now, hours)],

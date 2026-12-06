@@ -52,8 +52,8 @@ class Tree:
     def table(self):
         return {pid: (v[0], v[1]) for pid, v in self.p.items()}
 
-    def run(self, live, runs=None):
-        return self.ns["outside_agents"](live, self.table(), runs or {}, self.cache)
+    def run(self, live):
+        return self.ns["outside_agents"](live, self.table(), self.cache)
 
     def close(self):
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -94,11 +94,25 @@ class Detect(unittest.TestCase):
                  200: (100, "cmd.exe", 1010, "cmd /c codex exec hi"), 210: (200, "codex.exe", 1011, None)}
         self.assertEqual([a["name"] for a in self.tree(procs).run(LIVE)["S"]], ["Codex"])
 
-    def test_claude_p_child(self):
-        # child_runs() finds it (its own tests); here it is named "Claude Code"
-        runs = {"S": [{"kind": "run", "since": 1500.5, "pid": 400}]}
-        out = self.tree({1: (0, "explorer.exe", 0, None), 100: (1, "claude.exe", 1000, "")}).run(LIVE, runs)
-        self.assertEqual(out["S"], [{"name": "Claude Code", "since": 1500.5, "pid": 400}])
+    def test_claude_p_child_is_not_one(self):
+        # a claude -p run (child_runs(), the badge's) never lights the ring: only agents that are not Claude do
+        procs = {1: (0, "explorer.exe", 0, None), 100: (1, "claude.exe", 1000, ""),
+                 200: (100, "bash.exe", 1010, "bash"), 400: (200, "claude.exe", 1500, "claude -p hi")}
+        self.assertEqual(self.tree(procs).run(LIVE), {})
+
+    def test_codex_and_claude_p(self):
+        procs = codex_tree()
+        procs[400] = (200, "claude.exe", 1500, "claude -p hi")
+        out = self.tree(procs).run(LIVE)
+        self.assertEqual([(a["name"], a["runs"]) for a in out["S"]], [("Codex", 1)])
+
+    def test_one_run_counts_once_and_two_runs_twice(self):
+        # the companion, codex.js and codex.exe under it are one run; a second codex exec beside it is a second
+        out = self.tree(codex_tree()).run(LIVE)
+        self.assertEqual(out["S"][0]["runs"], 1)
+        procs = codex_tree()
+        procs[420] = (200, "codex.exe", 1050, None)
+        self.assertEqual(self.tree(procs).run(LIVE)["S"][0]["runs"], 2)
 
     def test_gemini_child(self):
         procs = {1: (0, "explorer.exe", 0, None), 100: (1, "claude.exe", 1000, ""),
@@ -178,6 +192,8 @@ class Working(unittest.TestCase):
         self.assertFalse(w({"status": "idle", "agents": []}))
         self.assertFalse(w({"status": "idle", "waiting": True, "agents": [{"name": "Codex"}]}))
         self.assertFalse(w({"status": None, "agents": [{"name": "Codex"}]}))
+        # a claude -p run alone: no ring, still working through the badge's work
+        self.assertTrue(w({"status": "idle", "bg": [{"kind": "run"}], "agents": []}))
 
     def test_timer_starts_with_the_agent(self):
         ns = pyw(cls_methods=("bg_start",))
@@ -194,12 +210,19 @@ PAGE_TESTS = r"""
 const NOW = Date.UTC(2026, 11, 3, 11, 30), T0 = Date.UTC(2026, 11, 3, 11, 2);
 Date.now = () => NOW;
 const S = (o) => Object.assign({id: o.title, here: true, bg: [], agents: []}, o);
-const codex = {name: "Codex", since: T0}, cp = {name: "Claude Code", since: T0 + 180000};
+const codex = {name: "Codex", since: T0, runs: 1}, codex2 = {name: "Codex", since: T0, runs: 2};
+const gem = {name: "Gemini", since: T0, runs: 1};
 console.log(JSON.stringify({
   one: agentsSaid(S({title: "a", status: "idle", agents: [codex]})),
-  two: agentsSaid(S({title: "a", status: "idle", agents: [codex, cp]})),
-  three: agentsSaid(S({title: "a", status: "idle", agents: [codex, cp, {name: "Gemini", since: T0}]})),
+  oneTwo: agentsSaid(S({title: "a", status: "idle", agents: [codex2]})),
+  two: agentsSaid(S({title: "a", status: "idle", agents: [codex2, gem]})),
+  three: agentsSaid(S({title: "a", status: "idle", agents: [codex, gem, {name: "Qwen Code", since: T0}]})),
+  unknown: agentsSaid(S({title: "a", status: "idle", agents: [{since: T0}]})),
+  tipOne: agentsTip(S({title: "a", status: "idle", agents: [codex]})),
+  tipTwo: agentsTip(S({title: "a", status: "idle", agents: [codex2]})),
   none: agentsSaid(S({title: "a", status: "idle"})),
+  bgOnly: groupOf(S({title: "a", status: "idle", bg: [{kind: "run", what: "claude -p", for: "1 min"}]})),
+  bgOnlyRing: agentsSaid(S({title: "a", status: "idle", bg: [{kind: "run", what: "claude -p", for: "1 min"}]})),
   group: groupOf(S({title: "a", status: "idle", agents: [codex]})),
   dot: stateOf(S({title: "a", status: "idle", agents: [codex]})),
   figure: figureOf(S({title: "a", status: "idle", agents: [codex]})),
@@ -227,17 +250,25 @@ class Page(unittest.TestCase):
         cls.r = json.loads(out.stdout)
 
     def test_words(self):
-        self.assertEqual(self.r["one"], "Waiting on Codex (started 11:02)")
-        self.assertEqual(self.r["two"], "Waiting on Codex (started 11:02) and Claude Code (started 11:05)")
-        self.assertEqual(self.r["three"], "Waiting on Codex (started 11:02), Claude Code (started 11:05) and Gemini (started 11:02)")
+        self.assertEqual(self.r["one"], "Waiting on Codex")
+        self.assertEqual(self.r["oneTwo"], "Waiting on Codex, 2 runs")
+        self.assertEqual(self.r["two"], "Waiting on Codex (2 runs) and Gemini")
+        self.assertEqual(self.r["three"], "Waiting on Codex, Gemini and Qwen Code")
+        self.assertEqual(self.r["unknown"], "Waiting on another model")
+        self.assertEqual(self.r["tipOne"], "Waiting on Codex. The session started it and waits for its answer.")
+        self.assertEqual(self.r["tipTwo"], "Waiting on Codex, 2 runs. The session started them and waits for their answers.")
         self.assertEqual(self.r["none"], "")
+
+    def test_claude_p_only_is_the_badge(self):
+        self.assertEqual(self.r["bgOnly"], "busy")     # still sorts and breathes as working, through the badge
+        self.assertEqual(self.r["bgOnlyRing"], "")     # no ring
 
     def test_card(self):
         self.assertEqual(self.r["group"], "busy")       # sorts with the working cards, green tint and ring
         self.assertEqual(self.r["dot"], "idle")         # its own state stays open: the dashes take the dot's place
         self.assertEqual(self.r["figure"], "bg")        # the hero conducts
         self.assertEqual(self.r["since"], Date_T0)      # the time's place counts from the agent's start
-        self.assertIn("waiting on codex (started 11:02)", self.r["label"])
+        self.assertIn("waiting on codex", self.r["label"])
 
 
 Date_T0 = int(datetime.datetime(2026, 12, 3, 11, 2, tzinfo=datetime.timezone.utc).timestamp() * 1000)
