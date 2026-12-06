@@ -309,6 +309,7 @@ class Skills(unittest.TestCase):
         write(self.dest["save-context-fa"], "my own steps\n")
         out = self.put()
         self.assertIn("kept    your own %s" % self.dest["save-context-fa"], out)
+        self.assertNotIn("copied  save-context-fa", out, "a kept skill is not said to be copied")
         self.assertEqual(self.read(self.dest["save-context-fa"]), b"my own steps\n")
         self.assertEqual(self.read(self.dest["opus-lead-fa"]), self.read(self.src["opus-lead-fa"]))
         # an older shipped text (one claude-plus wrote) is replaced by the new one

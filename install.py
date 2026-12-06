@@ -127,7 +127,7 @@ def put_skills():
     for src, dest, kind in manifest():
         if kind != "skill":
             continue
-        name = os.path.basename(dest)
+        name, wrote = os.path.basename(dest), False
         for root, _, files in os.walk(os.path.join(HERE, src)):
             for n in files:
                 rel = os.path.relpath(os.path.join(root, n), os.path.join(HERE, src)).replace("\\", "/")
@@ -140,7 +140,9 @@ def put_skills():
                 os.makedirs(os.path.dirname(to), exist_ok=True)
                 shutil.copyfile(os.path.join(root, n), to)
                 record[key] = ours + ([new] if new not in ours else [])
-        print("copied  %s -> %s" % (name, os.path.dirname(os.path.join(HOME, *dest.split("/")))))
+                wrote = True
+        if wrote:
+            print("copied  %s -> %s" % (name, os.path.dirname(os.path.join(HOME, *dest.split("/")))))
     os.makedirs(os.path.dirname(SKILLS_RECORD), exist_ok=True)
     with open(SKILLS_RECORD + ".tmp", "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
