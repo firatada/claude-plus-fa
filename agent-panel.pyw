@@ -1137,6 +1137,8 @@ ZOOM_SETTLE = 0.6      # seconds after the panel's own page is zoomed before its
 TOP_MIN = 780          # logical pixels: the narrowest the top strip holds its controls whole, every tab dropped and the
                        # search at its 120 (762 measured with a one-digit count, room for three); narrower, it is zoomed
 SCAN_EVERY = 15        # seconds
+PASTE_BUBBLE_MAX = 300  # seconds: the longest the mascot's "Pasted. Press Enter" bubble stands when no submit is seen
+PASTE_WATCH = 0.5       # seconds between two looks at the transcripts of the sessions a bubble waits on
 LIVE_EVERY = 2         # seconds; only ~/.claude/sessions is read, so a closed session loses its dot quickly
 AT_LOOK = 8388608      # bytes from a transcript's end searched for its last prompt or reply (last_at()); past it, the
                        # file's time stands in
@@ -6231,6 +6233,7 @@ class Panel:
         # to Session and Copy put in exactly the text the window showed, even one held while an answer box was typed in
         self.reply_seen = {}
         self.send_lock, self.send_to = threading.Lock(), None  # Send to Session: one paste at a time (reply_send())
+        self.pastes, self.paste_last = {}, {}  # the mascot's bubble: {session id: {name, at, base}}; last_prompt()'s cache
         self.pinned = None  # the replies pinned per session (agent-reply.py Pins)
         if self.reply_mod:
             try:
@@ -6356,6 +6359,7 @@ class Panel:
         threading.Thread(target=hotkey_loop, args=(self.events,), daemon=True).start()
         threading.Thread(target=self.watch_status, daemon=True).start()
         threading.Thread(target=self.watch_paste, daemon=True).start()
+        threading.Thread(target=self.watch_pastes, daemon=True).start()
         self.take_over_terminals()  # handed over by the panel an update replaced, else shown: a crash left them
         self.shown_again = 0.0
         self.icon = tray(self.events, self.opts, lambda: bool(self.hidden_terms))
@@ -9318,8 +9322,13 @@ class Panel:
         try:
             self.send_to = name
             self.card_say(sid, ok("Pasting…"), stay=True)
+            base = self.prompt_id(s)  # the latest prompt before the paste: a different one later is the Enter
             r = self.paste_reply(sid, answers)
-            self.card_say(sid, ok("Pasted. Press Enter to send it.") if not r["err"] else r)
+            if r["err"]:
+                self.card_say(sid, r)
+            else:
+                self.card_say(sid, {"gone": True})  # "Pasted. Press Enter to send it." is the mascot's bubble
+                self.paste_mark(sid, name, base)
             return r
         finally:
             self.send_to = None
@@ -9332,6 +9341,52 @@ class Panel:
             self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(dict(r, stay=stay, card=True)), json.dumps(sid)))
         except Exception:
             pass
+
+    def prompt_id(self, s):
+        """The uuid of the latest prompt typed in session s (last_prompt()), None when there is none or it cannot be read."""
+        try:
+            return (last_prompt(s["path"], self.paste_last) or {}).get("id")
+        except (OSError, KeyError, TypeError):
+            return None
+
+    def paste_mark(self, sid, name, base):
+        """A paste waits for its Enter: the mascot's bubble names the session until a new prompt shows in its
+        transcript (paste_check()). One bubble per session; a new paste replaces the older one. Never shown for a paste
+        already sent: base is the latest prompt before the paste."""
+        self.pastes[sid] = {"name": name, "at": time.time(), "base": base}
+        self.paste_check()
+        self.push()
+
+    def paste_check(self):
+        """Drops the bubbles whose paste was sent (the session's latest prompt is not the one before the paste), whose
+        session closed or left the list, or that stood PASTE_BUBBLE_MAX seconds. True when any went."""
+        now, gone = time.time(), []
+        for sid, m in list(self.pastes.items()):
+            s = self.find(sid)
+            if not s or not s.get("status") or now - m["at"] > PASTE_BUBBLE_MAX or self.prompt_id(s) != m["base"]:
+                gone.append(sid)
+        for sid in gone:
+            self.pastes.pop(sid, None)
+        return bool(gone)
+
+    def paste_view(self):
+        """The bubble's words for the page: the newest paste still waiting, or None."""
+        if not self.pastes:
+            return None
+        sid, m = max(self.pastes.items(), key=lambda kv: kv[1]["at"])
+        return {"sid": sid, "name": m["name"], "t": "Pasted. Press Enter to send it.", "at": int(m["at"] * 1000)}
+
+    def watch_pastes(self):
+        """On a thread of its own: while a bubble waits, the transcripts are looked at every PASTE_WATCH seconds, so the
+        bubble goes within about a second of the Enter."""
+        while True:
+            time.sleep(PASTE_WATCH)
+            if self.pastes:
+                try:
+                    if self.paste_check():
+                        self.push()
+                except Exception:
+                    pass
 
     def paste_reply(self, sid, answers):
         """Send to Session: each reply answered, whole, with the answers inside it (reply_text(), Copy's text: each
@@ -9943,6 +9998,7 @@ class Panel:
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
                "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view()}
         out["spend"] = spend_of(credit, now)  # the spending section above Status, or None
+        out["paste"] = self.paste_view()  # the mascot's "Pasted. Press Enter" bubble, or None
         out["models"] = models  # its lines on which model did the work in Opus lead sessions, or None
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen

@@ -996,21 +996,26 @@ class SendOnce(unittest.TestCase):
         p.sessions, p.send_lock, p.send_to = [{"id": "s1", "name": "gameclub"}], threading.Lock(), None
         p.window = type("W", (), {"evaluate_js": lambda self, js: said.append(js)})()
         p.paste_reply = lambda sid, answers: paste(p)
+        p.marked = []
+        p.prompt_id = lambda s: "u0"
+        p.paste_mark = lambda sid, name, base: p.marked.append((sid, name, base))
         return p, said
 
-    def test_the_card_says_pasting_then_pasted(self):
+    def test_the_card_says_pasting_then_the_mascot_takes_over(self):
         p, said = self.panel(lambda p: {"t": "Pasted into gameclub: 1 answer inside the reply. Press Enter there to send it.", "err": False})
         r = p.reply_send("s1", [])
         self.assertFalse(r["err"])
         self.assertEqual([json.loads(js[len("app.say("):js.rindex(", ")]) for js in said],
                          [{"t": "Pasting…", "err": False, "stay": True, "card": True},
-                          {"t": "Pasted. Press Enter to send it.", "err": False, "stay": False, "card": True}])
+                          {"gone": True, "stay": False, "card": True}])  # "Pasted. Press Enter" is the mascot's bubble
         self.assertTrue(said[0].endswith(', "s1")'))
+        self.assertEqual(p.marked, [("s1", "gameclub", "u0")])  # marked with the prompt before the paste
 
     def test_a_failure_shows_on_the_card(self):
         p, said = self.panel(lambda p: {"t": "Could not paste it: the terminal left the front. Use Copy.", "err": True})
         self.assertTrue(p.reply_send("s1", [])["err"])
         self.assertIn('"Could not paste it: the terminal left the front. Use Copy.", "err": true, "stay": false', said[-1])
+        self.assertEqual(p.marked, [])  # a failed paste has no bubble
 
     def test_a_second_send_while_one_runs_is_refused(self):
         inner = []
