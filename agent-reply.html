@@ -73,7 +73,9 @@
      right as Latest's are shown, every feature the same; answers typed there are kept as any answer is, and its row
      carries a dot while one is not sent. The list folds to a thin strip and back (kept as "reply_history"; with no
      choice kept a window narrower than HIST_NARROW starts folded); folded, the strip still lists the exchanges as narrow
-     buttons showing their number alone, 1 the Latest (2026-12-06); another session shows its own list. -->
+     buttons showing their number alone, 1 the Latest (2026-12-06); another session shows its own list. An older
+     exchange shows its own prompt over its replies in a quiet box, its first lines cut, opened whole by a click and
+     shut by another; not a reply, so no answer box, never copied or sent (2026-12-06). -->
 <style>
 :root {
   --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
@@ -423,6 +425,26 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
   border-radius: var(--r-ctl); background: rgba(27, 77, 245, .025); pointer-events: none; }
 .ansrow.area { margin: 6px 0 4px; }
 #empty { color: var(--muted); padding: 6px 0; }
+/* an older exchange's own prompt (asked 2026-12-06), over its replies: a quiet box, not a reply (no answer box, never
+   sent or copied), its first PROMPT_LINES lines cut with an ellipsis; when cut, a click anywhere on it opens the
+   whole text and another shuts it again, the chevron saying which */
+#prompt { margin: 0 0 12px; padding: 6px 10px 7px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--bg); color: var(--muted); cursor: default; user-select: none;
+  transition: border-color .16s ease-out, transform .16s ease-out; }
+#prompt.new { animation: drop .16s var(--snap); }
+#prompt[hidden] { display: none; }
+#prompt .pl { display: flex; align-items: center; gap: 6px; color: var(--faint); font: 600 11px/16px "Segoe UI", system-ui, sans-serif; }
+#prompt .pl svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+  stroke-linejoin: round; flex: none; transform: rotate(90deg); transition: transform .16s var(--snap); }
+#prompt:not(.cut) .pl svg { display: none; }
+#prompt.open .pl svg { transform: rotate(-90deg); }
+#prompt .pt { margin-top: 1px; font: 400 12px/17px "Segoe UI", system-ui, sans-serif; white-space: pre-wrap;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#prompt.open .pt { display: block; -webkit-line-clamp: unset; }
+#prompt.cut { cursor: pointer; }
+#prompt.cut:hover { border-color: var(--blue); }
+#prompt.cut:hover .pl { color: var(--blue); }
+#prompt.cut:active { transform: scale(.99); }
 #empty[hidden], #miss[hidden] { display: none; }
 /* selections that are not in the reply text */
 #miss { flex: none; padding: 6px 28px 6px var(--edge); border-top: 1px solid var(--line); color: var(--muted);
@@ -464,7 +486,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 <div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
 <div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
-<div id="body"><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
+<div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
 <div id="miss" hidden></div>
 <div id="foot"><div class="fline"><span id="count"></span><span id="say" role="status"></span></div>
   <div class="frow"><div class="ansrow whole" id="whole" hidden></div>
@@ -2379,6 +2401,7 @@ document.addEventListener("click", e => {
   if (a && a.closest("#head")) { e.preventDefault(); return; }  // the head's press opens it on release (below)
   if (a) { e.preventDefault(); if (!dragged(e)) openLink(a); return; }  // never opened in the page itself; its paragraph's box is not opened or toggled
   if (tg.closest("#replies .lnote")) return;
+  if (tg.closest("#prompt")) { if ($("prompt").classList.contains("cut") && !dragged(e)) promptToggle(); return; }  // never an answer box
   const qb = tg.closest(".quick button");
   if (qb) { const t = qb.closest(".ansrow").firstChild; tipHide(); quickPut(t, qb.dataset.quick); clipFollow(t, true); return; }  // never the paragraph's click
   const fc = tg.closest(".ans .ic");
@@ -2542,6 +2565,73 @@ function showExchange(id) {
     apply();
     $("body").scrollTop = 0;
   });
+}
+// ---------- an older exchange's prompt ----------
+// Over the replies of an exchange shown from the history list (asked 2026-12-06; never on Latest or a pin's chip):
+// the prompt typed, whole as agent-panel.pyw sends it (older.prompt), in a quiet box apart from the replies: no answer
+// box, never in Copy or a send. Its first PROMPT_LINES lines, cut with an ellipsis; when cut, a click anywhere on it
+// opens the whole text and another shuts it (promptOpen: the exchange whose prompt is open, so a redraw keeps it).
+const PROMPT_LINES = 3;  // = the -webkit-line-clamp of #prompt .pt
+let promptKey = null, promptOpen = null, promptJob = null;
+function promptOf() {
+  return !view && xview && older && older.id === xview && older.prompt && older.prompt.text ? older.prompt : null;
+}
+function promptSync() {
+  const box = $("prompt"), p = promptOf(), key = p ? JSON.stringify([xview, p.when, p.text]) : null;
+  if (key === promptKey) { promptFit(); return; }
+  promptKey = key;
+  clearTimeout(promptJob);
+  if (promptOpen !== xview) promptOpen = null;
+  box.hidden = !p;
+  box.classList.remove("new", "open", "cut");
+  if (!p) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="pl"><span>Your prompt${p.when ? " of " + esc(p.when) : ""}</span>${CHEV}</div><div class="pt"></div>`;
+  box.querySelector(".pt").textContent = p.text;
+  box.classList.toggle("open", promptOpen === xview);
+  void box.offsetWidth;
+  box.classList.add("new");  // it fades in from above, as what appears does
+  promptFit();
+}
+// cut or whole at the width it has now; a box that fits whole is no control (no pointer, no tooltip)
+function promptFit() {
+  const box = $("prompt"), t = box.querySelector(".pt");
+  if (box.hidden || !t || !box.offsetParent || t.style.height) return;  // hidden or folded: measured when shown
+  const cut = t.scrollHeight > parseFloat(getComputedStyle(t).lineHeight) * PROMPT_LINES + 1;
+  if (!cut && promptOpen === xview) { promptOpen = null; box.classList.remove("open"); }
+  const open = promptOpen === xview;
+  box.classList.toggle("cut", cut);
+  if (cut) {
+    box.setAttribute("role", "button");
+    box.setAttribute("aria-expanded", String(open));
+    box.dataset.tip = open ? "Shows only the first lines of your prompt" : "Shows your whole prompt";
+  } else {
+    box.removeAttribute("role");
+    box.removeAttribute("aria-expanded");
+    delete box.dataset.tip;
+  }
+}
+function promptToggle() {
+  const box = $("prompt"), t = box.querySelector(".pt"), opening = promptOpen !== xview;
+  clearTimeout(promptJob);
+  t.style.height = "";
+  const from = t.offsetHeight;
+  box.classList.add("open");
+  const full = t.offsetHeight;
+  box.classList.remove("open");
+  const shut = t.offsetHeight;
+  promptOpen = opening ? xview : null;
+  tipHide();
+  const end = () => { t.style.height = t.style.transition = ""; box.classList.toggle("open", opening); promptFit(); size(); };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { end(); return; }
+  // it grows open from its measured height and shrinks shut, quicker, before the lines are cut again
+  box.classList.add("open");
+  t.style.height = from + "px";
+  void t.offsetHeight;
+  const ms = opening ? 160 : 100;
+  t.style.transition = `height ${ms}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+  t.style.height = (opening ? full : shut) + "px";
+  box.setAttribute("aria-expanded", String(opening));
+  promptJob = setTimeout(end, ms + 20);
 }
 function pinDo(mode, id, old) {  // id: a reply's, or a framed part's ("<message id>#<a>-<b>", area: its markdown)
   if (rowRange(id)) return;  // rows framed as a whole have no Pin: pin a frame round the table
@@ -2949,7 +3039,7 @@ function dropArea(k) {  // an area taken into another: its answer, draft and box
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr"), code: !!e.target.closest("#replies .code pre"), detail: 1};
+  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre"), detail: 1};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   if (areaPress(c) !== "area") return;
   if (typing()) document.activeElement.blur();  // as a press outside a box always did: the box is left
@@ -3040,7 +3130,8 @@ function natural() {
   // the replies' own height, not #body's scrollHeight: that is never less than the window gives it, so a shorter
   // content (another session, a pinned reply) would leave the window as tall as before
   const cs = getComputedStyle($("body"));
-  const body = $("replies").offsetHeight + ($("empty").hidden ? 0 : $("empty").offsetHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const pr = $("prompt"), prompt = pr.hidden ? 0 : pr.offsetHeight + parseFloat(getComputedStyle(pr).marginBottom);
+  const body = prompt + $("replies").offsetHeight + ($("empty").hidden ? 0 : $("empty").offsetHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   const main = ($("ask").hidden ? 0 : $("ask").offsetHeight) + body + ($("miss").hidden ? 0 : $("miss").offsetHeight) +
     $("foot").offsetHeight;
   // the history list scrolls inside; open, it keeps room for a few rows (at most HIST_MIN_H)
@@ -3098,6 +3189,7 @@ function apply() {
     mark();
     count();
   }
+  promptSync();  // also between two exchanges with no reply, which draw nothing new
   restoreNow();
 }
 
@@ -3282,6 +3374,7 @@ function quickRefit() {
   if (w === mainW) return;
   mainW = w;
   document.querySelectorAll("#replies .ansrow, #whole.made").forEach(quickFit);
+  promptFit();  // the prompt's lines wrap again: it may be cut now, or fit whole
   if (S) size();
 }
 new ResizeObserver(quickRefit).observe($("main"));

@@ -188,12 +188,14 @@ def replies_of(msgs):
 
 class History:
     """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs"}], id the prompt line's uuid (its
-    offset when it has none), text the prompt cut at PROMPT_CUT, msgs its messages as Transcript keeps them. Read back
+    offset when it has none), text the prompt cut at PROMPT_CUT, full the whole prompt as full(o) gives it (the box
+    over an older exchange's replies; left out without full), msgs its messages as Transcript keeps them. Read back
     from `end` (the offset Transcript read up to, so the newest exchange here is the one the window shows as Latest)
-    by older(), and on as Transcript reads on by refresh(end). typed(o) is the panel's typed_prompt()."""
+    by older(), and on as Transcript reads on by refresh(end). typed(o) is the panel's typed_prompt(), full(o) its
+    prompt_text()."""
 
-    def __init__(self, path, typed):
-        self.path, self.typed = path, typed
+    def __init__(self, path, typed, full=None):
+        self.path, self.typed, self.full = path, typed, full
         self.reset()
 
     def reset(self):
@@ -223,8 +225,10 @@ class History:
                 self.seen.add(uid)
             t = self.typed(o)
             if t:
-                out.append(("prompt", {"id": uid or "@%d" % off, "at": stamp(o.get("timestamp")),
-                                       "text": t[:PROMPT_CUT]}))
+                e = {"id": uid or "@%d" % off, "at": stamp(o.get("timestamp")), "text": t[:PROMPT_CUT]}
+                if self.full:
+                    e["full"] = self.full(o)
+                out.append(("prompt", e))
                 continue
             p = reply_part(o)
             if p:

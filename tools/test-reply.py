@@ -326,6 +326,62 @@ class HistoryRead(Base):
         self.assertEqual(h.x[0]["id"], "q1")
 
 
+class PromptText(unittest.TestCase):
+    """prompt_text(): an older exchange's prompt whole, for the box over its replies (asked 2026-12-06)."""
+    ns = pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL")
+
+    def full(self, content):
+        return self.ns["prompt_text"]({"type": "user", "message": {"role": "user", "content": content}})
+
+    def test_its_lines_are_kept_and_runs_of_blank_lines_are_one(self):
+        self.assertEqual(self.full("first line\nsecond line\n\n\n \nafter the gap\r\nlast"),
+                         "first line\nsecond line\n\nafter the gap\nlast")
+
+    def test_a_pasted_block_is_unwrapped(self):
+        self.assertEqual(self.full('look:\n<pasted_content id="a1">\nline one\nline two\n</pasted_content>'),
+                         "look:\nline one\nline two")
+
+    def test_a_picture_is_claude_codes_own_label_or_image_and_a_document_its_title(self):
+        img = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBOR"}}
+        self.assertEqual(self.full([text("[Image #1] Is this the right button?"), img]), "[Image #1] Is this the right button?")
+        self.assertEqual(self.full([text("My answers are inside."), img, img]), "My answers are inside.\n[image] [image]")
+        self.assertEqual(self.full([text("A report."), {"type": "document", "title": "march.pdf", "source": {}}]),
+                         "A report.\n[march.pdf]")
+
+    def test_a_queued_prompt_and_the_cut(self):
+        q = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": [text("queued\nprompt")]}}
+        self.assertEqual(self.ns["prompt_text"](q), "queued\nprompt")
+        long = self.full("x" * (self.ns["PROMPT_FULL"] + 50))
+        self.assertEqual((len(long), long[-1]), (self.ns["PROMPT_FULL"], "…"))
+
+    def test_history_keeps_it_beside_the_rows_words_and_the_panel_hands_it_with_the_exchange(self):
+        d = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+        try:
+            path = os.path.join(d, "s.jsonl")
+            lines = [user("line one\nline two\nline three\nline four", 1), part("m1", text("r1"), "end_turn", 2),
+                     user("now", 3), part("m2", text("r2"), "end_turn", 4)]
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(o) + "\n" for o in lines))
+            bare = ar.History(path, typed)
+            bare.older(11)
+            self.assertNotIn("full", bare.x[1])  # without full(o) nothing more is kept
+            h = ar.History(path, typed, self.ns["prompt_text"])
+            h.older(11)
+            self.assertEqual((h.x[1]["text"], h.x[1]["full"]),
+                             ("line one line two line three line four", "line one\nline two\nline three\nline four"))
+            t = ar.Transcript(path, typed)
+            t.read()
+            p = history_panel()
+            p.hists[path] = h
+            p.tabs = [{"s": {"id": "s1", "path": path}, "t": t}]
+            r = p.reply_exchange("s1", h.x[1]["id"])
+            self.assertEqual(r["older"]["prompt"], {"when": ar.when_of(ar.stamp(ts(1))),
+                                                    "text": "line one\nline two\nline three\nline four"})
+            self.assertEqual([x["id"] for x in r["older"]["replies"]], ["m1"])
+        finally:
+            shutil.rmtree(d)
+
+
 def history_panel():
     """The panel's history methods on a stand-in panel (taken out of agent-panel.pyw by ast)."""
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
@@ -333,7 +389,8 @@ def history_panel():
     panel = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
     names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen")
     keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t}}
+    ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t},
+          "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL")["prompt_text"]}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     import queue
     p = type("P", (), {n: ns[n] for n in names})()
@@ -4175,6 +4232,145 @@ class HistoryPage(unittest.TestCase):
         self.assertEqual(c[2][:2], ["09:15", "Shows this pinned reply: Today words.\nDouble-click to rename it."])
         self.assertLess(self.o["chipW"], 130)
 
+
+# An older exchange's own prompt over its replies (asked 2026-12-06): a quiet box, its first three lines, a click opens
+# it whole and another shuts it; a short one is no control; never an answer box, never in Copy or a send; not on
+# Latest or a pin's chip.
+PROMPT_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const LONG = "Line one of a long prompt.\nLine two.\nLine three.\nLine four, which the box cuts.\nLine five.\nLine six.";
+  const OLD = {
+    x2: {replies: [{id: "m2a", when: "10:11", text: "First reply.\n\nShall I go on?"}, {id: "m2b", when: "10:12", text: "Second reply."}],
+         prompt: {when: "10:10", text: LONG}},
+    x1: {replies: [{id: "m1", when: "09:01", text: "Old reply."}], prompt: {when: "09:00", text: "[Image #1] Is this the right button?"}},
+    x0: {replies: [], prompt: {when: "08:00", text: LONG}}};
+  T.exchanges = [];
+  T_API.exchange = (sid, id) => { T.exchanges.push([sid, id]); return Promise.resolve(id ? {older: Object.assign({id}, OLD[id])} : {older: null}); };
+  const rows = [{id: "x3", when: "10:29", text: "now", latest: true, replies: ["m3"]},
+    {id: "x2", when: "10:10", text: "Line one of a long prompt. Line two.", latest: false, replies: ["m2a", "m2b"]},
+    {id: "x1", when: "09:00", text: "[Image #1] Is this the right button?", latest: false, replies: ["m1"]},
+    {id: "x0", when: "08:00", text: "Line one of a long prompt.", latest: false, replies: []}];
+  const state = extra => Object.assign({sid: "s1", name: "gameclub", replies: [{id: "m3", when: "10:30", text: "Latest reply."}],
+    answers: {}, selections: [], note: "", pins: [{id: "p1", label: "Pinned.", when: "09:30", text: "Pinned reply."}],
+    history: {rows, more: false}, older: null}, extra || {});
+  reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:30", on: true, full: "gameclub"}],
+    meta: {name: "gameclub", where: "C:\\x", line: "last reply 10:30"}, open: true, hist: true});
+  reply.show(state());
+  await later(80);
+  const P = document.getElementById("prompt"), $$ = q => [...document.querySelectorAll(q)];
+  const look = () => {
+    const t = P.querySelector(".pt"), r = P.getBoundingClientRect(), first = document.querySelector("#replies .reply, #empty:not([hidden])");
+    return {hidden: P.hidden, label: P.querySelector(".pl span") ? P.querySelector(".pl span").textContent : null,
+      text: t ? t.textContent : null, h: t ? Math.round(t.getBoundingClientRect().height) : 0,
+      cut: P.classList.contains("cut"), open: P.classList.contains("open"), role: P.getAttribute("role"),
+      expanded: P.getAttribute("aria-expanded"), tip: P.dataset.tip || null, cursor: getComputedStyle(P).cursor,
+      chev: P.querySelector(".pl svg") ? getComputedStyle(P.querySelector(".pl svg")).display : null,
+      above: first && !P.hidden ? r.bottom <= first.getBoundingClientRect().top : null,
+      edge: [Math.round(r.left), Math.round(document.getElementById("replies").getBoundingClientRect().left)],
+      boxes: $$("#replies .ansrow, #prompt .ans").length};
+  };
+  const o = {latest: look()};
+  document.querySelector('#hrows .hx[data-x="x2"]').click();
+  await later(80);
+  o.long = look();
+  o.nat = natural();
+  P.click();
+  await later(300);
+  o.opened = look();
+  o.natOpen = natural();
+  reply.show(state({older: Object.assign({id: "x2"}, OLD.x2)}));  // the panel's next pass: it stays open
+  await later(80);
+  o.kept = look();
+  P.click();
+  await later(300);
+  o.shut = look();
+  // an answer, Send All to Session and Copy: the prompt is in none of them
+  document.querySelectorAll("#replies .para")[1].click();
+  await later(20);
+  document.execCommand("insertText", false, "Yes, go on.");
+  document.activeElement.blur();
+  await later(400);
+  document.getElementById("send").click();
+  await later(60);
+  document.getElementById("copy").click();
+  await later(60);
+  const sent = JSON.stringify([T.sends, T.copies]);
+  o.sends = {n: [T.sends.length, T.copies.length], keys: T.sends[0][1].map(a => a.key), prompt: /Line (one|four)/.test(sent)};
+  // a short prompt with a picture's label: whole, no control
+  document.querySelector('#hrows .hx[data-x="x1"]').click();
+  await later(80);
+  o.short = look();
+  document.getElementById("send").click();  // one reply, no answer: the reply as it is, never the prompt
+  await later(60);
+  o.shortSent = T.sends.slice(-1)[0][1].map(a => [a.key, a.text, a.passage]);
+  // an exchange with no reply: its prompt, then the note
+  document.querySelector('#hrows .hx[data-x="x0"]').click();
+  await later(80);
+  o.none = Object.assign(look(), {empty: document.getElementById("empty").textContent});
+  showView("p1");  // a pin's chip: no prompt
+  await later(80);
+  o.pin = look();
+  document.querySelector('#hrows .hx[data-x="x2"]').click();
+  await later(80);
+  o.back = look();
+  document.querySelector('#hrows .hx[data-x=""]').click();  // Latest: none
+  await later(80);
+  o.latestAgain = look();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class PromptPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(PROMPT_TEST, "820,700", budget=9000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_not_on_latest_nor_a_pins_chip(self):
+        for k in ("latest", "pin", "latestAgain"):
+            self.assertTrue(self.o[k]["hidden"], k)
+
+    def test_a_long_prompt_shows_its_first_three_lines_over_the_replies(self):
+        l = self.o["long"]
+        self.assertEqual((l["hidden"], l["label"], l["h"], l["cut"], l["open"]), (False, "Your prompt of 10:10", 51, True, False))
+        self.assertTrue(l["text"].startswith("Line one of a long prompt.\nLine two.") and l["text"].endswith("Line six."))
+        self.assertEqual((l["role"], l["expanded"], l["tip"], l["cursor"], l["chev"]),
+                         ("button", "false", "Shows your whole prompt", "pointer", "block"))
+        self.assertTrue(l["above"])
+        self.assertEqual(l["edge"][0], l["edge"][1])  # on the replies' left edge
+        self.assertEqual(l["boxes"], 0)
+
+    def test_a_click_opens_it_whole_and_another_shuts_it(self):
+        op, k, sh = self.o["opened"], self.o["kept"], self.o["shut"]
+        self.assertEqual((op["h"], op["open"], op["expanded"], op["tip"]),
+                         (102, True, "true", "Shows only the first lines of your prompt"))
+        self.assertEqual(self.o["natOpen"] - self.o["nat"], 51)  # the window grows with it
+        self.assertEqual(op["boxes"], 0)  # never an answer box
+        self.assertEqual((k["h"], k["open"]), (102, True))  # a redraw keeps it open
+        self.assertEqual((sh["h"], sh["open"], sh["expanded"]), (51, False, "false"))
+
+    def test_it_is_never_copied_or_sent(self):
+        s = self.o["sends"]
+        self.assertEqual((s["n"], s["keys"], s["prompt"]), ([1, 1], ["m2a#1"], False))
+        self.assertEqual(self.o["shortSent"], [["m1#", "", ""]])
+
+    def test_a_short_prompt_is_whole_and_no_control(self):
+        s = self.o["short"]
+        self.assertEqual((s["text"], s["h"], s["cut"], s["role"], s["tip"], s["cursor"], s["chev"]),
+                         ("[Image #1] Is this the right button?", 17, False, None, None, "default", "none"))
+
+    def test_an_exchange_with_no_reply_shows_its_prompt_then_the_note(self):
+        n = self.o["none"]
+        self.assertEqual((n["hidden"], n["cut"], n["above"], n["empty"]), (False, True, True, "Claude gave no reply to this prompt."))
+        self.assertEqual((self.o["back"]["hidden"], self.o["back"]["open"]), (False, False))
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

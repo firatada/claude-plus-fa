@@ -3717,6 +3717,32 @@ def typed_prompt(o):
     return flat(prompt_words(t))
 
 
+PROMPT_FULL = 20000  # characters of a prompt the reply window can open whole (its box shows the first lines)
+
+
+def prompt_text(o):
+    """The whole text of a line typed_prompt() takes, for the reply window's prompt box over an older exchange
+    (asked 2026-12-06): its lines kept (runs of blank lines as one), pasted blocks unwrapped; a picture is the
+    "[Image #N]" Claude Code writes in the text, or "[image]" when the text names none; a document block its title or
+    "[file]" (a file named with @ is already in the text). Cut at PROMPT_FULL with "…"."""
+    c = (o.get("attachment") or {}).get("prompt") if o.get("type") == "attachment" else (o.get("message") or {}).get("content")
+    parts, pics = [], 0
+    for b in [{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else []:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "text":
+            parts.append(b.get("text") or "")
+        elif b.get("type") == "image":
+            pics += 1
+        elif b.get("type") == "document":
+            parts.append("[%s]" % (b.get("title") or "file"))
+    t = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", (prompt_words("\n".join(parts)) or "").replace("\r\n", "\n"))
+    extra = pics - len(re.findall(r"\[Image #\d+\]", t))
+    if extra > 0:
+        t = (t + "\n" if t else "") + " ".join(["[image]"] * extra)
+    return t[:PROMPT_FULL - 1] + "…" if len(t) > PROMPT_FULL else t
+
+
 def last_prompt(path, cache):
     """The latest prompt typed in a session, {"id": its line's uuid, "text", "at"}, from the end of its transcript
     (PEEK_TAIL, then PEEK_MORE when that holds none). Kept in cache by the file's size and time."""
@@ -8750,7 +8776,7 @@ class Panel:
         with self.hlock:
             h = self.hists.get(s["path"])
             if h is None:
-                h = self.hists[s["path"]] = self.reply_mod.History(s["path"], typed_prompt)
+                h = self.hists[s["path"]] = self.reply_mod.History(s["path"], typed_prompt, prompt_text)
             try:
                 h.refresh(t.pos)
                 h.older(n + 1, t.pos)
@@ -8769,9 +8795,9 @@ class Panel:
                     for r in h.replies(i)}
 
     def older_of(self, sid):
-        """The exchange the reply window shows in place of Latest (reply_x), {id, replies: [{id, when, text}]}, its
-        replies noted as handed (seen()) for Send to Session and Copy; None when it shows Latest or the exchange is not
-        read."""
+        """The exchange the reply window shows in place of Latest (reply_x), {id, replies: [{id, when, text}], prompt:
+        {when, text}} (the prompt whole, prompt_text(), for the box over the replies), its replies noted as handed
+        (seen()) for Send to Session and Copy; None when it shows Latest or the exchange is not read."""
         if not self.reply_x or self.reply_x[0] != sid:
             return None
         x = next((x for x in self.tabs if x["s"]["id"] == sid), None)
@@ -8782,12 +8808,14 @@ class Panel:
             h = self.hists.get(x["s"]["path"])
             i = h.find(self.reply_x[1]) if h else None
             reps = h.replies(i) if i else None
+            e = h.x[i] if i else None
         if reps is None:
             return None
         for r in reps:
             self.seen(sid, r["id"], r["text"], r["at"])
         return {"id": self.reply_x[1], "replies": [{"id": r["id"], "text": r["text"], "when": mod.when_of(r["at"])}
-                                                   for r in reps]}
+                                                   for r in reps],
+                "prompt": {"when": mod.when_of(e["at"]), "text": e.get("full") or e["text"]}}
 
     def reply_exchange(self, sid, xid):
         """A row of the history list pressed: that exchange's replies in place of the latest ones ({"older"}), and in
