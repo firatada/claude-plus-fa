@@ -1025,8 +1025,7 @@ REPLY_MIN = REPLY_W    # logical pixels the reply window keeps beside a one-colu
 REPLY_BELOW = 8        # logical pixels the reply window keeps from the work area's bottom; taller, it scrolls inside
 REPLY_MIN_W, REPLY_MIN_H = 540, 240  # logical px, the smallest the user can size it: the bottom bar whole at its longest
                        # count (530 measured), one row of tabs, the bottom bar and 3 lines of replies (69 px) between
-SEND_WAIT = 4          # seconds Send to Session waits for the terminal to read the line it pastes
-PIECE_WAIT = 1.5       # seconds more for each paste after the first (agent-panel-paste.py PIECE_GAP and the read)
+SEND_WAIT = 4          # seconds Send to Session waits for the terminal to read the text it pastes (one paste)
 DROP_WAIT = 1.0        # seconds a drop on an answer box waits for WebView2 to hand pywebview the dropped files' paths
 SWEEP_EVERY = 600      # seconds between two sweeps of the pictures pasted into answer boxes (agent-reply.py sweep_files())
 SEND_FRONT = 1.5       # seconds it gives the terminal to be in front, on top and showing the session's tab
@@ -6155,6 +6154,7 @@ class Panel:
         # every reply the page was handed, {(session id, message id): (text, at)}, newest last, SEEN_MAX at most: Send
         # to Session and Copy put in exactly the text the window showed, even one held while an answer box was typed in
         self.reply_seen = {}
+        self.send_lock, self.send_to = threading.Lock(), None  # Send to Session: one paste at a time (reply_send())
         self.pinned = None  # the replies pinned per session (agent-reply.py Pins)
         if self.reply_mod:
             try:
@@ -9159,7 +9159,7 @@ class Panel:
         while len(self.reply_seen) > SEEN_MAX:
             self.reply_seen.pop(next(iter(self.reply_seen)))
 
-    def reply_text(self, sid, answers, split=False):
+    def reply_text(self, sid, answers):
         """What Send to Session pastes and Copy copies: each reply answered, in the order its answers come
         ([{key "<message id>#<block>", passage, text, line}], as the page's sendList() gives them), its text as the
         window was handed it (reply_seen, by message id) with the answers inside it (agent-reply.py format_answered_replies()).
@@ -9170,8 +9170,7 @@ class Panel:
         "<message id>#whole" the whole reply answered (the footer's box: last of all, agent-reply.py span_of()). An
         answer's pictures and files stand where they are in it as their numbers, named with their paths after its
         text (with_files()), the pictures' paths again at the end, each alone on a line, for Claude Code to attach them
-        (image_tail()). split (Send to Session): each picture is left as a mark where it stands instead, for
-        send_pieces() to paste its path alone there."""
+        (image_tail()). Send to Session pastes this text whole, in one paste, as Copy copies it (2026-12-06)."""
         mod, order, by, num = self.reply_mod, [], {}, self.reply_mod.numbers()
         for a in answers:
             rid, _, block = str(a.get("key") or "").rpartition("#")
@@ -9185,29 +9184,57 @@ class Panel:
             except (TypeError, ValueError):
                 line = -1
             by[rid].append((line, str(a.get("passage") or ""),
-                            mod.with_files(str(a.get("text") or ""), a.get("files"), num, split),
+                            mod.with_files(str(a.get("text") or ""), a.get("files"), num),
                             mod.OLDER if a.get("older") and block == mod.WHOLE else mod.span_of(block)))
         groups = []
         for rid in order:
             text, at = self.reply_seen.get((sid, rid)) or (None, None)
             groups.append((text, mod.when_of(at), by[rid]))
-        out = mod.format_answered_replies(groups)
-        return out if split else mod.image_tail(out, num)
+        return mod.image_tail(mod.format_answered_replies(groups), num)
 
     def reply_send(self, sid, answers):
-        """Send to Session: each reply answered, whole, with the answers inside it (reply_text()), pasted into the
-        session's prompt through the paste key's process, at the cursor, without Enter, with its terminal in front.
-        Claude Code shows a paste of several lines folded ("[Pasted text #1 +N lines]") and sends it whole. The
-        answers stay in their boxes and drafts (2026-11-25), so a press again pastes the same text once more."""
+        """Send to Session (a reply's own, or Send All to Session): one paste at a time (send_lock: a second send while
+        one runs is refused, never interleaved), the session's card saying "Pasting…" meanwhile and how it ended
+        after (card_say()); the paste itself is paste_reply()."""
+        s = next((o for o in self.sessions if o["id"] == sid), None)
+        name = (s or {}).get("name") or (s or {}).get("title") or "the session"
+        if not self.send_lock.acquire(blocking=False):
+            return err("A paste into %s is still running. Press again once it is done." % (self.send_to or name))
+        try:
+            self.send_to = name
+            self.card_say(sid, ok("Pasting…"), stay=True)
+            r = self.paste_reply(sid, answers)
+            self.card_say(sid, ok("Pasted. Press Enter to send it.") if not r["err"] else r)
+            return r
+        finally:
+            self.send_to = None
+            self.send_lock.release()
+
+    def card_say(self, sid, r, stay=False):
+        """A line under the session's card in Field Agents (the page's say(): a success leaves after 5 s, an error
+        stays until the next click; stay: until the next line replaces it); nothing when the card is not in the list."""
+        try:
+            self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(dict(r, stay=stay, card=True)), json.dumps(sid)))
+        except Exception:
+            pass
+
+    def paste_reply(self, sid, answers):
+        """Send to Session: each reply answered, whole, with the answers inside it (reply_text(), Copy's text: each
+        picture as its number where it stands, its "[Image N: <path>]" line, and every picture's path alone at the
+        end), pasted into the session's prompt in ONE paste through the paste key's process, at the cursor, without
+        Enter, with its terminal in front. Claude Code takes the paths alone out and attaches those pictures as images
+        (2.1.337, measured 2026-12-06, tools/one-paste-trial.py), shows the rest folded ("[Pasted text #1 +N lines]")
+        and sends it whole. One paste, so no Enter can fall between pieces (asked 2026-12-06: the pieces pasted one
+        after another let an Enter send half of it). The answers stay in their boxes and drafts (2026-11-25), so a
+        press again pastes the same text once more."""
         s = next((o for o in self.sessions if o["id"] == sid and o.get("status") and o.get("pid")), None)
         if not s:
             return err("That session is closed. Use Copy and paste it where you need it.")
         if not self.reply_mod:
             return err("The reply rules did not load. Use Copy.")
-        text = self.reply_text(sid, answers, split=True)
+        text = self.reply_text(sid, answers)
         if not text:
             return err("There is no reply here yet.")
-        pieces = self.reply_mod.send_pieces(text)  # each picture's path pasted alone where it stands
         h = paste_window()
         if not h:
             return err('The paste key is not running ("paste_keys" is off), so nothing can be pasted. Use Copy.')
@@ -9221,7 +9248,7 @@ class Panel:
                                self.shared(s, hwnd))
         sent = [a for a in answers if str(a.get("text") or "").strip() or a.get("files")]
         send_log("send", sid[:8], "answers %d" % len(sent), "files %d" % sum(len(a.get("files") or []) for a in sent),
-                 "characters %d" % len(text), "lines %d" % (text.count("\n") + 1), "pastes %d" % len(pieces))
+                 "characters %d" % len(text), "lines %d" % (text.count("\n") + 1))
         focus_session(s, self.other_names(s))
         start = time.time()
         again = True
@@ -9238,23 +9265,24 @@ class Panel:
             return err("Could not bring the terminal of %s to the front: %s. Use Copy." % (name, why))
         time.sleep(SEND_SETTLE)
         rid = int(time.time() * 1000) % 2000000000
-        data = json.dumps({"id": rid, "hwnd": int(hwnd), "pieces": pieces}).encode("utf-8")
+        data = json.dumps({"id": rid, "hwnd": int(hwnd), "text": text}).encode("utf-8")
         buf = ctypes.create_string_buffer(data, len(data))
         cds = COPYDATASTRUCT(TYPE_TEXT, len(data), ctypes.cast(buf, ctypes.c_void_p))
         res = ctypes.c_size_t()
+        t0 = time.time()
         if not user32.SendMessageTimeoutW(h, 0x004A, 0, ctypes.addressof(cds), 0x0002, 2000, ctypes.byref(res)) \
                 or res.value != 1:  # WM_COPYDATA, SMTO_ABORTIFHUNG
             why = {2: "the paste key is busy", 3: "the terminal left the front",
                    4: "its window shows no Claude Code tab"}.get(res.value, "the paste key did not answer")
             send_log("paste key", why)
             return err("Could not paste it: %s. Use Copy." % why)
-        got, end = 0, time.time() + SEND_WAIT + PIECE_WAIT * (len(pieces) - 1)
+        got, end = 0, time.time() + SEND_WAIT
         while time.time() < end and not got:
             time.sleep(0.05)
             r = ctypes.c_size_t()
             if user32.SendMessageTimeoutW(h, 0x8002, rid, 0, 0x0002, 500, ctypes.byref(r)):  # WM_TYPED
                 got = r.value
-        send_log("typed", {1: "read"}.get(got, "not read (%d)" % got))
+        send_log("typed", {1: "read"}.get(got, "not read (%d)" % got), "%.2f s" % (time.time() - t0))
         if got != 1:
             return err("The terminal did not take the paste. Use Copy.")
         # the paste is in its prompt: the terminal stays where the user sees it, raised again if anything came over it

@@ -31,7 +31,7 @@
      on the clipboard, or Alt+V, Claude Code's own image paste key on Windows) or files copied in File Explorer, and
      files or pictures dragged onto a box or a paragraph, go in at the caret, inside the sentence, as small chips (a
      tiny thumbnail or a file glyph and its number) and go with the answer where they stand (agent-reply.py
-     with_files(), send_pieces()).
+     with_files(), image_tail(): one paste, Claude Code attaching each picture from its path at the end).
      Code blocks show open, whatever their length; a click on their head shuts them to one line and opens them again. The passages selected
      in the terminal for the ":N" reply show marked where they stand, led by their ":N"; one that is not in the
      reply text is listed at the bottom. The bar at the bottom counts the answers and selections, and beside Copy and
@@ -264,7 +264,23 @@ body.sizing { user-select: none; }
 .rpin:active, .rsend:active { transform: scale(.97); }
 /* a reply's own Send to Session (asked 2026-12-06): after its last block, at the right, the primary button as Send
    All to Session is, in Pin's small size (20 px, 11 px type) */
-.rfoot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.rfoot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
+/* its outcome line, beside the button pressed (the bottom bar's #say is Send All to Session's) */
+.rsay { flex: 1; min-width: 0; text-align: right; color: var(--green); font: 400 12px/16px "Segoe UI", system-ui, sans-serif; }
+.rsay.err { color: var(--red-deep); }
+.rsay.run { color: var(--muted); }
+.rsay:empty { display: none; }
+/* Send to Session while a paste runs (asked 2026-12-06; mindmap login.md "The button spins from the press"): the button
+   pressed turns a ring before "Pasting…" and keeps its width, then says "Pasted. Press Enter"; every other send
+   button looks unavailable (aria-disabled, never disabled: a press says why where it was pressed) */
+.spin { flex: none; width: 9px; height: 9px; border: 1.5px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: turn .8s linear infinite; }
+.rsend.busy, .rsend.done { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.rsend.busy, .rsend.busy:hover, .b.primary.busy, .b.primary.busy:hover { cursor: default; }
+.rsend.off, .b.primary.off { opacity: .5; cursor: default; box-shadow: none; }
+.rsend.off:hover { background: var(--blue); border-color: var(--blue); }
+.b.primary.off:hover { background: var(--blue); }
+.rsend.off:active, .b.primary.off:active, .rsend.busy:active, .b.primary.busy:active { transform: none; }
 .rsend { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 2px 8px rgba(27, 77, 245, .3); }
 .rsend:hover { background: #1640d6; border-color: #1640d6; color: #fff; }
 .rpin.on { background: var(--blue); border-color: var(--blue); color: #fff; }
@@ -486,6 +502,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #count b { color: var(--text); font-weight: 600; }
 #say { flex: 1; min-width: 0; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; color: var(--green); }
 #say.err { color: var(--red-deep); }
+#say.run { color: var(--muted); }  /* a paste still running: not yet a success */
 .b { min-height: 32px; padding: 0 14px; border-radius: var(--r-ctl); font: 600 12px "Segoe UI", system-ui, sans-serif;
   border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: inline-flex; align-items: center;
   gap: 6px; flex: none; transition: transform .16s ease-out, background-color .12s, color .12s; }
@@ -1081,6 +1098,10 @@ function sentView(text) {
   const typed = a < 0 ? ["", ""] : [t.slice(0, a), b > a ? t.slice(b + 1) : ""];
   const parts = sentParse(marks(a < 0 ? t : b > a ? t.slice(a + 1, b) : t.slice(a + 1)));
   if (!parts) return null;
+  // a send of one paste since 2026-12-06 (Copy's text): Claude Code takes each picture's path alone at its end out and
+  // shows the picture as [Image #N] before the paste; the answers name it ([Image 1: <path>]), so those are no words
+  if (/^\s*(\[Image #\d+\]\s*)+$/.test(typed[0]) && parts.some(p => p.kind === "reply" && p.answers.some(x => Object.keys(x.files).some(k => k.startsWith("Image ")))))
+    typed[0] = "";
   const words = s => marks(s).trim();
   return {parts: [...(words(typed[0]) ? [{kind: "text", text: words(typed[0])}] : []), ...parts,
     ...(words(typed[1]) ? [{kind: "text", text: words(typed[1])}] : [])]};
@@ -1224,7 +1245,7 @@ function draw() {
     const tip = on ? "Unpins this reply: its chip under the tabs goes" : "Keeps this reply as a chip under the tabs, after newer prompts and restarts";
     // a reply's own Send to Session only beside another reply (asked 2026-12-06): one reply alone has Send All to
     // Session as its one send
-    const own = reps.length > 1 ? `<div class="rfoot"><button type="button" class="rsend">Send to Session</button></div>` : "";
+    const own = reps.length > 1 ? `<div class="rfoot"><span class="rsay" role="status"></span><button type="button" class="rsend">Send to Session</button></div>` : "";
     return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}${own}</div>`;
   }).join("");
   // every block (code blocks and rules too) knows its place in its reply, for the area's Copy (areaMarkdown());
@@ -1396,6 +1417,7 @@ function count() {
     const own = rep.querySelector(".rsend");
     if (own) own.dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
   }
+  sendSync();
   histDots();
   size();
 }
@@ -3008,12 +3030,12 @@ function unsentIn(ids, answers, sent) {
     return own.length > 0 && (sent || {})[id] !== sig(own);
   });
 }
-let sending = false;
 let sayJob = null;
 function say(t, err) {
   clearTimeout(sayJob);
   $("say").textContent = t || "";
   $("say").classList.toggle("err", !!err);
+  $("say").classList.remove("run");
   if (t && !err) sayJob = setTimeout(() => say(""), 5000);
 }
 function sayClear() { if ($("say").classList.contains("err")) say(""); }
@@ -3026,35 +3048,93 @@ $("copy").addEventListener("click", () => {
   api().copy(S.sid, list).then(ok => say(ok ? "Copied" : COPY_FAILED, !ok));
 });
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
-// terminal took the answers with it); each press pastes the whole text again after what the prompt holds. A press
-// while one is still on its way does nothing (two pastes at once would race for the terminal).
-function paste(list) {
-  const sid = S.sid;
-  if (sending) return;
-  sending = true;
-  say("Typing into " + S.name + "…");
+// terminal took the answers with it); each press pastes the whole text again after what the prompt holds, in one paste
+// (agent-panel.pyw paste_reply()). One paste at a time (asked 2026-12-06): while one runs the button pressed turns a
+// ring before "Pasting…", every send button looks unavailable, and a press on any of them pastes nothing and says why
+// where it was pressed (two pastes at once would race for the terminal; the panel refuses one too); once the terminal
+// took it the button says "Pasted. Press Enter" for PASTED_MS. The outcome line stands where the press was: the
+// bottom bar's for Send All to Session, the reply's own foot for its Send to Session (sendNote, kept across redraws).
+const PASTED_MS = 4000;
+let sendState = null;  // {sid, from: the reply id pressed, "" for Send All to Session, name, done}
+let sendJob = null, sendNote = null, noteJob = null;  // sendNote: {sid, from, t, err}
+const sendRunning = () => !!sendState && !sendState.done;
+function note(from, t, err, stay) {  // the outcome line where the press was
+  if (!from) { say(t, err); if (stay) { clearTimeout(sayJob); $("say").classList.add("run"); } return; }
+  clearTimeout(noteJob);
+  sendNote = t ? {sid: S.sid, from, t, err: !!err} : null;
+  if (t && !err && !stay) noteJob = setTimeout(() => { sendNote = null; sendSync(); }, 5000);
+  sendSync();
+}
+document.addEventListener("pointerdown", () => { if (sendNote && sendNote.err) { sendNote = null; sendSync(); } }, true);
+function sendSync() {
+  const run = sendRunning();
+  for (const b of [$("send"), ...$("replies").querySelectorAll(".rsend")]) {
+    const all = b.id === "send", from = all ? "" : b.closest(".reply").dataset.id;
+    const mine = !!sendState && !!S && sendState.sid === S.sid && sendState.from === from, ring = mine && run;
+    const text = mine ? (run ? "Pasting…" : "Pasted. Press Enter") : all ? "Send All to Session" : "Send to Session";
+    if (all && !b.icon) b.icon = b.querySelector("svg");  // Send All to Session's arrow, put back after
+    if (b.textContent !== text || !!b.querySelector(".spin") !== ring) {
+      if (mine && !b.style.minWidth) b.style.minWidth = b.offsetWidth + "px";  // the button keeps its width
+      b.textContent = "";
+      if (ring) { const r = document.createElement("span"); r.className = "spin"; r.setAttribute("aria-hidden", "true"); b.append(r); }
+      else if (b.icon) b.append(b.icon);
+      b.append(text);
+    }
+    if (!mine) b.style.minWidth = "";
+    b.classList.toggle("busy", ring);
+    b.classList.toggle("done", mine && !run);
+    b.classList.toggle("off", run && !mine);
+    if (run) {
+      b.setAttribute("aria-disabled", "true");
+      b.dataset.tip = `Pasting into ${sendState.name} now. Press again once it is done.`;
+    } else b.removeAttribute("aria-disabled");
+  }
+  for (const rep of $("replies").querySelectorAll(".reply")) {
+    const n = rep.querySelector(".rsay");
+    if (!n) continue;
+    // its outcome or a refusal said at it, else, while its own paste runs, what runs
+    const said = !!sendNote && !!S && sendNote.sid === S.sid && sendNote.from === rep.dataset.id ? sendNote
+      : run && S && sendState.sid === S.sid && sendState.from === rep.dataset.id ? {t: "Pasting into " + sendState.name + "…", run: true} : null;
+    n.textContent = said ? said.t : "";
+    n.classList.toggle("err", !!said && !!said.err);
+    n.classList.toggle("run", !!said && said.run === true);
+  }
+}
+function paste(list, from) {
+  if (sendRunning()) { tipHide(); note(from, `Still pasting into ${sendState.name}. Press again once it is done.`, true); return; }
+  const sid = S.sid, name = S.name;
+  clearTimeout(sendJob);
+  sendState = {sid, from, name, done: false};
+  tipHide();
+  // what runs is said where it was pressed: a reply's own foot draws it from sendState (sendSync()), the bottom bar here
+  if (from) { sendNote = null; say(""); } else note("", "Pasting into " + name + "…", false, true);
+  sendSync();
   api().send(sid, list).then(r => {
-    sending = false;
     if (r && !r.err) {
       const of = sentAs[sid] = sentAs[sid] || {};
       for (const id of new Set(list.map(a => replyOf(a.key)))) of[id] = sig(list.filter(a => replyOf(a.key) === id));
-    }
-    say(r ? r.t : "", !r || r.err);
+      sendState.done = true;
+      sendJob = setTimeout(() => { sendState = null; sendSync(); }, PASTED_MS);
+    } else sendState = null;
+    sendNote = null;  // a "Still pasting" said meanwhile at another button is over
+    if (from) say("");
+    if (S && S.sid === sid) note(from, r ? r.t : "", !r || r.err);
     count();
-  });
+  }, () => { sendState = null; if (S && S.sid === sid) note(from, "Could not paste it. Use Copy.", true); count(); });
 }
 function sendReply(id) {  // a reply's own Send to Session: that reply alone
   tipHide();
-  paste(oneReply(ordered(), id));
+  paste(oneReply(ordered(), id), id);
 }
 $("send").addEventListener("click", () => {  // Send All to Session
   const list = ordered(), reps = S ? shownReplies() : [];
   if (!reps.length) { say(NO_REPLY, true); return; }
   // one reply shown (under Latest, a pin's chip, a History row): this is that reply's own send (asked 2026-12-06),
   // so with no answer it pastes the reply as it is; only with two or more does no answer mean nothing to send
-  if (!list.length && reps.length === 1) { paste([bareReply(reps[0].id)]); return; }
+  if (sendRunning()) { paste([], ""); return; }  // says that one is still running
+  if (!list.length && reps.length === 1) { paste([bareReply(reps[0].id)], ""); return; }
   if (!list.length) { say(NO_ANSWER, true); return; }
-  paste(markOlder(list, reps));
+  paste(markOlder(list, reps), "");
 });
 
 // ---------- the area: a drag anywhere in the replies draws a rectangle; the blocks it touches copy as markdown ----------

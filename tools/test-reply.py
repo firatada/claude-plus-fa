@@ -465,8 +465,9 @@ console.log(JSON.stringify(out));
 class SentView(unittest.TestCase):
     """An older exchange's prompt that Send to Session (or Copy) pasted, read back by the page's sentView() and
     sentPlace() (asked 2026-12-06): built with the real send code (the page's keys and lines, the panel's
-    reply_text(), send_pieces() and the paste as Claude Code stores it, prompt_text(marks=True)), parsed back, compared:
-    the reply's blocks as they were, each answer under the block, row, area or rows it answers, as typed."""
+    reply_text() and the paste as Claude Code stores it, prompt_text(marks=True)), parsed back, compared: the reply's
+    blocks as they were, each answer under the block, row, area or rows it answers, as typed. Since 2026-12-06 Send to
+    Session pastes Copy's text in one paste ("send"); prompts it pasted in pieces before ("pieces") are still read."""
     ns = pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")
 
     @classmethod
@@ -475,34 +476,51 @@ class SentView(unittest.TestCase):
                 ["mB", SENT_B, [["1", ["ok, one", []]], ["whole", ["Both fine.", []]]]]]
         cls.keys = node_page(SENT_KEYS_JS % json.dumps(want))
 
-    def build(self, answers, split, at=(None, None)):
-        """What the panel pastes (split: Send to Session's pieces) as Claude Code keeps the prompt, then prompt_text()."""
+    def build(self, answers, how, at=(None, None)):
+        """What the panel pasted, as Claude Code keeps the prompt, then prompt_text(). how: "send" (one paste of
+        reply_text(): Claude Code takes the pictures' paths alone at its end out, attaches them as images, shows them
+        as [Image #N] before the paste and drops the paste's blank lines: 2.1.337, measured 2026-12-06,
+        tools/one-paste-trial.py), "copy" (the same text pasted with no picture Claude Code attaches) or "pieces"
+        (Send to Session before 2026-12-06: the text up to a picture, the picture's path alone, which became
+        [Image #N] there, the text after it, ..., no number and no naming line for a picture)."""
         P = panel_methods("seen", "reply_text")
         p = P()
         p.reply_mod, p.reply_seen = ar, {}
         p.seen("s1", "mA", SENT_A, at[0])
         p.seen("s1", "mB", SENT_B, at[1])
-        text = p.reply_text("s1", answers, split=split)
-        if split:  # each picture pasted alone becomes Claude Code's own [Image #N] there; the text pieces are pastes
-            out, pics = [], 0
-            for piece in ar.send_pieces(text):
-                if piece.strip('"') in (PIC,):
-                    pics += 1
-                    out.append("[Image #%d]" % pics)
-                else:
-                    out.append('<pasted_content id="p%d">\n%s\n</pasted_content id="p%d">' % (len(out), piece, len(out)))
-            text = "".join(out)
+        text = p.reply_text("s1", answers)
+        wrap = lambda t, k: '<pasted_content id="p%d">\n%s\n</pasted_content id="p%d">' % (k, t, k)
+        content = None
+        if how == "send" and PIC in text:
+            body, tail = text.rsplit("\n\n", 1)
+            pics = len(tail.split("\n"))
+            body = "\n".join(l for l in body.split("\n") if l.strip())
+            content = [{"type": "text", "text": " ".join("[Image #%d]" % (k + 1) for k in range(pics)) + "\n\n"
+                        + wrap(body, 0) + "\n\n Typed after it."}] + [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}] * pics
+        elif how == "pieces":  # each picture's naming line gone, the paste split at the picture
+            body = text.rsplit("\n\n", 1)[0] if PIC in text else text
+            body = "\n".join(l for l in body.split("\n") if not l.startswith("[Image "))
+            out, n = [], 0
+            for k, piece in enumerate(re.split(r"\[Image \d+\]", body)):
+                if k:
+                    n += 1
+                    out.append("[Image #%d]" % n)
+                out.append(wrap(piece, k))
+            text = "\n\n" + "".join(out)
         else:
-            text = '<pasted_content id="c1">\n%s\n</pasted_content id="c1">' % text
-        return self.ns["prompt_text"]({"type": "user", "message": {"role": "user", "content": "\n\n" + text + "\n\n Typed after it."}}, True)
+            text = "\n\n" + wrap(text, 1)
+        if content is None:
+            content = text + "\n\n Typed after it."
+        return self.ns["prompt_text"]({"type": "user", "message": {"role": "user", "content": content}}, True)
 
     def view(self, *texts):
         return node_page(SENT_VIEW_JS % (json.dumps(list(texts)), json.dumps([SENT_A, SENT_B])))
 
     def test_one_reply_sent_every_answer_under_what_it_answers(self):
         sent = [a for a in self.keys if a["key"].startswith("mA#")]
-        v = self.view(self.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), None)))
+        v = self.view(self.build(sent, "send", at=(ar.stamp("2026-12-06T10:00:00Z"), None)))
         parts, orig = v[0], v[1]
+        # one paste: the pictures Claude Code attached before it ([Image #1]) are the answer's own [Image 1], not words
         self.assertEqual([list(p) for p in parts], [["when", "srcs", "got", "plain", "loose"], ["text"]])
         self.assertEqual(parts[1], {"text": "Typed after it."})  # typed round the paste: plain text, never an answer
         r = parts[0]
@@ -511,15 +529,24 @@ class SentView(unittest.TestCase):
         got = {k: (t, f) for k, t, f in r["got"]}
         self.assertEqual(sorted(got), sorted(k for k, _, _ in SENT_A_ANSWERS))
         self.assertEqual(got["2"], ("Monthly. :3 is fine\n> not a quote", {}))  # mine()'s `:3` and "\>" undone
-        self.assertEqual(got["3"], ("Yes,\n\nif QA passes", {}))
-        self.assertEqual(got["6"], ("Use logging, as in [Image #1] here.", {}))  # pasted alone: Claude Code's own
+        self.assertEqual(got["3"], ("Yes,\nif QA passes", {}))  # Claude Code dropped the paste's blank lines
+        self.assertEqual(got["6"], ("Use logging, as in [Image 1] here.", {"Image 1": PIC}))  # its thumbnail named
         self.assertEqual(got["whole"], ("Thanks, see [File 1].", {"File 1": DOC}))
         for k in ("2-4", "5.2", "5.2-3", "5", "8", "9"):
             self.assertEqual(got[k][0], dict((a, b) for a, b, _ in SENT_A_ANSWERS)[k], k)
 
+    def test_a_prompt_pasted_in_pieces_before_is_still_read(self):
+        sent = [a for a in self.keys if a["key"].startswith("mA#")]
+        v = self.view(self.build(sent, "pieces", at=(ar.stamp("2026-12-06T10:00:00Z"), None)))
+        r = v[0][0]
+        self.assertEqual((r["srcs"], r["plain"], r["loose"]), (v[1][0], [], []))
+        got = {k: (t, f) for k, t, f in r["got"]}
+        self.assertEqual(got["3"], ("Yes,\n\nif QA passes", {}))
+        self.assertEqual(got["6"], ("Use logging, as in [Image #1] here.", {}))  # pasted alone: Claude Code's own
+
     def test_copy_names_its_picture_and_file_with_their_paths(self):
         sent = [a for a in self.keys if a["key"].startswith("mA#")]
-        r = self.view(self.build(sent, split=False))[0][0]
+        r = self.view(self.build(sent, "copy"))[0][0]
         got = {k: (t, f) for k, t, f in r["got"]}
         self.assertEqual(got["6"], ("Use logging, as in [Image 1] here.", {"Image 1": PIC}))
         # the picture's path alone at the copy's end (for Claude Code to attach it) is no one's words
@@ -528,7 +555,7 @@ class SentView(unittest.TestCase):
 
     def test_two_replies_sent_as_one_each_its_own_answers_the_whole_answer_after_the_newest(self):
         sent = [a for a in self.keys if a["key"] in ("mA#8", "mB#1", "mB#whole")]
-        v = self.view(self.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), ar.stamp("2026-12-06T10:05:00Z"))))
+        v = self.view(self.build(sent, "send", at=(ar.stamp("2026-12-06T10:00:00Z"), ar.stamp("2026-12-06T10:05:00Z"))))
         a, b = v[0][0], v[0][1]
         self.assertEqual((a["when"], b["when"]), (ar.when_of(ar.stamp("2026-12-06T10:00:00Z")), ar.when_of(ar.stamp("2026-12-06T10:05:00Z"))))
         self.assertEqual((a["srcs"], b["srcs"]), (v[1][0], v[1][1]))
@@ -536,7 +563,7 @@ class SentView(unittest.TestCase):
         self.assertEqual(b["got"], [["1", "ok, one", {}], ["whole", "Both fine.", {}]])
 
     def test_a_reply_sent_as_it_is_has_no_answer(self):
-        v = self.view(self.build([{"key": "mB#", "line": -1, "passage": "", "text": ""}], split=True))
+        v = self.view(self.build([{"key": "mB#", "line": -1, "passage": "", "text": ""}], "send"))
         self.assertEqual((v[0][0]["srcs"], v[0][0]["got"]), (v[1][1], []))
 
     def test_what_it_cannot_place_stays_as_plain_text(self):
@@ -792,6 +819,49 @@ def panel_methods(*names):
     return type("P", (), {n: ns[n] for n in names})
 
 
+class SendOnce(unittest.TestCase):
+    """agent-panel.pyw reply_send() (asked 2026-12-06): one paste at a time, a second send while one runs refused with
+    why; the session's card says "Pasting…" (kept until the outcome) and then how it ended."""
+
+    def panel(self, paste):
+        import threading
+        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
+        keep = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("reply_send", "card_say")]
+        helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("ok", "err")]
+        ns = {"json": json}
+        exec(compile(ast.Module(body=helpers + keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+        said = []
+        p = type("P", (), {"reply_send": ns["reply_send"], "card_say": ns["card_say"]})()
+        p.sessions, p.send_lock, p.send_to = [{"id": "s1", "name": "gameclub"}], threading.Lock(), None
+        p.window = type("W", (), {"evaluate_js": lambda self, js: said.append(js)})()
+        p.paste_reply = lambda sid, answers: paste(p)
+        return p, said
+
+    def test_the_card_says_pasting_then_pasted(self):
+        p, said = self.panel(lambda p: {"t": "Pasted into gameclub: 1 answer inside the reply. Press Enter there to send it.", "err": False})
+        r = p.reply_send("s1", [])
+        self.assertFalse(r["err"])
+        self.assertEqual([json.loads(js[len("app.say("):js.rindex(", ")]) for js in said],
+                         [{"t": "Pasting…", "err": False, "stay": True, "card": True},
+                          {"t": "Pasted. Press Enter to send it.", "err": False, "stay": False, "card": True}])
+        self.assertTrue(said[0].endswith(', "s1")'))
+
+    def test_a_failure_shows_on_the_card(self):
+        p, said = self.panel(lambda p: {"t": "Could not paste it: the terminal left the front. Use Copy.", "err": True})
+        self.assertTrue(p.reply_send("s1", [])["err"])
+        self.assertIn('"Could not paste it: the terminal left the front. Use Copy.", "err": true, "stay": false', said[-1])
+
+    def test_a_second_send_while_one_runs_is_refused(self):
+        inner = []
+        p, said = self.panel(lambda p: inner.append(p.reply_send("s1", [])) or {"t": "Pasted", "err": False})
+        p.reply_send("s1", [])
+        self.assertEqual(inner, [{"t": "A paste into gameclub is still running. Press again once it is done.", "err": True}])
+        self.assertEqual(len(said), 2)  # the refused one says nothing on the card
+        self.assertFalse(p.send_lock.locked())  # and the lock is free again after
+
+
 class Sent(unittest.TestCase):
     """What Send to Session pastes and Copy copies: each reply answered, whole, quoted, with the answers inside."""
 
@@ -1004,11 +1074,6 @@ class Whole(unittest.TestCase):
         self.assertIn("My answer to your whole reply of %s, as a whole: and [Image 2] with [File 1]\n"
                       "[Image 2: C:\\x\\b.png]\n[File 1: C:\\x\\notes.txt]\n\nC:\\x\\a.png\nC:\\x\\b.png" % when, out)
         self.assertTrue(out.endswith("C:\\x\\a.png\nC:\\x\\b.png"))  # the pictures' paths, for Claude Code to attach
-        # Send to Session: each picture pasted alone at its place, the whole answer's last
-        pieces = ar.send_pieces(p.reply_text("s1", answers, split=True))
-        self.assertEqual([x for x in pieces if x.startswith("C:")], ["C:\\x\\a.png", "C:\\x\\b.png"])
-        self.assertTrue(pieces[-1].startswith(" with [File 1]\n[File 1: C:\\x\\notes.txt]"), pieces[-1])
-        self.assertTrue(pieces[-3].endswith("My answer to your whole reply of %s, as a whole: and " % when), pieces[-3])
 
     def test_several_replies_each_whole_answer_after_its_own_quoted_text(self):
         p = self.panel()
@@ -4596,7 +4661,7 @@ class SentPromptPage(unittest.TestCase):
         SentView.setUpClass()
         sv = SentView()
         sent = [a for a in SentView.keys if a["key"].startswith("mA#")]
-        cls.text = sv.build(sent, split=True, at=(ar.stamp("2026-12-06T10:00:00Z"), None))
+        cls.text = sv.build(sent, "send", at=(ar.stamp("2026-12-06T10:00:00Z"), None))
         # reduced motion: --dump-dom runs no transition (the ground would stay at its first colour)
         cls.o = page_run(SENT_PAGE_TEST % json.dumps(cls.text), "820,900", budget=9000, flags=("--force-prefers-reduced-motion",))
 
@@ -4606,7 +4671,8 @@ class SentPromptPage(unittest.TestCase):
     def test_shut_it_is_its_first_three_lines_as_before_and_a_control(self):
         s = self.o["shut"]
         self.assertEqual((s["rich"], s["cut"], s["open"], s["pt"], s["pv"], s["ptH"]), (True, True, False, True, False, 51))
-        self.assertTrue(s["ptText"].startswith("I read your reply of ") and "\ue004" not in s["ptText"])
+        # one paste: Claude Code shows the picture it attached before the paste, raw as the prompt was
+        self.assertTrue(s["ptText"].startswith("[Image #1]\n\nI read your reply of ") and "\ue004" not in s["ptText"], s["ptText"][:80])
         self.assertEqual(s["tip"], "Shows the reply you answered, each answer under the part it is about")
 
     def test_opened_it_is_the_reply_with_every_answer_in_its_box_in_place(self):
@@ -4629,7 +4695,9 @@ class SentPromptPage(unittest.TestCase):
             self.assertEqual((b["rule"], b["bg"]), ("rgb(27, 77, 245)", "rgb(245, 248, 255)"), b)
         self.assertEqual(self.o["frames"], [["1.Pricing: mon", "2.Ship it on T", "3.Keep the old"]])  # marker and text spans
         self.assertEqual(self.o["rowFrame"], ["Test :2 cases", "box", "Ship", "box"])
-        self.assertEqual(self.o["chips"], [["Image #1", False], ["File 1", False]])
+        # its path named, so a thumbnail (the glyph here, the test's picture not being on disk); before 2026-12-06,
+        # pasted in pieces, Claude Code's own [Image #1] with the glyph alone
+        self.assertEqual(self.o["chips"], [["Image 1", False], ["File 1", False]])
 
     def test_read_only(self):
         self.assertEqual(self.o["ro"], {"edit": 0, "pin": 0, "send": 0, "quick": 0, "keys": 0, "tips": 0, "tabs": 0, "replyBoxes": 0})
@@ -4722,6 +4790,116 @@ class SendAll(unittest.TestCase):
         self.assertEqual(p["own"], 0)  # one reply shown: no Send to Session of its own
         self.assertEqual(p["sent"], [["m1#1", "Yes, build it today.", "Shall I build it?", 2]])
         self.assertEqual(p["after"], [["sent"], "1 answer · sent · 2 more under another chip"])
+
+
+# Send to Session while its paste runs (asked 2026-12-06): the panel's send() held open by the test, so the page shows
+# the paste running, refuses a second press where it was pressed, then shows the outcome
+SEND_BUSY_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.sends = [];
+  T_API.send = (sid, list) => new Promise(r => { T.sends.push([sid, list]); T.release = r; });
+  const st = t2 => ({sid: "s1", name: "gameclub", replies: [{id: "m1", when: "10:01", text: "Plan A."}, {id: "m2", when: "10:05", text: t2}],
+    answers: {}, selections: [], note: "", pins: []});
+  reply.show(st("Done."));
+  await later(50);
+  const $ = id => document.getElementById(id), own = i => document.querySelectorAll("#replies .rsend")[i];
+  const rsay = i => document.querySelectorAll("#replies .rsay")[i];
+  const look = b => ({text: b.textContent, ring: !!b.querySelector(".spin"), busy: b.classList.contains("busy"), off: b.classList.contains("off"),
+    aria: b.getAttribute("aria-disabled"), disabled: b.disabled, w: Math.round(b.getBoundingClientRect().width)});
+  const o = {w0: look(own(0)).w};
+  own(0).click();
+  await later(30);
+  o.run = {mine: look(own(0)), other: look(own(1)), all: look($("send")), note: rsay(0).textContent, say: $("say").textContent, sends: T.sends.length,
+    noteRun: rsay(0).classList.contains("run"),
+    tip: $("send").dataset.tip};
+  $("send").click();  // a second send while one runs: nothing pasted, said where it was pressed
+  await later(30);
+  o.refusedAll = {say: $("say").textContent, err: $("say").classList.contains("err"), sends: T.sends.length};
+  own(1).click();
+  await later(30);
+  o.refusedOwn = {note: rsay(1).textContent, err: rsay(1).classList.contains("err"), sends: T.sends.length};
+  reply.show(st("Done, again."));  // a redraw while it runs keeps the state
+  await later(50);
+  o.redrawn = {mine: look(own(0)), other: look(own(1)), note: rsay(0).textContent};
+  T.release({t: "Pasted into gameclub: 0 answers inside the reply. Press Enter there to send it.", err: false});
+  await later(30);
+  o.done = {mine: look(own(0)), other: look(own(1)), all: look($("send")), note: rsay(0).textContent, say: $("say").textContent};
+  await later(4100);
+  o.after = {mine: look(own(0)), all: look($("send"))};
+  own(1).click();
+  await later(30);
+  T.release({t: "Could not paste it: the terminal left the front. Use Copy.", err: true});
+  await later(30);
+  o.failed = {mine: look(own(1)), note: rsay(1).textContent, err: rsay(1).classList.contains("err"), say: $("say").textContent};
+  reply.show(Object.assign(st("x"), {replies: [{id: "m1", when: "10:01", text: "Plan A."}]}));  // one reply: Send All sends it
+  await later(50);
+  $("send").click();
+  await later(30);
+  o.allRun = {all: look($("send")), say: $("say").textContent, run: $("say").classList.contains("run")};
+  T.release({t: "Pasted into gameclub: 1 answer inside the reply. Press Enter there to send it.", err: false});
+  await later(30);
+  o.allDone = {all: look($("send")), say: $("say").textContent, run: $("say").classList.contains("run")};
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class SendBusy(unittest.TestCase):
+    """One paste at a time (asked 2026-12-06): the button pressed says "Pasting…" with a ring and keeps its width, every
+    send button looks unavailable (aria-disabled, never disabled), a second press pastes nothing and says why where it
+    was pressed, a redraw keeps all that; then "Pasted. Press Enter" for a few seconds, or the failure at the button."""
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(SEND_BUSY_TEST, budget=12000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_while_it_runs(self):
+        r = self.o["run"]
+        self.assertEqual({k: r["mine"][k] for k in ("text", "ring", "busy", "off", "aria", "disabled")},
+                         {"text": "Pasting…", "ring": True, "busy": True, "off": False, "aria": "true", "disabled": False})
+        self.assertEqual(r["mine"]["w"], self.o["w0"])  # the button keeps its width
+        for b in (r["other"], r["all"]):
+            self.assertEqual((b["off"], b["aria"], b["disabled"], b["ring"]), (True, "true", False, False))
+        self.assertEqual((r["other"]["text"], r["all"]["text"]), ("Send to Session", "Send All to Session"))
+        self.assertEqual((r["note"], r["noteRun"], r["say"], r["sends"]), ("Pasting into gameclub…", True, "", 1))  # muted: not yet a success
+        self.assertEqual(r["tip"], "Pasting into gameclub now. Press again once it is done.")
+
+    def test_a_second_press_is_refused_where_it_was_pressed(self):
+        msg = "Still pasting into gameclub. Press again once it is done."
+        self.assertEqual(self.o["refusedAll"], {"say": msg, "err": True, "sends": 1})
+        self.assertEqual(self.o["refusedOwn"], {"note": msg, "err": True, "sends": 1})
+
+    def test_a_redraw_keeps_it(self):
+        r = self.o["redrawn"]
+        self.assertEqual((r["mine"]["text"], r["mine"]["ring"], r["other"]["off"], r["note"]), ("Pasting…", True, True, "Pasting into gameclub…"))
+
+    def test_then_pasted_press_enter_for_a_few_seconds(self):
+        d = self.o["done"]
+        self.assertEqual((d["mine"]["text"], d["mine"]["ring"], d["mine"]["aria"]), ("Pasted. Press Enter", False, None))
+        self.assertEqual((d["other"]["off"], d["other"]["aria"], d["all"]["off"]), (False, None, False))
+        self.assertEqual(d["note"], "Pasted into gameclub: 0 answers inside the reply. Press Enter there to send it.")
+        self.assertEqual(d["say"], "")  # its outcome at its own button, not in the bottom bar
+        a = self.o["after"]
+        self.assertEqual((a["mine"]["text"], a["all"]["text"]), ("Send to Session", "Send All to Session"))
+
+    def test_a_failure_says_so_at_the_button_pressed(self):
+        f = self.o["failed"]
+        self.assertEqual((f["mine"]["text"], f["mine"]["ring"], f["note"], f["err"], f["say"]),
+                         ("Send to Session", False, "Could not paste it: the terminal left the front. Use Copy.", True, ""))
+
+    def test_send_all_shows_it_on_itself_and_in_the_bottom_bar(self):
+        self.assertEqual((self.o["allRun"]["all"]["text"], self.o["allRun"]["all"]["ring"], self.o["allRun"]["say"]),
+                         ("Pasting…", True, "Pasting into gameclub…"))
+        self.assertEqual((self.o["allRun"]["run"], self.o["allDone"]["run"]), (True, False))
+        self.assertEqual((self.o["allDone"]["all"]["text"], self.o["allDone"]["say"]),
+                         ("Pasted. Press Enter", "Pasted into gameclub: 1 answer inside the reply. Press Enter there to send it."))
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
@@ -5907,16 +6085,6 @@ class FilesRules(unittest.TestCase):
         self.assertEqual(ar.with_files("old text", [r"C:\s\one.png"], ar.numbers()), "old text [Image 1]\n[Image 1: C:\\s\\one.png]")
         self.assertEqual(ar.tokens("a \ue000C:\\x.png\ue001 b \ue000C:\\y.txt\ue001"), ["C:\\x.png", "C:\\y.txt"])
 
-    def test_send_to_session_pastes_each_picture_alone_where_it_stands(self):
-        num = ar.numbers()
-        t = ar.with_files("see \ue000C:\\s\\one shot.png\ue001 here, notes \ue000C:\\s\\n.txt\ue001", None, num, split=True)
-        self.assertEqual(t, "see \ue002C:\\s\\one shot.png\ue003 here, notes [File 1]\n[File 1: C:\\s\\n.txt]")
-        self.assertEqual(num["image"], [])  # Claude Code numbers the pictures itself ([Image #N])
-        self.assertEqual(ar.send_pieces("A " + t), ["A see ", '"C:\\s\\one shot.png"', " here, notes [File 1]\n[File 1: C:\\s\\n.txt]"])
-        self.assertEqual(ar.send_pieces("\ue002C:\\a.png\ue003\ue002C:\\b.png\ue003"), ["C:\\a.png", "C:\\b.png"])
-        self.assertEqual(ar.send_pieces("plain"), ["plain"])
-        self.assertEqual(ar.send_pieces(""), [])
-
     def test_a_picture_alone_is_an_answer_and_goes_inside_the_reply(self):
         num = ar.numbers()
         rows = [(2, "Second paragraph.", ar.with_files("\ue000C:\\s\\one.png\ue001", None, num))]
@@ -6004,11 +6172,6 @@ class FilesRules(unittest.TestCase):
         self.assertEqual(text.split("\n")[2:], ["> Intro.", "", 'My answer to "Intro.": like [Image 1] this', "[Image 1: C:\\s\\a.png]", "",
                                                 "> Second?", "", 'My answer to "Second?": [File 1]', "[File 1: C:\\s\\b.txt]", "",
                                                 "C:\\s\\a.png"])
-        pieces = ar.send_pieces(p.reply_text("s1", answers, split=True))  # what Send to Session pastes, one after another
-        self.assertEqual(len(pieces), 3)
-        self.assertTrue(pieces[0].endswith('My answer to "Intro.": like '), pieces[0])
-        self.assertEqual(pieces[1], "C:\\s\\a.png")
-        self.assertEqual(pieces[2].split("\n"), [" this", "", "> Second?", "", 'My answer to "Second?": [File 1]', "[File 1: C:\\s\\b.txt]"])
 
     def test_the_areas_copy_carries_the_files_too(self):
         import types

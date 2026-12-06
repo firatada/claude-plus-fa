@@ -3055,7 +3055,13 @@ function placeHide() {
 
 // say(r, sid): a line from Python after the fact (agent-panel.pyw watch_launch(): a console that closed right after
 // starting), under that session's card, else above the bottom link
-const sayLate = (r, sid) => r && say(sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null, r.t, r.err);
+// a line the panel pushes for one card (a session that ended at its start; Send to Session's "Pasting…", which stays
+// until its outcome replaces it, then "Pasted. Press Enter to send it." or why not; r.card: only under its card, never
+// in the panel's note when the card is not in the list)
+function sayLate(r, sid) {
+  const card = sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null;
+  if (r && !(r.card && !card)) say(card, r.t, r.err, r.stay);
+}
 window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); drawAbout(); drawSizes(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
   say: sayLate,
   // kept across an update's restart (agent-panel.pyw save_restore()): the search typed

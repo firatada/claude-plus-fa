@@ -2,7 +2,7 @@
 # its box in place (asked 2026-12-06), in the real reply window. Runs the repo's panel as instance-shots-trial.py's
 # hidden test instance (cloaked windows, a made-up profile) with the open session's transcript replaced by 3 made-up
 # exchanges: a reply about invoices, the answer sent to it (built with the real send code: the page's keys and lines
-# in node, the panel's reply_text() and send_pieces(), stored as Claude Code stores a paste, with words typed after
+# in node, the panel's reply_text(), stored as Claude Code stores a paste, with words typed after
 # it; two framed areas each with a block's own answer inside, a row's answer, a paragraph's, the whole reply's), and
 # the latest. Drives the reply page with WebView2's DevTools Input events only (no OS input: nothing of the
 # maintainer's is clicked, focused or raised).
@@ -52,7 +52,7 @@ def sent_text():
     p = P()
     p.reply_mod, p.reply_seen = tr.ar, {}
     p.seen("s1", "m0", REPLY, time.time() - 3000)
-    text = p.reply_text("s1", keys, split=True)
+    text = p.reply_text("s1", keys)
     return '<pasted_content id="t1">\n%s\n</pasted_content id="t1">\n\n%s' % (text, TYPED)
 
 

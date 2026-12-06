@@ -8,8 +8,11 @@
 # nothing.png (Send All with no answer), bare.png (an unanswered reply's own button), typed.png, sending.png, one.png
 # (one answered reply sent), all.png, failed.png. --one shows the first reply alone (asked 2026-12-06: Send All to
 # Session is its own send): rest.png, bare.png (Send All with no answer: the reply as it is), typed.png, sent.png.
-# --width sizes the window (logical px). Run without -I: pywebview is a user-site package. The profile is deleted at
-# the end.
+# --busy runs the panel's own reply_send() (one paste at a time, the card's line) with only paste_reply()'s paste into
+# a terminal stood in (2.5 s, then pasted or failed; asked 2026-12-06): rest.png, pasting.png and card-pasting.png (the
+# panel), refused.png (Send All pressed meanwhile), pasted.png and card-pasted.png, back.png (after the few seconds),
+# failed.png and card-failed.png. --width sizes the window (logical px). Run without -I: pywebview is a user-site
+# package. The profile is deleted at the end.
 import argparse, glob, importlib.util, json, os, shutil, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +28,8 @@ STATE = """JSON.stringify({
   heads: [...document.querySelectorAll("#replies .rtop")].map(h => [...h.children].map(c => c.textContent).filter(t => t)),
   tips: [...document.querySelectorAll("#replies .rsend")].map(b => b.dataset.tip),
   foot: [document.getElementById("send").textContent, document.getElementById("send").dataset.tip],
+  own: [...document.querySelectorAll("#replies .rfoot")].map(f => [f.querySelector(".rsend").textContent, f.querySelector(".rsend").className,
+    f.querySelector(".rsend").getAttribute("aria-disabled"), (f.querySelector(".rsay") || {}).textContent || ""]),
   count: document.getElementById("count").textContent,
   say: [document.getElementById("say").textContent, document.getElementById("say").classList.contains("err")],
   boxes: [...document.querySelectorAll("#replies .ans")].map(b => b.value),
@@ -76,6 +81,30 @@ def act(out, sent, mode):
                 ist.capture(ns["own_window"](ns["REPLY_TITLE"]), os.path.join(out, name + ".png"))
 
         step("rest")
+        if mode.get("busy"):
+            def card(name):
+                ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, name + ".png"))
+                r[name] = json.loads(panel.window.evaluate_js(
+                    "JSON.stringify([...document.querySelectorAll('.say')].map(b => [b.textContent, b.classList.contains('err'), b.dataset.for]))"))
+            mode["wait"] = 2.5
+            click("#replies .rsend", 0, 0.6)
+            step("pasting")
+            card("card-pasting")
+            click("#send", 0, 0.4)
+            step("refused")
+            time.sleep(2.2)
+            step("pasted")
+            card("card-pasted")
+            time.sleep(4.5)
+            step("back")
+            mode["fail"], mode["wait"] = True, 1.0
+            click("#replies .rsend", 1, 1.6)
+            step("failed")
+            card("card-failed")
+            r["texts"] = list(sent)
+            with open(os.path.join(out, "result.json"), "w", encoding="utf-8") as f:
+                json.dump(r, f, indent=1, ensure_ascii=False)
+            return
         if mode.get("one"):
             click("#send", 0, 0.8)
             step("bare")
@@ -116,13 +145,14 @@ def main():
     a.add_argument("out")
     a.add_argument("--width", type=int)
     a.add_argument("--one", action="store_true")
+    a.add_argument("--busy", action="store_true")
     a.add_argument("--dsf", type=float)
     a.add_argument("--dock", default="right")
     a.add_argument("--pyw", default=os.path.join(ist.ROOT, "agent-panel.pyw"))
     args = a.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
-    sent, mode = [], {"wait": 0, "fail": False, "one": args.one}
+    sent, mode = [], {"wait": 0, "fail": False, "one": args.one, "busy": args.busy}
 
     def setup(ns):
         claude = os.path.join(os.environ["USERPROFILE"], ".claude")
@@ -154,7 +184,17 @@ def main():
             sent.append(self.reply_text(sid, answers))
             return ns["ok"]("Pasted into invoice check. Press Enter there to send it.")
 
-        ns["Panel"].reply_send = reply_send
+        def paste_reply(self, sid, answers):  # the paste into a terminal alone stood in: reply_send() is the panel's
+            sent.append(self.reply_text(sid, answers))
+            time.sleep(mode["wait"])
+            if mode["fail"]:
+                return ns["err"]("Could not paste it: the terminal left the front. Use Copy.")
+            return ns["ok"]("Pasted into invoice check: 0 answers inside the reply. Press Enter there to send it.")
+
+        if args.busy:
+            ns["Panel"].paste_reply = paste_reply
+        else:
+            ns["Panel"].reply_send = reply_send
 
     base = tempfile.mkdtemp(prefix="claude-plus-test-instance-")
     try:

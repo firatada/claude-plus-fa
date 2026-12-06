@@ -4,8 +4,8 @@
 # session's prompt (each reply answered, whole, with the answers inside it), which Copy puts on the clipboard;
 # Holding Space dictates through a local speech-to-text server (Dictation). A picture or file pasted or dropped into an
 # answer box stands in its text where it went in, as a token (TOKEN) holding its path; it goes out as its number there
-# and its path after the answer (with_files(), image_tail(); Send to Session pastes each picture's path alone in its
-# place, send_pieces()); pictures saved by clip_files() in FILES.
+# and its path after the answer, then every picture's path alone at the end (with_files(), image_tail()), in one paste
+# by Send to Session as in Copy; pictures saved by clip_files() in FILES.
 #
 # A reply is the text of one main-thread assistant message that ended its turn (stop_reason "end_turn"): its text
 # blocks, joined. Not a reply: thinking, tool calls and their results, the text Claude writes between tool calls
@@ -25,9 +25,8 @@ FILE_KEEP = 24 * 3600   # seconds a saved picture outlives the last answer holdi
 FILES_MAX = 20          # pictures and files one answer holds
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")  # what Claude Code attaches when a pasted line is only its path
 # A picture or file inside an answer's text, where it was pasted or dropped: its path between two private-use marks
-# (the page's chip; agent-reply.html TOK). PIECE marks a picture Send to Session pastes alone in that place.
+# (the page's chip; agent-reply.html TOK).
 TOKEN = re.compile("\ue000([^\ue000\ue001]+)\ue001")
-PIECE = re.compile("\ue002([^\ue002\ue003]+)\ue003")
 PIN_MAX = 8            # pinned replies per session
 PIN_NAME_MAX = 80      # characters of a pin's own name (its chip shows it cut with "…", its tooltip whole)
 MARKER = re.compile(r"(?<!\S):(\d+)(?!\S)")  # a ":N" as quote-reply.py reads it
@@ -440,20 +439,16 @@ def number_of(path, num):
     return seen.index(path) + 1
 
 
-def with_files(text, files, num, split=False):
+def with_files(text, files, num):
     """An answer's text as it goes out: each picture or file where it stands, as its number ("[Image 1]", "[File 1]";
     num numbers them through everything sent at once), then one line per picture and file naming its path, in
     reading order ("[Image 1: <path>]"). Such a line holds text besides the path, so Claude Code keeps it as text
-    (2.1.332, measured). files: an older draft's list, put at the end of its text (with_legacy()). split (Send to
-    Session): a picture stands as a PIECE mark, where send_pieces() pastes its path alone, so Claude Code attaches it
-    as its own [Image #N] in that very place (measured 2026-11-27); it gets no number and no naming line."""
+    (2.1.332, measured). files: an older draft's list, put at the end of its text (with_legacy())."""
     t = with_legacy(text, files).strip()
     names = []
 
     def put(m):
         p = m.group(1)
-        if split and file_kind(p) == "image":
-            return "\ue002%s\ue003" % p
         label = "%s %d" % ("Image" if file_kind(p) == "image" else "File", number_of(p, num))
         if label not in [n[0] for n in names]:
             names.append((label, p))
@@ -463,10 +458,12 @@ def with_files(text, files, num, split=False):
 
 
 def image_tail(text, num):
-    """The end of a copy holding pictures: each picture's path alone on a line, in their numbers' order (quoted when
-    it holds a space, as Windows Terminal drops one). Pasted into Claude Code, such a line is taken out of the text
-    and the picture attached as [Image #N] (shown before the text); the "[Image N: <path>]" line says where it
-    belongs. num: numbers() as with_files() filled it (or a plain list of the pictures' paths)."""
+    """The end of a copy or a send holding pictures: each picture's path alone on a line, in their numbers' order
+    (quoted when it holds a space, as Windows Terminal drops one). Pasted into Claude Code, such a line is taken out of
+    the text and the picture attached as an image ([Image #N], shown before the text; 2.1.337, measured 2026-12-06:
+    Claude sees both pictures without a tool and names the word before each right), the "[Image N: <path>]" line
+    saying where it belongs; Claude Code then drops the paste's blank lines too. num: numbers() as with_files() filled
+    it (or a plain list of the pictures' paths)."""
     images = num["image"] if isinstance(num, dict) else num
     if not text or not images:
         return text
@@ -476,22 +473,6 @@ def image_tail(text, num):
 def quote_path(p):
     """A path as a paste of it alone must read: quoted when it holds a space."""
     return '"%s"' % p if " " in p else p
-
-
-def send_pieces(text):
-    """What Send to Session pastes, one paste after another: the text up to a picture, the picture's path alone, the
-    text after it, ... (PIECE marks from with_files(split=True)). A path pasted alone becomes Claude Code's [Image #N]
-    at the caret, inside the sentence, and Claude sees that picture there (measured 2026-11-27 on 2.1.332: the
-    words before each of two pictures named right, also after a folded [Pasted text #N])."""
-    out, at = [], 0
-    for m in PIECE.finditer(text or ""):
-        if m.start() > at:
-            out.append(text[at:m.start()])
-        out.append(quote_path(m.group(1)))
-        at = m.end()
-    if at < len(text or ""):
-        out.append(text[at:])
-    return [x for x in out if x]
 
 
 def save_picture(im, folder=None, now=None):
