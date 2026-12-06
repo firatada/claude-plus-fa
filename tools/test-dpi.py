@@ -255,9 +255,9 @@ class Windows(unittest.TestCase):
 
     def ns(self, extra=()):
         return take(("band_layout", "band_fit", "reply_height", "put"),
-                    ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_MIN", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
+                    ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_N", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
                      "REPLY_MIN_W", "REPLY_BELOW", "ALERT_W", "ALERT_ROWS", "STRIP", "BAND_MAX", "PAGE_EXTRA", "SHAPERS"),
-                    ("strip_rect", "card_h", "scale", "reply_place") + tuple(extra),
+                    ("strip_rect", "band_home", "reply_box_at", "scale", "reply_place") + tuple(extra),
                     MonitorFromRect=lambda ref, flag: 2 if ref._obj.left >= 1920 else 1,
                     monitor_scale=lambda m: {1: 1.0, 2: 1.5}.get(m, 1.0),
                     user32=types.SimpleNamespace(GetDpiForWindow=lambda h: 96))
@@ -265,9 +265,10 @@ class Windows(unittest.TestCase):
     def panel(self, ns):
         p = ns["P"]()
         p.hwnd, p.head_h, p.reply_want, p.reply_h, p.reply_open = 9, 85, [None, None], 400, True
-        p.joined, p.strip_want, p.reply_gap, p.reply_at = True, [None, None], None, None
+        p.strip_want, p.strip_at, p.reply_at = [None, None], None, None
         works = {1: wt.RECT(0, 0, 1920, 1040), 2: wt.RECT(1920, 0, 4480, 1380)}
         p.work_area = lambda rect=None: works[2 if rect and rect[0] >= 1920 else 1]
+        p.strip_anchor = lambda home=False: (1632, 0, works[1])  # the first place: left of the panel on the primary
         return p, works
 
     def test_the_strip_on_the_second_display_is_sized_for_its_scale(self):
@@ -431,8 +432,9 @@ class Fit(unittest.TestCase):
         ns["monitor_scale"] = lambda m: 2.1875
         p = ns["P"]()
         p.hwnd, p.head_h, p.reply_want, p.reply_h, p.reply_open = 9, 85, [None, None], 400, True
-        p.joined, p.strip_want, p.reply_gap, p.reply_at = True, [None, None], None, None
+        p.strip_want, p.strip_at, p.reply_at = [None, None], None, None
         p.work_area = lambda rect=None: wt.RECT(0, 0, 1920, 1040)
+        p.strip_anchor = lambda home=False: (1290, 0, wt.RECT(0, 0, 1920, 1040))
         rect, cols, zoom = p.strip_rect(3, True, (1290, 0, wt.RECT(0, 0, 1920, 1040)))
         self.assertLess(zoom, 1.0)
         s = 2.1875 * zoom

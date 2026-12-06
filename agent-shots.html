@@ -63,12 +63,12 @@ button { font: inherit; cursor: pointer; }
   height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 6px 30px 6px 6px;
   overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
 }  /* 30 = SHOT_PAD + SHOT_X: the close button's column */  /* no edge of its own: the window's Halo draws it (hairline and shadow), round its rounded region */
-/* rows the window is too short for scroll inside it (sized by the user, or joined to a shorter Reply window); the
+/* rows the window is too short for scroll inside it (sized by the user, or held short by the screen); the
    scroll bar stays in the close button's column, clear of the cards */
 #strip::-webkit-scrollbar { width: 6px; }
 #strip::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
 /* the grips (2026-12-06): every edge and corner sizes the window (agent-panel.pyw follows the pointer while the
-   button is held; joined to the Reply window, a top or bottom edge sizes both). 6 px bands over the strip's own
+   button is held; the strip alone, never the Reply window). 6 px bands over the strip's own
    padding, 12 px corners clear of the close button; a double click forgets that size. Over the cards, under the
    tooltip; never in the preview. */
 .grip { position: fixed; z-index: 15; }
@@ -296,8 +296,7 @@ strip.addEventListener("pointerup", e => {
 strip.addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
 
 // The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes
-// the strip until the button is let go (joined to the Reply window, a top or bottom edge sizes both, an inner side
-// carries it along); the cursor stays the resize cursor meanwhile. The press is the grip's alone: no drag of the
+// the strip alone until the button is let go (the Reply window is never sized or moved by it); the cursor stays the resize cursor meanwhile. The press is the grip's alone: no drag of the
 // strip, no tooltip. A double click forgets that size (the width its screenshots', the height its rows').
 for (const g of document.querySelectorAll(".grip")) {
   g.addEventListener("pointerdown", e => {

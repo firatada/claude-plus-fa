@@ -1031,17 +1031,17 @@ def load_quote_reply():
 
 
 def layout():
-    """band_layout(), Panel.card_h() (as a function of a stub) and the constants they read, taken out of
-    agent-panel.pyw by ast."""
+    """band_layout(), Panel.strip_rect(), reply_box_at(), band_home() and reply_place() (as functions of a stub) and
+    the constants they read, taken out of agent-panel.pyw by ast."""
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
-    names = {"SHOT_W", "SHOT_H", "SHOT_MIN", "SHOT_PAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
+    names = {"SHOT_W", "SHOT_H", "SHOT_N", "SHOT_PAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
              "REPLY_MIN_H", "REPLY_BELOW", "BAND_MAX", "EDGES"}
     keep = [n for n in tree.body if isinstance(n, ast.Assign) and any(
         getattr(t, "id", "") in names or any(getattr(e, "id", "") in names for e in getattr(t, "elts", [])) for t in n.targets)]
-    keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("band_layout", "band_fit", "reply_height", "sized")]
+    keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("band_layout", "band_fit", "reply_height")]
     keep += [m for n in tree.body if isinstance(n, ast.ClassDef) for m in n.body
-             if isinstance(m, ast.FunctionDef) and m.name in ("card_h", "strip_rect", "reply_place")]
+             if isinstance(m, ast.FunctionDef) and m.name in ("strip_rect", "reply_box_at", "band_home", "reply_place")]
     keep.insert(0, ast.parse("import math").body[0])
     ns = {}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
@@ -1055,9 +1055,10 @@ WA2 = type("R", (), {"left": 0, "top": 0, "right": 2400, "bottom": 1300})()  # 1
 
 
 class Layout(unittest.TestCase):
-    """The reply window flush with the screen's left edge and the strip of screenshots right of it, SHOT_GAP apart.
-    room is from the strip's right end to the screen's left edge: no gap at the left (2026-11-25). Each window keeps
-    its own width (2026-12-06)."""
+    """The first places: the reply window flush with the screen's left edge and the strip of screenshots left of the
+    panel, a full row as wide as the reply window; room is from the strip's right end to the screen's left edge, no
+    gap at the left (2026-11-25). From there each window stands and is sized on its own: neither's place or size
+    changes the other's (2026-12-06)."""
     ns = layout()
 
     def check(self, room, n, head, want=None, swant=None):
@@ -1090,201 +1091,95 @@ class Layout(unittest.TestCase):
         self.assertEqual(self.check(1632, 3, True, 900, 1400)[2:], (1632 - 8 - 540, 540))  # the reply keeps 540
         self.assertEqual(self.check(1632, 3, False, None, 1000), (6, 1, 1000, 0))  # no session: the strip alone
 
-    def panel(self, n, scale=1.0, want=None, swant=None, strip_at=None, gap=None, joined=True, at=None,
-              head_h=85, reply_h=300, folded=False, wa=WA, anchor=None):
-        """strip_rect() and reply_place() on a work area (1920 x 1040 by default), the strip's corner at strip_at
-        (else 1632, 0: its first place by the panel)."""
-        P = type("P", (), {"scale": lambda self, at=None: scale, "head_h": head_h, "reply_want": [want, None],
-                           "strip_want": swant or [None, None], "strip_at": strip_at, "reply_gap": gap,
-                           "joined": joined, "reply_at": at, "reply_h": reply_h, "reply_open": not folded,
-                           "zooms": {},
-                           "strip_anchor": lambda self, home=False: (anchor or ((1632, 0) if home or not self.strip_at
-                                                                               else self.strip_at)) + (wa,),
+    def panel(self, n, scale=1.0, want=None, swant=None, strip_at=None, at=None, head_h=85, reply_h=300,
+              folded=False, wa=WA, home=(1632, 0), rh=None):
+        """strip_rect(), reply_box_at() and reply_place() on a work area (1920 x 1040 by default), the strip's corner
+        at strip_at (else home: its first place by the panel), the reply window at `at` (else its first place)."""
+        P = type("P", (), {"scale": lambda self, at=None: scale, "head_h": head_h, "reply_want": [want, rh],
+                           "strip_want": list(swant or [None, None]), "strip_at": strip_at, "reply_at": at,
+                           "reply_h": reply_h, "reply_open": not folded, "zooms": {},
+                           "strip_anchor": lambda self, home=False, _h=home: (_h if home or not self.strip_at
+                                                                              else self.strip_at) + (wa,),
                            "work_area": lambda self, r=None: wa,
-                           "card_h": self.ns["card_h"], "strip_rect": self.ns["strip_rect"],
-                           "reply_place": self.ns["reply_place"]})()
+                           "band_home": self.ns["band_home"], "reply_box_at": self.ns["reply_box_at"],
+                           "strip_rect": self.ns["strip_rect"], "reply_place": self.ns["reply_place"]})()
         rect, cols, zoom = P.strip_rect(n, True)
         return rect, P.reply_box, (P.reply_place(P.reply_box) if P.reply_box else None), zoom
 
-    def test_the_reply_window_stands_flush_with_the_left_edge(self):
+    def test_the_first_places_are_as_before(self):
+        rect, box, place, zoom = self.panel(3)
+        self.assertEqual(rect, (1134, 0, 498, 85))  # left of the panel's column, one row
+        self.assertEqual((box, place), ((0, 0, 812, 1.0), (0, 0, 812, 300)))  # flush left, level with the strip
+        rect, box, _, _ = self.panel(6)
+        self.assertEqual((rect, box[:3]), ((1632 - 812, 0, 812, 164), (0, 0, 812)))  # a full row as wide as it
         wa = type("R", (), {"left": -1920, "top": 0, "right": 0, "bottom": 1040})()  # a screen left of the main one
-        for scale, n, want in ((1.0, 6, None), (1.25, 2, 700), (1.5, 0, None)):
-            rect, box, _, zoom = self.panel(n, scale, want, wa=wa, anchor=(-288, 0))
+        for scale, n in ((1.0, 6), (1.25, 2), (1.5, 0)):
+            rect, box, _, zoom = self.panel(n, scale, wa=wa, home=(-288, 0))
             self.assertEqual(zoom, 1.0)  # room enough: drawn at the display's own scale (smaller: test-dpi.py)
-            x, y, w = box[:3]
-            self.assertEqual((x, y), (wa.left, 0))  # no gap at the left
-            if rect:  # the strip SHOT_GAP right of it
-                self.assertGreaterEqual(rect[0] - (x + w), int(self.ns["SHOT_GAP"] * scale) - 1)
+            self.assertEqual(box[:2], (wa.left, 0))  # no gap at the left
+            if rect:
+                self.assertGreaterEqual(rect[0] - (box[0] + box[2]), int(self.ns["SHOT_GAP"] * scale) - 1)
 
-    def pair(self, right, top, n, scale=1.0, want=None, dragged=True, head_h=85):
-        rect, box, _, _ = self.panel(n, scale, want, strip_at=(right, top) if dragged else None,
-                                     gap=8.0 if dragged else None, head_h=head_h,
-                                     anchor=(right, top))
-        return rect, box
+    def test_the_strip_is_as_tall_as_its_own_rows(self):
+        pad, card = self.ns["SHOT_PAD"], self.ns["SHOT_H"]
+        for n, rows in ((1, 1), (3, 1), (5, 1), (6, 2), (7, 2), (11, 3)):
+            rect, *_ = self.panel(n, strip_at=(1632, 100))
+            self.assertEqual(rect[3], pad + rows * (card + pad), n)
+        # the user's height, else its rows; taller than the work area: as tall as it, its rows scroll inside
+        self.assertEqual(self.panel(3, strip_at=(1632, 100), swant=[None, 250])[0][3], 250)
+        rect, *_ = self.panel(3, strip_at=(1500, 900), swant=[None, 2000])
+        self.assertEqual((rect[1], rect[3]), (0, 1040))
 
-    def test_a_dragged_pair_stays_side_by_side_shot_gap_apart(self):
-        # reported 2026-12-06: the reply window went back to the left edge while the strip kept the drop's x, so a
-        # drag that drifted right opened a gap (38 px measured for 30 px of drift)
-        gap = self.ns["SHOT_GAP"]
-        for right, n, want in ((1662, 7, 812), (1632, 3, None), (1900, 7, None), (1332, 3, None), (1500, 6, 700)):
-            rect, box = self.pair(right, 300, n, want=want)
-            self.assertEqual(rect[0] - (box[0] + box[2]), gap, (right, n))  # the docs' gap, never more
-            self.assertEqual(rect[1], box[1])  # one top
-            self.assertGreaterEqual(box[0], 0)
-        rect, box = self.pair(1662, 300, 7, scale=1.5)
-        self.assertEqual(rect[0] - (box[0] + box[2]), 12)  # 8 logical px at 150 %
+    def test_the_reply_window_changes_nothing_of_the_strip(self):
+        # its place, its width, its height, folded or open, its head's height: the strip keeps its place and size
+        base = self.panel(3, strip_at=(1500, 600))[0]
+        for kw in ({"at": (1000, 550)}, {"want": 1400}, {"reply_h": 900}, {"rh": 700}, {"folded": True},
+                   {"head_h": 137}, {"head_h": 119, "at": (900, 600), "want": 600, "rh": 300}):
+            self.assertEqual(self.panel(3, strip_at=(1500, 600), **kw)[0], base, kw)
+        # nor of its first place
+        self.assertEqual(self.panel(3, want=1500, rh=900, at=(40, 40))[0], (1134, 0, 498, 85))
 
-    def test_the_first_place_keeps_the_reply_window_flush_left(self):
-        rect, box = self.pair(1632, 0, 3, dragged=False)
-        self.assertEqual(box[:2], (0, 0))  # the first place as before: flush, the strip at its corner
-        self.assertEqual(rect[0] + rect[2], 1632)
+    def test_the_strip_changes_nothing_of_the_reply_window(self):
+        _, base, place, _ = self.panel(3, at=(200, 100), want=900, rh=500)
+        for kw in ({"strip_at": (1200, 120)}, {"swant": [900, 600]}, {"strip_at": (700, 100), "swant": [None, 900]}):
+            for n in (0, 1, 3, 7):
+                _, box, pl, _ = self.panel(n, at=(200, 100), want=900, rh=500, **kw)
+                self.assertEqual((box, pl), (base, place), (kw, n))
+        # nor of its first place and first width
+        _, box, _, _ = self.panel(7, strip_at=(900, 500), swant=[1200, 700])
+        self.assertEqual(box, (0, 0, 812, 1.0))
 
-    def test_joined_the_strip_takes_the_reply_windows_top_and_height(self):
-        for reply_h, n in ((300, 3), (600, 7), (85, 3), (900, 3)):
-            rect, box, place, _ = self.panel(n, strip_at=(1632, 100), gap=8.0, reply_h=reply_h)
-            self.assertEqual((rect[1], rect[3]), (place[1], place[3]), reply_h)
-        # sized by the user: that height for both
-        rect, box, place, _ = self.panel(3, strip_at=(1632, 100), gap=8.0, reply_h=300) if False else (None,) * 4
-        rect, _, place, _ = self.panel(7, strip_at=(1632, 100), gap=8.0, reply_h=60, head_h=85)
-        self.assertEqual(rect[3], 85)  # never under one row of cards
-        # folded: the reply window is its head; the strip keeps its own height (its rows, or the user's)
-        rect, _, place, _ = self.panel(7, strip_at=(1632, 100), gap=8.0, reply_h=85, folded=True)
-        self.assertEqual((rect[3], place[3]), (6 + 2 * (73 + 6), 85))
-        rect, _, _, _ = self.panel(3, strip_at=(1632, 100), gap=8.0, folded=True, swant=[None, 300])
-        self.assertEqual(rect[3], 300)
-
-    def test_apart_each_stands_where_it_was_left_at_its_own_size(self):
-        rect, box, place, _ = self.panel(3, strip_at=(1500, 600), joined=False, at=(200, 100), reply_h=500,
-                                         swant=[None, 250])
+    def test_each_stands_where_it_was_left_at_its_own_size(self):
+        rect, box, place, _ = self.panel(3, strip_at=(1500, 600), at=(200, 100), reply_h=500, swant=[None, 250])
         self.assertEqual(rect, (1500 - 498, 600, 498, 250))
-        self.assertEqual(box[:3], (200, 100, 820))
+        self.assertEqual(box[:3], (200, 100, 812))
         self.assertEqual(place[3], 500)
-        rect, box, _, _ = self.panel(3, strip_at=(1500, 600), joined=False, at=None)  # never dropped: its first place
-        self.assertEqual(box[:2], (0, 0))
-        rect, box, _, _ = self.panel(3, strip_at=(1500, 600), joined=False, at=(1700, 1030))  # off the work area
-        self.assertEqual(box[:2], (1920 - 820, 1040 - 8 - 85))  # pulled in, its head above REPLY_BELOW
-        rect, _, _, _ = self.panel(3, strip_at=(1500, 900), joined=False, at=(0, 0), swant=[None, 2000])
-        self.assertEqual((rect[1], rect[3]), (0, 1040))  # taller than the work area: as tall as it, rows scroll
+        rect, box, _, _ = self.panel(3, strip_at=(1500, 600), at=(1700, 1030), want=900)  # off the work area
+        self.assertEqual(box[:3], (1920 - 900, 1040 - 8 - 85, 900))  # pulled in, its head above REPLY_BELOW
+        rect, _, _, _ = self.panel(3, strip_at=(5000, -300))
+        self.assertEqual(rect[:2], (1920 - 498, 0))  # the strip wholly in the work area
 
-    def test_joined_off_the_edge_a_pair_past_the_left_edge_is_pushed_right_not_drawn_smaller(self):
-        rect, box, _, _ = self.panel(3, strip_at=(600, 100), gap=8.0)
-        self.assertEqual(box[0], 0)  # the reply window's left edge on the work area's
-        self.assertEqual(box[2:], (820, 1.0))  # its own width, not zoomed
-        self.assertEqual((rect[0] - box[0] - box[2], rect[2]), (8, 498))  # SHOT_GAP, the strip's own width
-        _, box, _, _ = self.panel(0, strip_at=(300, 200), gap=8.0)  # no screenshot: its right edge pushed out
-        self.assertEqual(box[:3], (0, 200, 820))
-
-    def test_joined_with_no_screenshot_off_the_edge_its_top_right_is_the_corner(self):
-        _, box, _, _ = self.panel(0, strip_at=(1300, 200), gap=8.0)
-        self.assertEqual(box[:3], (1300 - 820, 200, 820))
-        _, box, _, _ = self.panel(0, strip_at=(1300, 200), gap=None)  # flush: the left edge, the corner's top
-        self.assertEqual(box[:2], (0, 200))
-
-    def test_a_drop_past_the_bottom_keeps_both_in_the_work_area_and_the_head_above_the_taskbar(self):
+    def test_a_drop_past_the_bottom_keeps_the_head_above_the_taskbar_and_the_strip_whole(self):
         below = self.ns["REPLY_BELOW"]
-        for n, head_h in ((7, 85), (3, 85), (3, 119), (0, 85), (0, 0)):
+        for head_h in (85, 119, 0):
             for top in (1011, 1040, 1079, 5000):
-                rect, box = self.pair(1632, top, n, head_h=head_h)
-                low = 1040 - below - max(head_h, 40)  # the head whole above REPLY_BELOW
-                self.assertLessEqual(box[1], low, (n, head_h, top))
-                self.assertGreaterEqual(box[1], 0)
-                if rect:
-                    self.assertEqual(rect[1], box[1])  # the strip's top raised with it: still side by side
-                    self.assertLessEqual(rect[1] + rect[3], 1040)  # wholly in the work area
-        rect, box = self.pair(1632, 1011, 7)  # two rows, 164 px: the strip's own limit is the lower one
-        self.assertEqual((rect[1], box[1]), (876, 876))
+                _, box, _, _ = self.panel(3, at=(0, top), head_h=head_h)
+                self.assertEqual(box[1], 1040 - below - max(head_h, 40), (head_h, top))
+        for n in (3, 7):
+            for top in (1011, 1079, 5000):
+                rect, *_ = self.panel(n, strip_at=(1632, top))
+                self.assertEqual(rect[1] + rect[3], 1040, (n, top))  # its own rows, wholly in the work area
 
     def test_a_place_high_enough_is_left_as_it_is(self):
-        rect, box = self.pair(1632, 600, 3)
+        rect, box, _, _ = self.panel(3, strip_at=(1632, 600), at=(0, 600))
         self.assertEqual((rect[1], box[1]), (600, 600))
-        rect, box = self.pair(1632, -50, 3)  # above the work area: down to its top
+        rect, box, _, _ = self.panel(3, strip_at=(1632, -50), at=(0, -50))  # above the work area: down to its top
         self.assertEqual((rect[1], box[1]), (0, 0))
 
-    def sizing(self, who, edge, path, joined=True, folded=False, scale=1.25, gap=8.0):
-        """band_sizing_follow() with a scripted pointer (no real input) at 125 %: the reply window 800 x 500 logical at
-        (100, 100) logical, the strip 498 logical wide and as tall, 8 logical apart right of it."""
-        import ctypes, queue
-        from ctypes import wintypes as wt
-        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
-            tree = ast.parse(f.read())
-        meths = [m for n in tree.body if isinstance(n, ast.ClassDef) for m in n.body if isinstance(m, ast.FunctionDef)
-                 and m.name in ("band_sizing_follow", "band_sized_state", "band_lows", "band_size_save", "band_save",
-                                "band_unsize", "band_shown")]
-        at, saved = [0], {}
-
-        class U:  # the button is read first each turn, then the pointer: each read of the button is the next step
-            def GetSystemMetrics(self, i): return 0
-            def GetAsyncKeyState(self, b):
-                at[0] += 1
-                return 0x8000 if path[min(at[0], len(path) - 1)][2] else 0
-            def GetCursorPos(self, ref):
-                ref._obj.x, ref._obj.y = path[min(at[0], len(path) - 1)][:2]
-            def IsWindowVisible(self, h): return True
-        ns = dict(self.ns, user32=U(), wt=wt, ctypes=ctypes, time=type("T", (), {"sleep": staticmethod(lambda t: None)}),
-                  save_local=lambda k, v: saved.__setitem__(k, v))
-        cls = ast.ClassDef(name="P", bases=[], keywords=[], body=meths, decorator_list=[], type_params=[])
-        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), "agent-panel.pyw", "exec"), ns)
-        p = ns["P"]()
-        s = scale
-        p.scale, p.events, p.size_queued, p.reply_want, p.strip_want = (lambda at=None: s), queue.Queue(), False, \
-            [None, None], [None, None]
-        p.update_strip, p.zooms, p.strip_at, p.reply_at, p.reply_gap = (lambda: None), {}, (1135 + int(498 * s), 125), None, gap
-        p.joined, p.reply_open, p.head_h = joined, not folded, 85
-        p.card_h = lambda head: 73
-        p.strip_anchor = lambda home=False: (1135 + int(498 * s), 125, None)
-        p.work_area = lambda r=None: WA2
-        reply = (125, 125, 1000, 625)
-        strip = (1135, 125, int(498 * s), 625)  # 10 px (8 logical) right of the reply window
-        p.reply_hwnd, p.strip_hwnd, p.reply_now, p.strip_now = 2, 1, reply, strip
-        p.band_sizing_follow(who, edge, reply, strip)
-        return p, saved, reply, strip
-
-    def test_the_reply_windows_corner_follows_the_pointer_and_the_pair_keeps_one_height(self):
-        p, saved, reply, strip = self.sizing("reply", "rb", [(100, 100, True), (160, 140, True), (220, 180, False)])
-        self.assertEqual(p.reply_want, [896, 564])  # 120, 80 physical px = 96, 64 logical
-        self.assertEqual(p.strip_at, (strip[0] + strip[2] + 120, 125))  # the strip carried right, its width kept
-        self.assertEqual(p.strip_want, [None, None])
-        self.assertEqual(p.events.get_nowait(), "band-size")
-        self.assertEqual(p.events.queue[-1], "band-sized")
-        p.reply_now = (125, 125, 1000, 700)  # what the window shows: the screen held it to 1000 px wide
-        p.band_size_save()
-        self.assertEqual((saved["reply_width"], saved["reply_height"]), (800, 560))
-        self.assertEqual(saved["shot_strip_at"], list(p.strip_at))
-        self.assertIs(saved["band_joined"], True)
-        p.band_unsize("reply", "b")
-        self.assertEqual((p.reply_want, saved["reply_height"]), ([800, None], None))
-
-    def test_the_strips_bottom_sizes_both_and_its_left_carries_the_reply_window(self):
-        p, saved, reply, strip = self.sizing("strip", "b", [(0, 0, True), (0, 100, False)])
-        self.assertEqual(p.reply_want, [None, 580])  # one height: the reply window's
-        self.assertEqual(p.strip_want, [None, None])
-        p, saved, reply, strip = self.sizing("strip", "l", [(0, 0, True), (-100, 0, False)])
-        self.assertEqual(p.strip_want, [578, None])
-        self.assertEqual(p.strip_at, (strip[0] + strip[2], 125))  # its corner stays
-        self.assertEqual(p.reply_want, [None, None])  # the reply window moved along, its width its own
-
-    def test_the_reply_windows_left_edge_at_its_first_place_keeps_the_gap_it_leaves(self):
-        p, saved, reply, strip = self.sizing("reply", "l", [(0, 0, True), (100, 0, False)], gap=None)
-        self.assertEqual(p.reply_want[0], 720)
-        self.assertEqual(p.reply_gap, round((strip[0] - reply[0] - reply[2]) / 1.25, 1))  # its right edge stays
-        # held at the screen's edge (its left does not move): it stays flush, nothing is kept for a gap
-        p, saved, reply, strip = self.sizing("reply", "l", [(0, 0, True), (0, 0, True), (0, 0, False)], gap=None)
-        self.assertIsNone(p.reply_gap)
-
-    def test_apart_each_window_sizes_alone_and_keeps_its_place(self):
-        p, saved, reply, strip = self.sizing("reply", "lt", [(0, 0, True), (-50, -50, False)], joined=False)
-        self.assertEqual(p.reply_at, (75, 75))
-        self.assertEqual(p.reply_want, [840, 540])
-        self.assertEqual(p.strip_at, (1135 + 622, 125))  # the strip untouched
-        p, saved, reply, strip = self.sizing("strip", "rb", [(0, 0, True), (50, 50, False)], joined=False)
-        self.assertEqual(p.strip_want, [538, 540])
-        self.assertEqual(p.strip_at, (strip[0] + strip[2] + 50, 125))
-        self.assertEqual(p.reply_want, [None, None])
-
-    def test_folded_the_strips_height_is_its_own(self):
-        p, saved, reply, strip = self.sizing("strip", "b", [(0, 0, True), (0, -100, False)], folded=True)
-        self.assertEqual(p.strip_want, [None, 420])
-        self.assertEqual(p.reply_want, [None, None])
+    def test_a_row_of_the_strip_is_as_tall_as_the_reply_windows_usual_head(self):
+        # the first places line up: one row (SHOT_PAD + SHOT_H + SHOT_PAD) is the head's height with one row of tabs;
+        # a taller head (two rows of tabs, pins) leaves the strip as it is
+        self.assertEqual(self.ns["SHOT_H"] + 2 * self.ns["SHOT_PAD"], 85)
 
     def test_height_is_the_users_when_sized_else_the_contents(self):
         rh = self.ns["reply_height"]
@@ -1305,21 +1200,6 @@ class Layout(unittest.TestCase):
 
     def test_a_narrow_screen_narrows_the_reply_window(self):
         self.assertEqual(self.check(600, 2, True), (1, 2, 186, 406))
-
-    def card(self, head_h, head=True):
-        return self.ns["card_h"](type("P", (), {"head_h": head_h})(), head)
-
-    def test_a_row_of_the_strip_is_as_tall_as_the_reply_windows_head(self):
-        pad = self.ns["SHOT_PAD"]
-        for head_h in (85, 84, 119, 137, 171):  # one tab row; folded; with pins; two tab rows; both
-            self.assertEqual(pad + self.card(head_h) + pad, head_h)
-        self.assertEqual(self.ns["SHOT_H"] + 2 * pad, 85)  # without a session: the head's usual height
-
-    def test_without_a_measured_head_the_card_keeps_its_own_height(self):
-        self.assertEqual(self.card(0), self.ns["SHOT_H"])
-        self.assertEqual(self.card(137, head=False), self.ns["SHOT_H"])
-        self.assertEqual(self.card(20), self.ns["SHOT_MIN"])
-
 
 # The reply page's markdown (blocks(), cells(), inline(), blockHtml()), run in node when it is installed: the part of
 # agent-reply.html between its markdown and drawing headings, with esc and the chevron it uses; that part also holds

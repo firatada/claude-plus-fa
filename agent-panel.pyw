@@ -131,16 +131,9 @@ def reply_window_wanted():
     return local("reply_window") is not False
 
 
-def band_joined():
-    """Whether the strip and the Reply window stand side by side as a pair ("band_joined", default true): the strip
-    then keeps the Reply window's top and height, and a drag on the Reply window's head carries the strip. A drag of
-    the strip off the Reply window's side parts them; a drop beside it joins them again."""
-    return local("band_joined") is not False
-
-
 def reply_at():
-    """Where the user dropped the Reply window while it stands apart from the strip: its top-left corner in screen
-    pixels ("reply_at": [left, top]), or None (its first place)."""
+    """Where the user dropped the Reply window: its top-left corner in screen pixels ("reply_at": [left, top]), or
+    None (its first place: flush with the work area's left edge, level with the strip's first place)."""
     v = local("reply_at")
     try:
         return int(v[0]), int(v[1])
@@ -148,22 +141,12 @@ def reply_at():
         return None
 
 
-def reply_gap(dragged):
-    """Logical pixels between the joined Reply window's right edge and the strip's left edge ("reply_gap"); None
-    while it stands flush with the screen's left edge, as at its first place. A file written before the key came
-    holds the pair SHOT_GAP apart once dragged (dragged: "shot_strip_at" is set), as those versions did."""
-    v = local("reply_gap", "absent")
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-        return float(v)
-    return float(SHOT_GAP) if v == "absent" and dragged else None
-
-
 def strip_sized():
     """The strip's size the user dragged it to, [width, height] in logical pixels ("shot_strip_size"); None for a
     side never sized (the width then holds its screenshots, the height their rows)."""
     v = local("shot_strip_size")
     out = []
-    for i, low in ((0, SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD), (1, SHOT_PAD + SHOT_MIN + SHOT_PAD)):
+    for i, low in ((0, SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD), (1, SHOT_PAD + SHOT_H + SHOT_PAD)):
         try:
             x = v[i]
         except (TypeError, IndexError, KeyError):
@@ -1016,15 +999,14 @@ ALERT_W = 420          # logical pixels; the height follows the rows, as agent-a
 ALERT_ROWS = 4         # sessions listed in the alert; the rest are counted
 SHOTS_TITLE = "Field Agents Screenshots"
 SHOT_W, SHOT_H, SHOT_PAD = 150, 73, 6  # logical pixels: a strip card (text only, no picture) and the space around
-                       # and between them, as agent-shots.html lays them out. SHOT_H is the height without a session open;
-                       # with one, a row is as tall as the reply window's head (card_h()): 85 with one row of tabs, so 73
-SHOT_MIN = 60          # logical pixels: the shortest card (its top row, one line of name and the time)
+                       # and between them, as agent-shots.html lays them out; one row (85) is as tall as the reply
+                       # window's head with one row of tabs, so the two first places line up, but neither follows the other
 SHOT_N = 3             # unpinned screenshots in the strip (the pinned ones come on top of these)
 SHOT_GAP = 8           # logical pixels between the strip and the screen's edge or the panel
 SHOT_MOVE = 4          # logical pixels a press must travel before it drags the strip instead of clicking
 SHOT_X = 24            # logical pixels right of the cards for the strip's close button (20) and its gap to them (4)
-SNAP = 24              # logical pixels, the one magnet: a window let go this near its first place, the Reply window's side
-                       # (the strip, joining them) or a work-area or panel edge settles there; Alt held while letting go: none
+SNAP = 24              # logical pixels, the one magnet: a window let go this near its first place takes its first place and
+                       # size; near a work-area or panel edge it settles flush with it; Alt held while letting go: none
 VK_ALT = 0x12          # VK_MENU
 HOME_RGB = (0x1B, 0x4D, 0xF5)  # --blue: the outline of the place a drag would settle on while it is that near
 EDGES = ("l", "r", "t", "b", "lt", "rt", "lb", "rb")  # the sides a resize grip may drag: left, right, top, bottom
@@ -5227,81 +5209,46 @@ def reply_height(natural, want, room, folded):
     return max(40, h)
 
 
-def sized(who, edge, joined, flush, reply, strip, dx, dy, lows, wa):
-    """Screen pixels. A resize grip of `who` ("reply" or "strip") dragged dx, dy from the press: edge holds the sides
-    it moves (l, r, t, b). reply, strip: (x, y, w, h) of each window at the press (None when not shown); lows: {who:
-    (least w, least h)}; wa: the work area (left, top, right, bottom). Returns (reply, strip) now. The dragged sides
-    follow the pointer, the others stay; nothing goes under its least size or out of the work area. Apart (or the
-    other window not shown), the other window stays as it is. Joined (the reply window left of the strip, its right
-    edge SHOT_GAP or more from the strip's left): they share the top and the height, so a top or bottom edge moves on
-    both, the least height being the larger of the two; the inner side (the reply window's right, the strip's left)
-    sizes that window and carries the other along, its width kept, so the gap stays; with the reply window flush at
-    the screen's left edge (flush) it cannot move, so the inner side stops at SHOT_GAP's place instead (gap = the
-    pixels kept between them, lows["gap"]). The outer side (the reply window's left, the strip's right) sizes that
-    window alone."""
-    def grow(box, sides, low, lim):
-        x, y, w, h = box
-        r, b = x + w, y + h
-        if "l" in sides:
-            x = min(max(lim[0], x + dx), r - low[0])
-        if "r" in sides:
-            r = max(min(lim[2], r + dx), x + low[0])
-        if "t" in sides:
-            y = min(max(lim[1], y + dy), b - low[1])
-        if "b" in sides:
-            b = max(min(lim[3], b + dy), y + low[1])
-        x, y, r, b = (int(round(v)) for v in (x, y, r, b))  # whole pixels: a least size at a scale is fractional
-        return x, y, r - x, b - y
-    mine, other = (reply, strip) if who == "reply" else (strip, reply)
-    if not mine:
-        return reply, strip
-    if not (joined and other):
-        got = grow(mine, edge, lows[who], wa)
-        return (got, strip) if who == "reply" else (reply, got)
-    gap = lows.get("gap", 0)
-    vert = "".join(c for c in edge if c in "tb")
-    side = "".join(c for c in edge if c in "lr")
-    lim = list(wa)
-    low = (lows[who][0], max(lows["reply"][1], lows["strip"][1]) if vert else lows[who][1])
-    inner = (who == "reply" and "r" in side) or (who == "strip" and "l" in side)
-    if inner:
-        if flush:  # the other cannot move: the inner side stops where the gap would go under SHOT_GAP
-            if who == "reply":
-                lim[2] = min(lim[2], other[0] - gap)
-            else:
-                lim[0] = max(lim[0], other[0] + other[2] + gap)
-        elif who == "reply":  # the strip is carried right: its right edge stays in the work area
-            lim[2] = min(lim[2], wa[2] - other[2] - (other[0] - (mine[0] + mine[2])))
-        else:  # the reply window is carried left: its left edge stays in the work area
-            lim[0] = max(lim[0], wa[0] + other[2] + (mine[0] - (other[0] + other[2])))
-    got = grow(mine, edge, low, lim)
-    ox, oy, ow, oh = other
-    if inner and not flush:
-        ox += (got[0] + got[2] - mine[0] - mine[2]) if who == "reply" else (got[0] - mine[0])
-    if vert:
-        oy, oh = got[1], got[3]
-    moved = (ox, oy, ow, oh)
-    return (got, moved) if who == "reply" else (moved, got)
+def sized(edge, box, dx, dy, low, wa):
+    """Screen pixels. A resize grip dragged dx, dy from the press: edge holds the sides it moves (l, r, t, b); box:
+    (x, y, w, h) of its window at the press; low: that window's least (w, h); wa: the work area (left, top, right,
+    bottom). Returns the window's (x, y, w, h) now: the dragged sides follow the pointer, the others stay; never under
+    its least size, never out of the work area. One window only: the strip and the reply window are sized each on
+    its own, the other never moved or sized by it (2026-12-06)."""
+    x, y, w, h = box
+    r, b = x + w, y + h
+    if "l" in edge:
+        x = min(max(wa[0], x + dx), r - low[0])
+    if "r" in edge:
+        r = max(min(wa[2], r + dx), x + low[0])
+    if "t" in edge:
+        y = min(max(wa[1], y + dy), b - low[1])
+    if "b" in edge:
+        b = max(min(wa[3], b + dy), y + low[1])
+    x, y, r, b = (int(round(v)) for v in (x, y, r, b))  # whole pixels: a least size at a scale is fractional
+    return x, y, r - x, b - y
+
+
+def band_first(who):
+    """The state of a window's first place and first size, the only link between the strip ("strip") and the reply
+    window ("reply"): one let go near its first place takes both (2026-12-06). A fresh dict each time."""
+    if who == "strip":
+        return {"strip_at": None, "strip_want": [None, None]}
+    return {"reply_at": None, "reply_want": [None, None]}
 
 
 def snap(box, places, xs, ys, t):
-    """Where a window (or the joined pair, as one box) let go at box (x, y, w, h) in screen pixels settles: the
-    magnet. places, in order of preference: {"name", "to": (x, y) its top-left there, "how"}; "how" is "tl" (its
-    top-left within t of "to", straight line, t itself counting), "tr" (its top-right within t of the place's, whose
-    width is "w"), or "side" (its left edge within t of "to"'s x and its top within "span" (top, bottom), t over each
-    end: beside the other window). The first place it is near wins: (name, x, y). Else each axis on its own: the
-    nearest line within t of xs (or ys), each (line, side), side "l" or "t" putting the window's left or top on the
-    line, "r" or "b" its right or bottom; (None, x, y), a side with no line near staying where it was let go."""
+    """Where a window let go at box (x, y, w, h) in screen pixels settles: the magnet. places, in order of
+    preference: {"name", "to": (x, y) its top-left there, "how"}; "how" is "tl" (its top-left within t of "to",
+    straight line, t itself counting) or "tr" (its top-right within t of the place's, whose width is "w"). The first
+    place it is near wins: (name, x, y). Else each axis on its own: the nearest line within t of xs (or ys), each
+    (line, side), side "l" or "t" putting the window's left or top on the line, "r" or "b" its right or bottom;
+    (None, x, y), a side with no line near staying where it was let go."""
     x, y, w, h = box
     for p in places:
         px, py = p["to"]
-        if p["how"] == "side":
-            top, bottom = p["span"]
-            hit = abs(x - px) <= t and top - t <= y <= bottom + t
-        else:
-            cx, qx = (x + w, px + p["w"]) if p["how"] == "tr" else (x, px)
-            hit = (cx - qx) ** 2 + (y - py) ** 2 <= t * t
-        if hit:
+        cx, qx = (x + w, px + p["w"]) if p["how"] == "tr" else (x, px)
+        if (cx - qx) ** 2 + (y - py) ** 2 <= t * t:
             return p["name"], px, py
 
     def axis(v, size, lines):
@@ -5552,8 +5499,8 @@ class StripApi:
         return self._p.strip_release(n)
 
     def resize(self, edge):
-        # a press on any edge or corner of the strip (EDGES): sized until the button is let go; joined, the reply
-        # window follows (band_sizing_follow())
+        # a press on any edge or corner of the strip (EDGES): the strip alone sized until the button is let go
+        # (band_sizing_follow())
         self._p.band_resize("strip", edge)
 
     def unsize(self, edge):
@@ -5597,8 +5544,7 @@ class ReplyApi:
         self._p.reply_up()
 
     def press(self):
-        # a press on the head (tabs, the line naming the session): it may drag the reply window, and the strip with
-        # it while the two are joined
+        # a press on the head (tabs, the line naming the session): it may drag the reply window, alone
         return self._p.strip_press("reply")
 
     def release(self, n):
@@ -5655,8 +5601,8 @@ class ReplyApi:
             return []
 
     def size(self, h, head=0):
-        # h: the page's natural height; head: its head's (tabs, pins, the line naming the session), which one row of
-        # the strip matches (card_h())
+        # h: the page's natural height; head: its head's (tabs, pins, the line naming the session), which the lowest
+        # place keeps whole above the taskbar (reply_box_at())
         try:
             self._p.reply_h = max(0, int(h))
             head = max(0, int(head or 0))
@@ -5669,7 +5615,7 @@ class ReplyApi:
 
     def resize(self, edge):
         # a press on any edge or corner of the window (EDGES): agent-panel.pyw follows the pointer and sizes it until
-        # the button is let go; joined, the strip follows (band_sizing_follow())
+        # the button is let go; the strip is left as it is (band_sizing_follow())
         self._p.band_resize("reply", edge)
 
     def unsize(self, edge):
@@ -6175,9 +6121,8 @@ class Panel:
                                            min_size=(0, 0), frameless=True, easy_drag=False, on_top=False,
                                            hidden=True, focus=False, shadow=False, background_color="#FFFFFF")
         self.strip_at, self.strip_drag, self.strip_now = strip_at(), None, None
-        # the pair joined or apart, the reply window's place apart and its gap joined, the strip's own size
-        self.joined, self.reply_at, self.reply_gap = band_joined(), reply_at(), reply_gap(bool(self.strip_at))
-        self.strip_want = strip_sized()
+        # the reply window's own place and the strip's own size (each window placed and sized on its own)
+        self.reply_at, self.strip_want = reply_at(), strip_sized()
         # the ":" reply's numbered lists, one per session (quote_poll): the clipboard's sequence number last read,
         # the lists ({session id: list}, kept in the hook's LIST file, read back at start so a restart keeps them)
         # and whether they are live, the mtime of each session's reset record last seen, the window and shown name in
@@ -6378,9 +6323,9 @@ class Panel:
                     elif ev == "fold":
                         self.set_reply_open(not self.reply_open)
                     elif ev == "reply":
-                        self.update_strip()  # the reply window's new height; joined, the strip takes it too
+                        self.update_strip()  # the reply window's new height (place_reply()); the strip keeps its own
                     elif ev == "reply-head":
-                        self.update_strip()  # a row of the strip follows the head's height
+                        self.update_strip()  # the reply window's lowest place keeps its new head whole
                     elif ev == "band-size":
                         self.size_queued = False
                         self.update_strip()  # both windows at their new sizes and places
@@ -8610,85 +8555,57 @@ class Panel:
             right = min(right, r.left)
         return right - gap, top, wa
 
-    def card_h(self, head):
-        """Logical pixels: a strip card's height. With a session open one row of the strip (SHOT_PAD above and below
-        the cards) is exactly as tall as the reply window's head, so the two windows' edges line up; it follows the
-        head when its tabs wrap or its pin chips come and go. Without one, SHOT_H."""
-        return max(SHOT_MIN, self.head_h - 2 * SHOT_PAD) if head and self.head_h else SHOT_H
+    def band_home(self):
+        """The first places' layout, which neither window's place or size changes: (right, top, work area, zoom,
+        room) with the strip's first top-right corner (strip_anchor(home=True)), the zoom both pages are drawn at
+        (band_fit(): 1 unless the screen is too narrow for the first layout) and the room in logical px from that
+        corner to the screen's left edge, laid out at that zoom."""
+        right, top, wa = self.strip_anchor(home=True)
+        s = self.scale((right - 1, top, 1, 1))
+        zoom, room = band_fit((right - wa.left) / s, SHOT_N, True)
+        return right, top, wa, zoom, room
 
     def strip_rect(self, n, head=False, anchor=None):
         """Screen pixels (x, y, w, h) of a strip of n screenshots (None with none), how many columns they take, and the
-        zoom its page is drawn at (band_fit(): 1 unless the room is too short). The strip grows left from its top-right
-        corner (anchor, else strip_anchor()) and wraps into rows below; its width is the user's (shot_strip_size) or
-        band_layout()'s. With head (a session is open) self.reply_box = (x, y, w, zoom) in screen pixels, the reply
-        window's (None without a head or room).
-        Joined (self.joined, the default): the reply window stands left of the strip with the same top, flush with
-        the screen's left edge while reply_gap is None (the first place), else reply_gap logical px left of the strip
-        (SHOT_GAP once dragged; with no screenshot it takes the strip's corner as its own top-right); the strip is as
-        tall as the reply window (reply_place()), its rows scrolling inside when they need more, except while the
-        reply window is folded to its head, when the strip keeps its own height. Both pages share the zoom.
-        Apart: each stands where it was dropped (the reply window at reply_at, else at its first place), at its own
-        size (the strip the user's height, else its rows), each zoomed for its own room.
-        Both stay in the work area: the strip whole (its rows scroll inside when taller), the reply window at least
-        its head above REPLY_BELOW; joined, the strip's top then raised to the reply window's, so a drop past the
-        bottom edge never leaves the head under the taskbar or off the screen (2026-12-06). Only asked while the panel
-        shows: the strip is hidden with it. Sized for the scale of the display each stands on."""
-        joined = self.joined or not head
+        zoom its page is drawn at. With head (a session is open) self.reply_box = (x, y, w, zoom) in screen pixels, the
+        reply window's (reply_box_at()); without, None.
+        The strip stands on its own (2026-12-06): it grows left from its top-right corner (anchor, else
+        strip_anchor(): where it was dropped, else its first place) and wraps into rows below. Width: the user's
+        (shot_strip_size), as many columns as it holds; else its first width (band_layout() in band_home()'s room:
+        as many columns as it has screenshots, a full row as wide as the reply window's first width). Height: the
+        user's, else its own rows; never the reply window's, whose place and size change nothing here. Wholly in the
+        work area of the display it stands on (more rows than fit scroll inside), without rewriting the saved place.
+        Sized for the scale of that display."""
+        _, _, _, zoom, room = self.band_home()
         right, top, wa = anchor or self.strip_anchor()
-        s = self.scale((right - 1, top, 1, 1))
-        want, swant = self.reply_want[0], self.strip_want[0]
-        # joined off the screen's edge, the pair is pushed right rather than drawn smaller: it lays out in the whole
-        # work area and the corner moves right until the reply window's left edge is in it
-        push = bool(head and joined and self.reply_gap is not None)
-        zoom, room = band_fit(((wa.right if push else right) - wa.left) / s, n, head and joined, want, swant)
-        s *= zoom
-        cols, rows, sw, rw = band_layout(room, n, head and joined, want, swant)
-        if push and rw > 0:
-            span = int(math.ceil(rw * s)) + (int(math.ceil(sw * s)) + int(round(self.reply_gap * s)) if n else 0)
-            right = min(max(right, wa.left + span), wa.right)
-        one = SHOT_PAD + self.card_h(head) + SHOT_PAD  # one row
+        s = self.scale((right - 1, top, 1, 1)) * zoom
+        swant = self.strip_want[0]
+        cols, rows, sw, _ = band_layout(room, n, not swant, None, swant)
         rect = None
         if n:
-            w = int(math.ceil(sw * s))  # never a pixel short: the page would wrap early
-            own = SHOT_PAD + rows * (self.card_h(head) + SHOT_PAD)  # its rows; joined and open, the reply's (below)
-            if self.strip_want[1] and not (head and joined and self.reply_open):
-                own = self.strip_want[1]
-            x, y = right - w, top
-            wb = self.work_area((x, y, w, 1))
-            h = min(int(math.ceil(max(one, own) * s)), wb.bottom - wb.top)
-            rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(y, wb.bottom - h)), w, h)
-        self.reply_box = None  # (anchor: the reply window's box at that corner, for band_rects())
-        if not head:
-            return rect, cols, zoom
-        if not joined:
-            hr, ht, hwa = self.strip_anchor(home=True)
-            x, y = self.reply_at or (hwa.left, ht)  # apart and never dropped: its first place
-            wr = self.work_area((x, y, 1, 1))
-            sr = self.scale((x, y, 1, 1))
-            rz, rroom = band_fit((wr.right - wr.left) / sr, 0, True, want)
-            sr *= rz
-            w = int(math.ceil(band_layout(rroom, 0, True, want)[3] * sr))
-            low = wr.bottom - int(math.ceil((REPLY_BELOW + max(self.head_h or 0, 40)) * sr))  # its head shows whole
-            self.reply_box = (max(wr.left, min(x, wr.right - w)), max(wr.top, min(y, low)), w, rz)
-            return rect, cols, zoom
-        if rw <= 0:
-            return rect, cols, zoom
-        w = int(math.ceil(rw * s))
-        low = wa.bottom - int(math.ceil((REPLY_BELOW + max(self.head_h or 0, 40)) * s))  # its head shows whole
-        y = max(wa.top, min(rect[1] if rect else top, low))
-        if self.reply_gap is None:
-            x = wa.left
-        elif rect:
-            x = rect[0] - int(round(self.reply_gap * s)) - w
-        else:
+            wb = self.work_area((right - 1, top, 1, 1))
+            w = min(int(math.ceil(sw * s)), wb.right - wb.left)  # never a pixel short: the page would wrap early
+            own = self.strip_want[1] or SHOT_PAD + rows * (SHOT_H + SHOT_PAD)  # the user's height, else its rows
+            h = min(int(math.ceil(max(SHOT_PAD + SHOT_H + SHOT_PAD, own) * s)), wb.bottom - wb.top)
             x = right - w
-        self.reply_box = (max(wa.left, x), y, w, zoom)
-        if rect:  # never lower than it was: still wholly in the work area
-            h = rect[3]
-            if self.reply_open:  # one top and one height: the reply window's
-                h = min(max(int(math.ceil(one * s)), self.reply_place(self.reply_box)[3]), wa.bottom - y)
-            rect = (rect[0], y, rect[2], h)
+            rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(top, wb.bottom - h)), w, h)
+        self.reply_box = self.reply_box_at() if head else None
         return rect, cols, zoom
+
+    def reply_box_at(self):
+        """(x, y, w, zoom) in screen pixels: the reply window where it was dropped (reply_at), else at its first place
+        (flush with the work area's left edge, level with the strip's first place), at the user's width, else its
+        first width (band_layout() in band_home()'s room); the strip's place and size change nothing here. In the
+        work area of the display it stands on, its head (head_h, else 40) whole above REPLY_BELOW, so a drop past
+        the bottom edge never leaves it under the taskbar."""
+        _, top, hwa, zoom, room = self.band_home()
+        x, y = self.reply_at or (hwa.left, top)
+        wr = self.work_area((x, y, 1, 1))
+        s = self.scale((x, y, 1, 1)) * zoom
+        rw = self.reply_want[0] or band_layout(room, SHOT_N, True)[3]
+        w = min(int(math.ceil(rw * s)), wr.right - wr.left)
+        low = wr.bottom - int(math.ceil((REPLY_BELOW + max(self.head_h or 0, 40)) * s))  # its head shows whole
+        return max(wr.left, min(x, wr.right - w)), max(wr.top, min(y, low)), w, zoom
 
     def update_strip(self):
         """Draws the strip again when what it shows or where it sits has changed; hides it when it is closed (its x,
@@ -8720,7 +8637,7 @@ class Panel:
             i["title"], i["when"] = shot_label(i["path"])  # in the key: "14:32" becomes "yesterday 14:32" at midnight
         self.reply_box = None
         rect, cols, zoom = self.strip_rect(len(items), bool(head)) if items or head else (None, 0, 1.0)
-        ch = self.card_h(bool(head))
+        ch = SHOT_H
         key = (json.dumps(items), rect, cols, ch, zoom)
         self.push_head(head)
         if key == self.strip_key:
@@ -9078,8 +8995,8 @@ class Panel:
         return {"pins": self.pins_of(sid)}
 
     def place_reply(self):
-        """The reply window at self.reply_box (strip_rect(): flush with the screen's left edge, its top on the
-        strip's), as tall as reply_height() says (the user's height, else its page's, up to REPLY_BELOW above the work
+        """The reply window at self.reply_box (reply_box_at(): where it was dropped, else flush with the screen's left
+        edge level with the strip's first place), as tall as reply_height() says (the user's height, else its page's, up to REPLY_BELOW above the work
         area's bottom; then its replies scroll inside); hidden while no session is open or the strip is off. Folded,
         its page is the head alone. Owned by the panel as the strip is."""
         if not self.reply_ready or not self.hwnd or (self.strip_drag and self.strip_drag["thread"].is_alive()):
@@ -9116,55 +9033,49 @@ class Panel:
         return r, st
 
     def band_resize(self, who, edge):
-        """A press on a resize grip of the reply window or the strip (who), any side or corner (edge): sizes it until
-        the button is let go (band_sizing_follow()). Folded, the reply window has no top or bottom to drag."""
+        """A press on a resize grip of the reply window or the strip (who), any side or corner (edge): sizes that
+        window alone until the button is let go (band_sizing_follow()). Folded, the reply window has no top or bottom
+        to drag."""
         t = self.reply_sizing
         if (t and t.is_alive()) or edge not in EDGES:
             return
-        reply, strip = self.band_shown()
-        if not (reply if who == "reply" else strip):
+        box = self.band_shown()[0 if who == "reply" else 1]
+        if not box:
             return
         if who == "reply" and not self.reply_open:
             edge = "".join(c for c in edge if c in "lr")
             if not edge:
                 return
-        self.reply_sizing = threading.Thread(target=self.band_sizing_follow, args=(who, edge, reply, strip),
-                                             daemon=True)
+        self.reply_sizing = threading.Thread(target=self.band_sizing_follow, args=(who, edge, box), daemon=True)
         self.reply_sizing.start()
 
-    def band_lows(self, reply, strip):
-        """The least sizes in screen pixels for sized(): the reply window REPLY_MIN_W x REPLY_MIN_H, the strip one
-        column by one row, each at its scale and zoom; "gap": SHOT_GAP."""
-        sr = self.scale(reply) * self.zooms.get("reply", 1.0) if reply else 1.0
-        ss = self.scale(strip) * self.zooms.get("strip", 1.0) if strip else 1.0
-        one = SHOT_PAD + self.card_h(bool(reply)) + SHOT_PAD
-        return {"reply": (REPLY_MIN_W * sr, REPLY_MIN_H * sr), "strip": ((SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD) * ss,
-                one * ss), "gap": int(round(SHOT_GAP * (sr if reply else ss)))}
+    def band_low(self, who, box):
+        """The least size in screen pixels of the reply window (REPLY_MIN_W x REPLY_MIN_H) or the strip (one column
+        by one row), at its scale and zoom."""
+        s = self.scale(box) * self.zooms.get(who, 1.0)
+        if who == "reply":
+            return REPLY_MIN_W * s, REPLY_MIN_H * s
+        return (SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD) * s, (SHOT_PAD + SHOT_H + SHOT_PAD) * s
 
-    def band_sizing_follow(self, who, edge, reply, strip):
-        """While the button is held: the dragged sides follow the pointer (sized(): the least sizes and the work area
-        kept); joined, the other window follows as sized() says (one top and height, the inner side carrying it).
-        Each change is set into the state (band_sized_state()) and the poll loop lays both windows out again
-        ("band-size"). Let go, what shows is kept ("band-sized")."""
+    def band_sizing_follow(self, who, edge, box):
+        """While the button is held: the dragged sides of that window follow the pointer (sized(): its least size
+        and the work area kept); the other window stays as it is. Each change is set into the state
+        (band_sized_state()) and the poll loop lays the window out again ("band-size"). Let go, what shows is kept
+        ("band-sized")."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-        mine = reply if who == "reply" else strip
-        w = self.work_area(mine)
+        w = self.work_area(box)
         wa = (w.left, w.top, w.right, w.bottom)
-        joined = bool(self.joined and reply and strip)
-        flush = self.reply_gap is None
-        lows = self.band_lows(reply, strip)
-        if joined and not self.reply_open and who == "strip" and any(c in edge for c in "tb"):
-            joined = False  # the reply window folded to its head: the strip's height is its own, sized alone
+        low = self.band_low(who, box)
         p0, pt = wt.POINT(), wt.POINT()
         user32.GetCursorPos(ctypes.byref(p0))
         held, last = True, None
         while held:
             held = bool(user32.GetAsyncKeyState(button) & 0x8000)
             user32.GetCursorPos(ctypes.byref(pt))
-            got = sized(who, edge, joined, flush, reply, strip, pt.x - p0.x, pt.y - p0.y, lows, wa)
+            got = sized(edge, box, pt.x - p0.x, pt.y - p0.y, low, wa)
             if got != last:
                 last = got
-                self.band_sized_state(who, edge, joined, flush, reply, strip, *got)
+                self.band_sized_state(who, edge, box, got)
                 if not self.size_queued:
                     self.size_queued = True
                     self.events.put("band-size")
@@ -9172,48 +9083,26 @@ class Panel:
                 time.sleep(0.01)
         self.events.put("band-sized")
 
-    def band_sized_state(self, who, edge, joined, flush, reply0, strip0, reply, strip):
-        """Sets the state that lays the windows out at reply and strip (screen pixels, from sized()): the sizes of the
-        sides dragged (logical pixels, at each window's scale and zoom), and where each stands. Joined, the strip's
-        corner carries the pair (the reply window hangs from it); the reply window's outer side dragged while it stands
-        flush with the screen's edge keeps its new left by the gap it leaves (reply_gap). Apart, each its own place."""
+    def band_sized_state(self, who, edge, box0, box):
+        """Sets the state that lays that window out at box (screen pixels, from sized(); box0 at the press): the sizes
+        of the sides dragged (logical pixels, at its scale and zoom) and where it stands (the reply window by its
+        top-left, the strip by its top-right corner), set once its corner moved or when it was already dropped
+        somewhere; the other window's state is left alone."""
         sides = "".join(c for c in edge if c in "lr")
         vert = "".join(c for c in edge if c in "tb")
-        sr = self.scale(reply0) * self.zooms.get("reply", 1.0) if reply0 else 1.0
-        ss = self.scale(strip0) * self.zooms.get("strip", 1.0) if strip0 else 1.0
+        s = self.scale(box0) * self.zooms.get(who, 1.0)
+        want = self.reply_want if who == "reply" else self.strip_want
+        if sides:
+            want[0] = int(round(box[2] / s))
+        if vert:
+            want[1] = int(round(box[3] / s))
         if who == "reply":
-            if sides:
-                self.reply_want[0] = int(round(reply[2] / sr))
-            if vert:
-                self.reply_want[1] = int(round(reply[3] / sr))
+            if self.reply_at or box[:2] != box0[:2]:
+                self.reply_at = (box[0], box[1])
         else:
-            if sides:
-                self.strip_want[0] = int(round(strip[2] / ss))
-            if vert:
-                if joined:
-                    self.reply_want[1] = int(round(reply[3] / sr))  # one height: the reply window's
-                else:
-                    self.strip_want[1] = int(round(strip[3] / ss))
-        if not (joined or (self.joined and reply0 and not strip0)):
-            if who == "reply":
-                self.reply_at = (reply[0], reply[1])
-            else:
-                self.strip_at = (strip[0] + strip[2], strip[1])
-            return
-        if strip:
-            if self.strip_at or (strip[0] + strip[2], strip[1]) != (strip0[0] + strip0[2], strip0[1]):
-                self.strip_at = (strip[0] + strip[2], strip[1])
-            if flush and who == "reply" and "l" in sides and reply[0] != reply0[0]:  # off the screen's edge: hangs
-                # at the gap it leaves (held at the edge, it stays flush)
-                self.reply_gap = round((strip[0] - reply[0] - reply[2]) / sr, 1)
-        elif reply:  # joined, no screenshot: off the screen's edge the reply window's top-right is the strip's corner
-            if flush and "l" not in sides:
-                if reply[1] != reply0[1]:  # its top moved: the corner's with it, the window still flush
-                    self.strip_at = (self.strip_anchor()[0], reply[1])
-            else:
-                self.strip_at = (reply[0] + reply[2], reply[1])
-                if flush:
-                    self.reply_gap = float(SHOT_GAP)
+            corner = (box[0] + box[2], box[1])
+            if self.strip_at or corner != (box0[0] + box0[2], box0[1]):
+                self.strip_at = corner
 
     def band_size_save(self):
         """After a resize: the sizes the windows show (the screen may have held them narrower or shorter than
@@ -9226,21 +9115,18 @@ class Panel:
                     self.reply_want[i] = max((REPLY_MIN_W, REPLY_MIN_H)[i], int(round(reply[2 + i] / s)))
         if strip and self.strip_want != [None, None]:
             s = self.scale(strip) * self.zooms.get("strip", 1.0)
-            if self.strip_want[0] is not None:
-                self.strip_want[0] = int(round(strip[2] / s))
-            if self.strip_want[1] is not None and not (self.joined and reply and self.reply_open):
-                self.strip_want[1] = int(round(strip[3] / s))
+            for i in (0, 1):
+                if self.strip_want[i] is not None:
+                    self.strip_want[i] = int(round(strip[2 + i] / s))
         self.band_save()
         self.update_strip()
 
     def band_save(self):
-        """Where the two windows stand and how large the user made them, kept in claude-plus.local.json and read
-        back at the next start: the strip's corner, the pair joined or apart, the reply window's place apart and its
-        gap joined, both sizes."""
+        """Where each window stands and how large the user made it, kept in claude-plus.local.json and read back at
+        the next start: the strip's corner, the reply window's top-left, both sizes (None: the first place, the
+        first size)."""
         for key, v in (("shot_strip_at", list(self.strip_at) if self.strip_at else None),
-                       ("band_joined", bool(self.joined)),
                        ("reply_at", list(self.reply_at) if self.reply_at else None),
-                       ("reply_gap", self.reply_gap),
                        ("shot_strip_size", list(self.strip_want) if self.strip_want != [None, None] else None),
                        ("reply_width", self.reply_want[0]), ("reply_height", self.reply_want[1])):
             try:
@@ -9249,24 +9135,16 @@ class Panel:
                 pass
 
     def band_unsize(self, who, edge):
-        """A double click on a grip: the sides it sizes forget the user's size (the reply window's width REPLY_W and
-        height the content's; the strip's width its screenshots' and height its rows'); joined, the strip's top or
-        bottom is the reply window's height."""
+        """A double click on a grip: the sides it sizes forget the user's size (the reply window's width its first
+        width and height the content's; the strip's width its screenshots' and height its rows'); the other window
+        is left as it is."""
         if edge not in EDGES:
             return
-        sides = "".join(c for c in edge if c in "lr")
-        vert = "".join(c for c in edge if c in "tb")
-        reply, strip = self.band_shown()
-        if who == "reply" or (vert and self.joined and reply and self.reply_open):
-            if sides and who == "reply":
-                self.reply_want[0] = None
-            if vert:
-                self.reply_want[1] = None
-        if who == "strip":
-            if sides:
-                self.strip_want[0] = None
-            if vert and not (self.joined and reply and self.reply_open):
-                self.strip_want[1] = None
+        want = self.reply_want if who == "reply" else self.strip_want
+        if any(c in edge for c in "lr"):
+            want[0] = None
+        if any(c in edge for c in "tb"):
+            want[1] = None
         self.band_save()
         self.events.put("band-size")
 
@@ -9489,30 +9367,20 @@ class Panel:
         d["thread"].start()
         return d["n"]
 
-    def band_places(self, who, pair, strip, reply, s):
-        """What a dragged window (or the joined pair) may settle on, for snap(): (places, xs, ys) in screen pixels.
-        places, in order: the strip beside the reply window's side ("join"; the reply window beside the strip's, when
-        it is dragged alone); the first place ("home": the pair's by the strip's corner, the strip's or the reply
-        window's own). Lines: the work area's four edges and the panel's edge (SHOT_GAP left of the column docked on
-        the right, its strip's foot docked on top), all of the display the window starts on."""
+    def band_places(self, who, box, s):
+        """What the dragged window (who, at box (left, top, right, bottom) at the press) may settle on, for snap():
+        (places, xs, ys) in screen pixels. places: its own first place ("home": the strip by its top-right corner,
+        the reply window by its top-left), whatever size it has now. Lines: the work area's four edges and the
+        panel's edge (SHOT_GAP left of the column docked on the right, its strip's foot docked on top), all of the
+        display the window starts on. Nothing of the other window: each settles on its own."""
         gap = int(round(SHOT_GAP * s))
-        home = self.band_rects(bool(strip), bool(reply), strip_at=None, joined=True, reply_gap=None, reply_at=None)
+        home = self.band_rects(who, **band_first(who)).get(who)
         places = []
-        if who == "strip" and reply:
-            places.append({"name": "join", "to": (reply[2] + gap, reply[1]), "how": "side",
-                           "span": (reply[1], reply[3])})
-        if who == "reply" and not pair and strip:
-            w = reply[2] - reply[0]
-            places.append({"name": "join", "to": (strip[0] - gap - w, strip[1]), "how": "side",
-                           "span": (strip[1], strip[3])})
-        if who == "strip" or (pair and strip):
-            h = home.get("strip")
-            if h:
-                places.append({"name": "home", "to": (h[0], h[1]), "how": "tr", "w": h[2]})
-        elif home.get("reply"):
-            h = home["reply"]
-            places.append({"name": "home", "to": (h[0], h[1]), "how": "tl"})
-        box = strip if who == "strip" else reply
+        if home:
+            if who == "strip":
+                places.append({"name": "home", "to": (home[0], home[1]), "how": "tr", "w": home[2]})
+            else:
+                places.append({"name": "home", "to": (home[0], home[1]), "how": "tl"})
         wa = self.work_area((box[0], box[1], box[2] - box[0], box[3] - box[1]))
         xs = [(wa.left, "l"), (wa.right, "r")]
         ys = [(wa.top, "t"), (wa.bottom, "b")]
@@ -9525,72 +9393,35 @@ class Panel:
                 xs.append((r.left - gap, "r"))
         return places, xs, ys
 
-    def drop_state(self, who, pair, name, x, y, strip, reply, moved):
-        """The state that settles a drop (snap()'s name and top-left x, y of the moved box): {strip_at, joined,
-        reply_at, reply_gap}. strip, reply: each window's rect (left, top, right, bottom) at the press, or None; moved:
-        the box dragged, as (x, y, w, h) at the press. The joined pair moves by the strip's corner (the reply window's
-        own top-right with no screenshot), SHOT_GAP apart. A window dropped beside the other's side joins them; the
-        strip dropped elsewhere parts them, the reply window keeping where it stands; both at their first places are
-        the first pair again."""
-        dx, dy = x - moved[0], y - moved[1]
-        home = {"strip_at": None, "joined": True, "reply_gap": None, "reply_at": None}
-        if pair:
-            if name == "home":
-                return home
-            corner = (strip[2] + dx, strip[1] + dy) if strip else (reply[2] + dx, reply[1] + dy)
-            if strip and reply:  # the reply window lands where it is let go; the strip closes up to SHOT_GAP beside it
-                gap = int(round(SHOT_GAP * self.scale(reply) * self.zooms.get("reply", 1.0)))
-                corner = (reply[2] + dx + gap + strip[2] - strip[0], reply[1] + dy)
-            return {"strip_at": corner, "joined": True, "reply_gap": float(SHOT_GAP), "reply_at": None}
-        if who == "reply":
-            if name == "join":
-                return {"strip_at": self.strip_at, "joined": True, "reply_gap": float(SHOT_GAP), "reply_at": None}
-            if name == "home":
-                return home if not self.strip_at else dict(home, strip_at=self.strip_at, joined=False)
-            return {"strip_at": self.strip_at, "joined": False, "reply_gap": self.reply_gap, "reply_at": (x, y)}
-        corner = (x + strip[2] - strip[0], y)
-        if not reply:
-            return {"strip_at": None if name == "home" else corner, "joined": self.joined,
-                    "reply_gap": self.reply_gap, "reply_at": self.reply_at}
-        if name == "join":
-            return {"strip_at": corner, "joined": True, "reply_gap": float(SHOT_GAP), "reply_at": None}
-        stays = self.reply_at if not self.joined else (reply[0], reply[1])  # the reply window stays where it stands
+    def drop_state(self, who, name, x, y, box):
+        """The state that settles a drop of that window (snap()'s name and its top-left x, y; box (left, top, right,
+        bottom) at the press): near its first place ("home"), its first place AND its first size (band_first()); else its
+        own place there (the reply window's top-left, the strip's top-right corner), its size as it is."""
         if name == "home":
-            first = self.band_rects(False, True, **home).get("reply")
-            if (not self.joined and not self.reply_at) or (first and (reply[0], reply[1]) == tuple(first[:2])):
-                return home
-            return {"strip_at": None, "joined": False, "reply_gap": self.reply_gap, "reply_at": stays}
-        return {"strip_at": corner, "joined": False, "reply_gap": self.reply_gap, "reply_at": stays}
+            return band_first(who)
+        if who == "reply":
+            return {"reply_at": (x, y)}
+        return {"strip_at": (x + box[2] - box[0], y)}
 
     def strip_follow(self, d):
-        """While the button is held: once the pointer has gone SHOT_MOVE px, the dragged window moves with it (moved
-        with SWP_NOACTIVATE, so the keyboard stays where it was): the strip alone (d["who"] "strip"), the reply window
-        alone, or, while the two are joined, the reply window and the strip together (a press on its head). Let go,
-        it settles where snap() says (the magnet: SNAP logical px from its first place, the other window's side, a
-        work-area or panel edge; none with Alt held), gliding there in 160 ms, and that place is kept in
-        claude-plus.local.json (band_save()); while the drag is near a place, that place is outlined (home_mark())."""
+        """While the button is held: once the pointer has gone SHOT_MOVE px, the dragged window (d["who"]: the strip,
+        a press anywhere on it, or the reply window, a press on its head) moves with it, alone (moved with
+        SWP_NOACTIVATE, so the keyboard stays where it was). Let go, it settles where snap() says (the magnet: SNAP
+        logical px from its first place, where it takes its first place and first size; else a work-area or panel
+        edge; none with Alt held), gliding there in 160 ms, and that place is kept in claude-plus.local.json
+        (band_save()); while the drag is near its first place, the first place and size are outlined (home_mark())."""
         button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
         who = d.get("who", "strip")
-        r, rr = wt.RECT(), wt.RECT()
-        strip = reply = None
-        if self.strip_hwnd and user32.IsWindowVisible(self.strip_hwnd):
-            user32.GetWindowRect(self.strip_hwnd, ctypes.byref(r))
-            strip = (r.left, r.top, r.right, r.bottom)
-        # the reply window whenever it shows; never asked of reply_now, which the end of every drag clears until the
-        # poll loop places it again: a press in that gap moved the strip alone (2026-12-04)
-        if self.reply_hwnd and user32.IsWindowVisible(self.reply_hwnd):
-            user32.GetWindowRect(self.reply_hwnd, ctypes.byref(rr))
-            reply = (rr.left, rr.top, rr.right, rr.bottom)
-        mine = strip if who == "strip" else reply
-        if not mine:
+        hwnd = self.strip_hwnd if who == "strip" else self.reply_hwnd
+        # the window whenever it shows; never asked of reply_now, which the end of every drag clears until the poll
+        # loop places it again: a press in that gap moved nothing (2026-12-04)
+        if not (hwnd and user32.IsWindowVisible(hwnd)):
             return
-        pair = who == "reply" and self.joined  # the reply window carries the strip only while joined
-        moving = [(self.strip_hwnd, strip), (self.reply_hwnd, reply)] if pair else \
-            [(self.strip_hwnd if who == "strip" else self.reply_hwnd, mine)]
-        moving = [(h, b) for h, b in moving if b]
-        box = (min(b[0] for _, b in moving), min(b[1] for _, b in moving))
-        box += (max(b[2] for _, b in moving) - box[0], max(b[3] for _, b in moving) - box[1])
-        s = self.scale(box)
+        r = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        box = (r.left, r.top, r.right, r.bottom)
+        size = (box[2] - box[0], box[3] - box[1])
+        s = self.scale((box[0], box[1]) + size)
         far, t = (SHOT_MOVE * s) ** 2, SNAP * s
         places = xs = ys = None  # measured once, when the drag starts to move
         p0, pt = wt.POINT(), wt.POINT()
@@ -9605,91 +9436,84 @@ class Panel:
             if not d["moved"] and dx * dx + dy * dy >= far:
                 d["moved"] = True
                 self.view_close()
-                places, xs, ys = self.band_places(who, pair, strip, reply, s)
+                places, xs, ys = self.band_places(who, box, s)
             if d["moved"]:
-                for hwnd, b in moving:
-                    user32.SetWindowPos(hwnd, 0, b[0] + dx, b[1] + dy, 0, 0, 0x0001 | 0x0004 | 0x0010)
+                user32.SetWindowPos(hwnd, 0, box[0] + dx, box[1] + dy, 0, 0, 0x0001 | 0x0004 | 0x0010)
                 free = bool(user32.GetAsyncKeyState(VK_ALT) & 0x8000)
-                name = None if free else snap((box[0] + dx, box[1] + dy, box[2], box[3]), places, [], [], t)[0]
+                name = None if free else snap((box[0] + dx, box[1] + dy) + size, places, [], [], t)[0]
                 if name != near:
                     near = name
-                    self.home_mark(self.band_rects(bool(strip), bool(reply), **self.drop_state(
-                        who, pair, name, *snap((box[0] + dx, box[1] + dy, box[2], box[3]), places, [], [], t)[1:],
-                        strip, reply, box)) if name and held else None, [h for h, _ in moving])
+                    self.home_mark(self.band_rects(who, **band_first(who)) if name and held else None, who)
             if held:
                 time.sleep(0.01)
         if not d["moved"]:
             return
         self.home_mark(None)
-        drop = (box[0] + dx, box[1] + dy, box[2], box[3])
+        drop = (box[0] + dx, box[1] + dy) + size
         if user32.GetAsyncKeyState(VK_ALT) & 0x8000:
             name, x, y = None, drop[0], drop[1]  # Alt held: no magnet, only kept in the work area
         else:
             name, x, y = snap(drop, places, xs, ys, t)
-        state = self.drop_state(who, pair, name, x, y, strip, reply, box)
-        to = self.band_rects(bool(strip), bool(reply), **state)  # where strip_rect() settles them: in the work area
-        glides = []
-        for hwnd, b in moving:
-            k = "strip" if hwnd == self.strip_hwnd else "reply"
-            glides.append((hwnd, b[0] + dx, b[1] + dy, to.get(k)))
-        self.glide_home(glides)
-        if state["strip_at"] and to.get("strip"):  # the settled corner is kept, so the next drag starts from what shows
-            state["strip_at"] = (to["strip"][0] + to["strip"][2], to["strip"][1])
-        elif state["strip_at"] and to.get("reply") and state["joined"] and not strip:
-            state["strip_at"] = (to["reply"][0] + to["reply"][2], to["reply"][1])
-        if state["reply_at"] and to.get("reply") and not state["joined"]:
-            state["reply_at"] = tuple(to["reply"][:2])
+        state = self.drop_state(who, name, x, y, box)
+        to = self.band_rects(who, **state).get(who)  # where strip_rect() settles it: in the work area
+        self.glide_home([(hwnd, drop, to)])
+        if to:  # the settled place is kept, so the next drag starts from what shows
+            if state.get("strip_at"):
+                state["strip_at"] = (to[0] + to[2], to[1])
+            if state.get("reply_at"):
+                state["reply_at"] = tuple(to[:2])
         for k, v in state.items():
             setattr(self, k, v)
         self.band_save()
-        self.strip_seen = -1  # the poll loop places them again: pulled back onto the screen if let go off it
+        self.strip_seen = -1  # the poll loop places it again: pulled back onto the screen if let go off it
         self.reply_now = None
 
-    def band_rects(self, strip, reply, **state):
-        """{"strip": (x, y, w, h), "reply": (x, y, w, h)} in screen pixels: where the strip (when strip) and the reply
-        window (when reply) stand with the state given (strip_at, joined, reply_at, reply_gap) in place of the
-        current one, at the sizes they would have there (strip_rect(), reply_place()). Nothing is moved."""
+    def band_rects(self, who, **state):
+        """{who: (x, y, w, h)} in screen pixels: where the strip (who "strip") or the reply window ("reply") stands
+        with the state given (strip_at, strip_want, reply_at, reply_want) in place of the current one, at the size it
+        would have there (strip_rect(), reply_place()); {} when it would not show. Nothing is moved."""
         keep = {k: getattr(self, k) for k in state}
         keep["reply_box"] = self.reply_box
         try:
             for k, v in state.items():
                 setattr(self, k, v)
-            rect, _, _ = self.strip_rect(len(self.strip_items) if strip else 0, reply)
-            box = self.reply_box
+            if who == "strip":
+                rect = self.strip_rect(len(self.strip_items))[0]
+            else:
+                box = self.reply_box_at()
+                rect = self.reply_place(box) if box else None
         finally:
             for k, v in keep.items():
                 setattr(self, k, v)
-        out = {}
-        if strip and rect:
-            out["strip"] = rect
-        if reply and box:
-            out["reply"] = self.reply_place(box)
-        return out
+        return {who: rect} if rect else {}
 
-    def home_mark(self, homes, only=None):
-        """The outline of the place a drag would settle on (band_rects()) while it is near enough to snap; None hides
-        it. only: the windows being moved (their hwnds); the other window's rect is left out, it does not move."""
+    def home_mark(self, homes, who=None):
+        """The outline of the first place and first size a drag would settle on (band_rects()) while it is near
+        enough to snap; None hides it. who: the window being moved; only its own outline is drawn."""
         mark = getattr(self, "homemark", None)
         if mark:
-            if homes and only is not None:
-                keys = {"strip" if h == self.strip_hwnd else "reply" for h in only}
-                homes = {k: v for k, v in homes.items() if k in keys}
+            if homes and who is not None:
+                homes = {k: v for k, v in homes.items() if k == who}
             try:
                 mark.mark(list(homes.values()) if homes else None, self.scale())
             except Exception:
                 pass
 
     def glide_home(self, moves):
-        """moves: [(hwnd, x, y, rect)]: each window glides from x, y to its rect's corner in 160 ms, easing out (as
-        the column to its dock); at once when Windows animations are off. A window already there stays put. The
-        poll loop then places it exactly."""
-        moves = [m for m in moves if m[0] and m[3] and (m[1], m[2]) != tuple(m[3][:2])]
+        """moves: [(hwnd, (x, y, w, h) where it was let go, rect where it settles)]: each window glides there in
+        160 ms, easing out (as the column to its dock), its size too when that changes (the first size, near its
+        first place: put(), so its rounded region comes before each size); at once when Windows animations are off.
+        A window already there stays put. The poll loop then places it exactly."""
+        moves = [m for m in moves if m[0] and m[2] and tuple(m[1]) != tuple(m[2])]
         steps = 8 if animations_on() else 0
         for i in range(1, steps + 1):
             t = 1 - (1 - i / steps) ** 3
-            for hwnd, x0, y0, (x1, y1, _, _) in moves:
-                user32.SetWindowPos(hwnd, 0, int(x0 + (x1 - x0) * t), int(y0 + (y1 - y0) * t), 0, 0,
-                                    0x0001 | 0x0004 | 0x0010)  # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            for hwnd, a, b in moves:
+                x, y, w, h = (int(round(p + (q - p) * t)) for p, q in zip(a, b))
+                if (a[2], a[3]) == (b[2], b[3]):
+                    user32.SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE|NOZORDER|NOACTIVATE
+                else:
+                    put(hwnd, 0, x, y, w, h, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
             time.sleep(0.02)
 
     def strip_release(self, n):

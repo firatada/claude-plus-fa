@@ -1,6 +1,7 @@
-# Trial: the Reply window and the screenshot strip sized from every side and corner, sized relative to each other
-# while joined, moved apart, joined again by the magnet, snapped home, an Alt drop, a work-area edge, and what a
-# restart reads back (2026-12-06). The repo's agent-panel.pyw (or --pyw) runs as instance-shots-trial.py's hidden
+# Trial: the Reply window and the screenshot strip each sized from every side and corner and moved on its own (the
+# other never moving or changing size), no join beside the other, each let go near its first place taking its first
+# place and first size (the outline showing it while held), an Alt drop, a work-area edge, and what a restart reads
+# back (2026-12-06). The repo's agent-panel.pyw (or --pyw) runs as instance-shots-trial.py's hidden
 # (cloaked) test instance with its own profile and mutex; presses are mouse messages posted to that instance's own
 # WebView2 windows only (a grip's pointerdown, the head's, a card's), the button, the pointer and Alt the panel polls
 # are played by stand-ins; the real pointer, keyboard and the maintainer's windows are never touched.
@@ -23,7 +24,7 @@ inst = load("instance_shots", "instance-shots-trial.py")
 sd = load("strip_drag", "strip-drag-trial.py")
 user32 = ctypes.windll.user32
 rect, kids = sd.rect, sd.kids
-KEYS = ("shot_strip_at", "band_joined", "reply_at", "reply_gap", "shot_strip_size", "reply_width", "reply_height")
+KEYS = ("shot_strip_at", "reply_at", "shot_strip_size", "reply_width", "reply_height", "band_joined", "reply_gap")
 
 
 class Keys(sd.Button):
@@ -55,17 +56,16 @@ def act(panel, ns, result, out):
     ns["user32"] = btn
     widget = {h: [k for k in kids(h) if k[1] == "Chrome_RenderWidgetHostHWND"][0][0] for h in (S, R)}
     page = {S: panel.strip, R: panel.reply}
+    mark = getattr(panel, "homemark", None)
 
     def box():
         out_ = {"reply": rect(R), "strip": rect(S) if user32.IsWindowVisible(S) else None,
-                "joined": panel.joined, "strip_at": panel.strip_at and list(panel.strip_at),
-                "reply_at": panel.reply_at and list(panel.reply_at), "reply_gap": panel.reply_gap,
-                "strip_want": list(panel.strip_want), "reply_want": list(panel.reply_want)}
-        r, st = out_["reply"], out_["strip"]
-        if st:
-            out_["gap"], out_["tops"], out_["bottoms"] = st[0] - r[2], [r[1], st[1]], [r[3], st[3]]
+                "strip_at": panel.strip_at and list(panel.strip_at),
+                "reply_at": panel.reply_at and list(panel.reply_at),
+                "strip_want": list(panel.strip_want), "reply_want": list(panel.reply_want),
+                "mark": rect(mark.hwnd) if mark and mark.hwnd and user32.IsWindowVisible(mark.hwnd) else None}
         out_["in_work"] = all(b[0] >= work[0] and b[1] >= work[1] and b[2] <= work[2] and b[3] <= work[3]
-                              for b in (r, st) if b)
+                              for b in (out_["reply"], out_["strip"]) if b)
         return out_
 
     def point(h, js):
@@ -104,7 +104,7 @@ def act(panel, ns, result, out):
         post(sx + dx, sy + dy, 0x0202, False)
         time.sleep(0.3)
         btn.alt = False
-        time.sleep(1.2)  # the glide, then the poll loop lays both out again
+        time.sleep(1.2)  # the glide, then the poll loop lays the window out again
         return held
 
     steps = result["steps"] = []
@@ -113,7 +113,9 @@ def act(panel, ns, result, out):
         before = box()
         held = press_move(**kw) if kw else None
         after = box()
-        steps.append({"step": name, "before": before, "held": held, "after": after})
+        other = "strip" if kw.get("h") == R else "reply"
+        steps.append({"step": name, "before": before, "held": held, "after": after,
+                      "other_still": before[other] == after[other] and (not held or held[other] == before[other])})
         return before, after
 
     def grip(h, edge, dx, dy):
@@ -133,64 +135,66 @@ def act(panel, ns, result, out):
             if user32.IsWindowVisible(h):
                 inst.capture(h, os.path.join(out, "%s-%s.png" % (name, key)))
 
-    steps.append({"step": "start", "after": box()})
+    first = box()
+    result["first"] = {"reply": first["reply"], "strip": first["strip"],
+                       "strip_rows": json.loads(panel.strip.evaluate_js(
+                           "JSON.stringify([document.querySelectorAll('#shots .shot').length, "
+                           "getComputedStyle(document.getElementById('shots')).gridTemplateColumns.split(' ').length])"))}
+    steps.append({"step": "start", "after": first})
     shoot("1-start")
-    # 1. joined: every side and corner of the Reply window, out by 60 then the same side in by 2000 (its least size)
+    # 1. every side and corner of the Reply window, out by 60: the strip never moves or changes size
     for e in ("t", "b", "l", "r", "lt", "rt", "lb", "rb"):
         dx = (-60 if "l" in e else 60 if "r" in e else 0)
         dy = (-60 if "t" in e else 60 if "b" in e else 0)
         grip(R, e, dx, dy)
     shoot("2-reply-sized")
-    grip(R, "r", -2000, 0)
+    grip(R, "r", -2000, 0)  # its least size
     grip(R, "b", 0, -2000)
-    # 2. joined: every side and corner of the strip
+    grip(R, "r", 300, 0)
+    grip(R, "b", 0, 250)
+    # 2. every side and corner of the strip: the Reply window never moves or changes size
     for e in ("t", "b", "l", "r", "lt", "rt", "lb", "rb"):
         dx = (-60 if "l" in e else 60 if "r" in e else 0)
         dy = (-60 if "t" in e else 60 if "b" in e else 0)
         grip(S, e, dx, dy)
-    grip(S, "l", 2000, 0)
+    grip(S, "l", 2000, 0)  # one column
+    grip(S, "b", 0, 200)
     shoot("3-strip-sized")
-    # 3. the strip dragged away: apart; then the Reply window dragged: the strip stays
-    step("strip dragged (-100, 500)", h=S, at=card(), dx=-100, dy=500)
-    step("reply dragged by its head (0, 120)", h=R, at=head(), dx=0, dy=120)
-    shoot("4-apart")
-    # 4. apart: each window's sides size it alone
-    grip(R, "b", 0, 50)
-    grip(S, "t", 0, -40)
-    grip(S, "l", -80, 0)
-    # 5. the strip dropped near the Reply window's side: joined (its top and height taken), then the pair moves
+    # 3. each dragged alone: the other stays
+    step("reply dragged by its head (300, 200)", h=R, at=head(), dx=300, dy=200)
+    step("strip dragged (-400, 450)", h=S, at=card(), dx=-400, dy=450)
+    shoot("4-moved")
+    # 4. the strip let go 10 px off the Reply window's side: no join, it stays where let go, its own height
     b = box()
     r_, st = b["reply"], b["strip"]
-    to_x, to_y = r_[2] + result["gap"] + int(10 * s), r_[1] + int(15 * s)
-    step("strip dropped 10 px off its joined place", h=S, at=card(), dx=to_x - st[0], dy=to_y - st[1])
-    shoot("5-joined")
-    step("pair dragged by the Reply window's head (-150, -60)", h=R, at=head(), dx=-150, dy=-60)
-    # 6. the strip pulled off its side past the magnet: apart again; Alt held near the side: stays apart
-    step("strip pulled 150 right", h=S, at=card(), dx=150, dy=0)
+    step("strip dropped 10 px off the Reply window's right side", h=S, at=card(),
+         dx=r_[2] + result["gap"] + int(10 * s) - st[0], dy=r_[1] + int(15 * s) - st[1])
+    # 5. Alt held near the Reply window's first place: stays where let go, its size kept
     b = box()
-    r_, st = b["reply"], b["strip"]
-    to_x = r_[2] + result["gap"] + int(8 * s)
-    step("strip dropped 8 px off its joined place with Alt held", h=S, at=card(), dx=to_x - st[0],
-         dy=r_[1] - st[1], alt=True)
-    # 7. the Reply window dropped near its first place (apart): snaps there
+    step("reply dropped 12 px off its first place with Alt held", h=R, at=head(),
+         dx=first["reply"][0] + int(12 * s) - b["reply"][0], dy=first["reply"][1] + int(12 * s) - b["reply"][1],
+         alt=True)
+    # 6. the Reply window (sized and moved) let go 12 px off its first place: its first place AND first size
+    step("reply dragged by its head (350, 250)", h=R, at=head(), dx=350, dy=250)
     b = box()
-    hx = work[0] + int(12 * s) - b["reply"][0]
-    step("reply dropped 12 px off its first place", h=R, at=head(), dx=hx, dy=work[1] + int(14 * s) - b["reply"][1])
-    # 8. the strip near the work area's bottom edge: flush with it
+    step("reply dropped 12 px off its first place", h=R, at=head(),
+         dx=first["reply"][0] + int(12 * s) - b["reply"][0], dy=first["reply"][1] + int(14 * s) - b["reply"][1])
+    shoot("5-reply-home")
+    # 7. the strip near the work area's bottom edge: flush with it
     b = box()
     step("strip dropped 15 px above the work area's bottom", h=S, at=card(), dx=0,
          dy=work[3] - int(15 * s) - b["strip"][3])
-    # 9. the strip near its first place (the Reply window at its own): both home, the first pair again
+    # 8. the strip (sized and moved) let go 10 px off its first place (by its top-right corner): first place and size
     b = box()
-    home = panel.band_rects(True, True, strip_at=None, joined=True, reply_gap=None, reply_at=None)
-    hs = home["strip"]
-    step("strip dropped 10 px off its first place", h=S, at=card(), dx=hs[0] + int(10 * s) - b["strip"][0],
-         dy=hs[1] + int(10 * s) - b["strip"][1])
-    shoot("6-home")
-    # 10. a last state to restore: the pair moved and sized, then apart
-    step("pair dragged by the head (-200, 150)", h=R, at=head(), dx=-200, dy=150)
-    grip(R, "b", 0, 80)
+    fs = first["strip"]
+    step("strip dropped 10 px off its first place", h=S, at=card(), dx=fs[2] - int(10 * s) - b["strip"][2],
+         dy=fs[1] + int(10 * s) - b["strip"][1])
+    shoot("6-strip-home")
+    # 9. a last state to restore: each moved and sized on its own
+    step("reply dragged by the head (400, 150)", h=R, at=head(), dx=400, dy=150)
+    grip(R, "rb", 120, 90)
     step("strip dragged (-150, 300)", h=S, at=card(), dx=-150, dy=300)
+    grip(S, "lb", -160, 60)
     result["final"] = box()
     shoot("7-final")
     with open(os.path.join(claude_dir(), "claude-plus.local.json")) as f:
@@ -201,9 +205,9 @@ def act(panel, ns, result, out):
 def restore_act(panel, ns, result, out):
     wait_shown(panel)
     S, R = panel.strip_hwnd, panel.reply_hwnd
-    result["shown"] = {"reply": rect(R), "strip": rect(S), "joined": panel.joined,
+    result["shown"] = {"reply": rect(R), "strip": rect(S),
                        "strip_at": panel.strip_at and list(panel.strip_at), "reply_at": panel.reply_at and
-                       list(panel.reply_at), "reply_gap": panel.reply_gap, "strip_want": list(panel.strip_want)}
+                       list(panel.reply_at), "strip_want": list(panel.strip_want), "reply_want": list(panel.reply_want)}
     for key, h in (("reply", R), ("strip", S)):
         inst.capture(h, os.path.join(out, "8-restored-%s.png" % key))
 

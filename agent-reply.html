@@ -152,8 +152,7 @@ body.histshut #histw svg { transform: rotate(180deg); }
 #older.wait { color: var(--faint); cursor: default; }
 body.moving, body.moving * { cursor: grabbing !important; }
 /* the grips (every edge and corner since 2026-12-06): each sizes the window (agent-panel.pyw follows the pointer
-   while the button is held; joined to the strip, a top or bottom edge sizes both and the right edge carries the strip
-   along). The top band is the head's top 6 px only, the rest of the head still drags the window. A double click on
+   while the button is held; the window alone, never the strip). The top band is the head's top 6 px only, the rest of the head still drags the window. A double click on
    one forgets that size. Over everything, under the tooltip; folded, only the left and right edges. */
 .grip { position: fixed; z-index: 15; }
 .grip[data-edge="l"] { top: 0; left: 0; bottom: 0; width: var(--grip); cursor: ew-resize; }
@@ -3596,8 +3595,7 @@ $("head").addEventListener("pointerup", e => {
 $("head").addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
 
 // The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes the
-// window until the button is let go (joined, the strip following: one top and height, the right edge carrying it);
-// the cursor stays the resize cursor meanwhile. Nothing else hears the press (no area drag, no head drag, no tooltip,
+// window alone until the button is let go (the strip is never sized or moved by it); the cursor stays the resize cursor meanwhile. Nothing else hears the press (no area drag, no head drag, no tooltip,
 // the keyboard stays put). A double click forgets that size: the width goes back to its default, the height follows
 // the content again.
 for (const g of document.querySelectorAll(".grip")) {
