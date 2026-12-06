@@ -2077,10 +2077,12 @@ class AreaRules(unittest.TestCase):
     def setUpClass(cls):
         cls.md = node_markdown()
 
-    def test_a_press_anywhere_starts_the_area_but_controls_scroll_bars_and_double_clicks(self):
+    def test_a_press_anywhere_starts_the_area_but_controls_scroll_bars_and_code(self):
         # text or blank space alike (a pointerdown's detail is 0): a rectangle; a control, a scroll bar, another
-        # button: their own; the second and third press of a double or triple click: the browser's word or paragraph
-        self.assertEqual(self.md["areaPress"], ["area", "area", "", "", "", "", "", ""])
+        # button, a code block's text: their own; the second and third press of a double or triple click outside code
+        # a rectangle too (pywebview's style selects nothing there; measured 2026-12-06: such a press right after
+        # the click that opened a box copied nothing and left the older clipboard)
+        self.assertEqual(self.md["areaPress"], ["area", "area", "", "", "", "area", "area", ""])
 
     def test_the_rectangle_while_it_is_drawn(self):
         r = self.md["areaRect"]
@@ -3188,7 +3190,7 @@ addEventListener("error", e => errs.push(e.message));
   const area = document.getElementById("area"), o = {};
   const frame = () => [...document.querySelectorAll(".agroup")].map(g => [...g.querySelectorAll("[data-n]")].map(e => +e.dataset.n));
   const rows = () => [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
-  // a press on text: its mousedown is prevented (no text selection), the second press of a double click is not
+  // a press on text: its mousedown is prevented (no text selection), the second press of a double click's too
   const p0 = document.querySelector('#replies [data-n="0"]'), q0 = B(0), x = q0.left + 200, y = q0.top + q0.height / 2;
   ev(p0, "pointerdown", x, y);
   o.single = ev(p0, "mousedown", x, y).defaultPrevented;
@@ -3197,6 +3199,7 @@ addEventListener("error", e => errs.push(e.message));
   o.double = ev(p0, "mousedown", x, y, {detail: 2}).defaultPrevented;
   moves(p0, x, y, x + 60, y + 40);
   o.doubleDraws = !area.hidden;
+  document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));  // dropped: nothing copied
   ev(p0, "pointerup", x + 60, y + 40);
   // a drag from the middle of the sentence down to the second item: three blocks framed, the rubber band rounded
   ev(p0, "pointerdown", x, y); ev(p0, "mousedown", x, y);
@@ -3290,8 +3293,9 @@ class AreaAnywherePage(unittest.TestCase):
         self.assertNotIn("error", self.o)
         self.assertEqual(self.o["errs"], [])
 
-    def test_a_press_on_text_takes_no_selection_but_a_double_click_does(self):
-        self.assertEqual((self.o["single"], self.o["double"], self.o["doubleDraws"]), (True, False, False))
+    def test_a_press_on_text_takes_no_selection_and_a_double_clicks_second_press_draws_too(self):
+        # outside code a double click selects nothing (pywebview's style): its second press dragged draws the area
+        self.assertEqual((self.o["single"], self.o["double"], self.o["doubleDraws"]), (True, True, True))
 
     def test_a_drag_from_the_middle_of_a_sentence_frames_three_blocks_with_round_corners(self):
         self.assertEqual(self.o["band"], [True, "10px", ""])  # the rubber band: --r-ctl, no text selected
@@ -5336,26 +5340,64 @@ class AreaClipboard(unittest.TestCase):
         self.assertFalse(out.startswith("I read your reply"))  # no heading line
 
     def fake(self, seq):
+        # a pretend clipboard: what SetClipboardData put is what GetClipboardData reads back; self.others, texts
+        # another program puts over it as the clipboard is closed (one per close), self.busy_opens, opens refused
         import ctypes, types
         calls, store, bufs = [], {}, []
-
-        def put(fmt, h):
-            store["text"] = ctypes.wstring_at(h)
-            self.seq += 1
-            return 1
 
         def alloc(flags, n):
             b = ctypes.create_string_buffer(n)
             bufs.append(b)
             return ctypes.addressof(b)
 
-        self.seq = seq
+        def put(fmt, h):
+            store["text"], store["h"] = ctypes.wstring_at(h), h
+            self.seq += 1
+            return 1
+
+        def close():
+            calls.append("close")
+            if self.others:
+                t = (self.others.pop(0) + "\0").encode("utf-16-le")
+                h = alloc(0, len(t))
+                ctypes.memmove(h, t, len(t))
+                put(13, h)
+            return 1
+
+        def open_(hwnd):
+            if self.busy_after is not None and calls.count("open") >= self.busy_after:
+                return 0
+            calls.append("open")
+            return 1
+
+        self.seq, self.others, self.busy_after = seq, [], None  # busy_after: opens let through before it stays busy
         noop = lambda *a: 1
-        u = types.SimpleNamespace(OpenClipboard=noop, CloseClipboard=lambda: calls.append("close") or 1,
+        u = types.SimpleNamespace(OpenClipboard=open_, CloseClipboard=close,
                                   EmptyClipboard=lambda: calls.append("empty") or 1, SetClipboardData=put,
-                                  GetClipboardSequenceNumber=lambda: self.seq)
-        k = types.SimpleNamespace(GlobalAlloc=alloc, GlobalLock=lambda h: h, GlobalUnlock=noop, GlobalFree=noop)
+                                  GetClipboardData=lambda f: store.get("h"), GetClipboardSequenceNumber=lambda: self.seq)
+        k = types.SimpleNamespace(GlobalAlloc=alloc, GlobalLock=lambda h: h, GlobalUnlock=noop, GlobalFree=noop,
+                                  GlobalSize=lambda h: 2 * (len(store["text"]) + 1))
         return u, k, calls, store, bufs
+
+    def setUp(self):
+        self._verify = ar.VERIFY_AFTER
+        ar.VERIFY_AFTER = 0
+
+    def tearDown(self):
+        ar.VERIFY_AFTER = self._verify
+
+    def test_copied_only_when_read_back_holds_it(self):
+        # 2026-12-06: "Copied" while a paste brought an older item; a copy is now read back before it counts
+        u, k, calls, store, bufs = self.fake(7)
+        self.assertEqual(ar.set_clipboard_text("blocks", None, u, k), 8)
+        self.assertEqual(calls, ["open", "empty", "close", "open", "close"])  # written, then opened again and read
+        self.others = ["an older copy"]  # another program puts its own over it before the read back
+        self.assertIsNone(ar.set_clipboard_text("blocks", None, u, k))
+        self.assertEqual(store["text"], "an older copy")
+        self.busy_after = calls.count("open") + 1  # written, then busy when read back: not known to hold it
+        self.assertIs(ar.set_clipboard_text("blocks", None, u, k), False)
+        self.busy_after = None
+        self.assertEqual(ar.clipboard_text(u, k), ("blocks", self.seq))
 
     def test_written_only_while_the_clipboard_holds_the_last_copy(self):
         u, k, calls, store, bufs = self.fake(7)
@@ -5365,7 +5407,7 @@ class AreaClipboard(unittest.TestCase):
         self.seq = 20  # the user copied something else
         n = len(calls)
         self.assertIsNone(ar.set_clipboard_text("blocks + answer!", 9, u, k))
-        self.assertEqual(calls[n:], ["close"])  # opened, compared, closed: nothing emptied or written
+        self.assertEqual(calls[n:], ["open", "close"])  # opened, compared, closed: nothing emptied or written
         self.assertEqual(store["text"], "blocks + answer")
 
     def test_the_panel_hands_the_answers_and_the_number_through(self):
@@ -5471,6 +5513,76 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
 """
+
+
+# The maintainer's flow (2026-12-06: "Copied", then a paste brought an older item): a click on a paragraph opens its
+# box, and a press on the same spot right after (the second press of a double click, as Windows counts it) dragged
+# along one sentence copies that paragraph and says "Copied"; when the panel answers that the clipboard does not hold
+# the copy (null: another program put its own there; false: busy), no "Copied", the tint goes and the page says it failed.
+CLICK_THEN_DRAG_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.calls = []; T.answer = 7;
+  T_API.copy_area = (text, answers, expect) => { T.calls.push(text); return Promise.resolve(T.answer); };
+  const R = "The import ran once. It read 412 rows.\n\nThe totals now match the bank statement. The difference came from rounding.\n\nShall I go on?";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const ev = (el, type, x, y, d) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" || type === "mouseup" ? 0 : 1,
+     pointerId: 1, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : d}));
+  const p = document.querySelector('#replies [data-n="1"]'), q = p.getBoundingClientRect(), x = q.left + 12, y = q.top + 8;
+  const nt = document.getElementById("areaNote"), say = document.getElementById("say"), o = {};
+  const run = async () => {
+    ev(p, "pointerdown", x, y); ev(p, "mousedown", x, y, 1); ev(p, "pointerup", x, y); ev(p, "mouseup", x, y, 1); ev(p, "click", x, y, 1);
+    await later(20);
+    const opened = [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
+    ev(p, "pointerdown", x, y); ev(p, "mousedown", x, y, 2);  // the same spot, within the double-click time
+    for (let k = 1; k <= 6; k++) ev(p, "pointermove", x + 25 * k, y);
+    const drawn = !document.getElementById("area").hidden;
+    ev(p, "pointerup", x + 150, y); ev(p, "mouseup", x + 150, y, 2); ev(p, "click", x + 150, y, 2);
+    await later(30);
+    return {opened, drawn, copied: T.calls.slice(), note: !nt.hidden, say: say.textContent, err: say.classList.contains("err"),
+      tint: document.querySelectorAll("#replies .copied").length, rows: [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for)};
+  };
+  o.ok = await run();
+  document.activeElement.blur(); await later(1200);
+  for (const a of [null, false]) {
+    T.calls = []; T.answer = a;
+    const r = document.querySelector("#replies .ansrow");  // close the box the last run left, as a click on its paragraph does
+    if (r) { ev(p, "pointerdown", x, y); ev(p, "mousedown", x, y, 1); ev(p, "pointerup", x, y); ev(p, "mouseup", x, y, 1); ev(p, "click", x, y, 1); await later(20); }
+    document.activeElement.blur(); await later(600);
+    o[String(a)] = await run();
+  }
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class ClickThenDragPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(CLICK_THEN_DRAG_TEST, budget=8000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_a_click_then_a_quick_drag_on_the_same_spot_copies_the_paragraph(self):
+        r = self.o["ok"]
+        self.assertEqual(r["opened"], ["m1#1"])  # the click opened its box
+        self.assertTrue(r["drawn"])  # the second press draws the rectangle
+        self.assertEqual(r["copied"], ["The totals now match the bank statement. The difference came from rounding."])
+        self.assertEqual((r["note"], r["say"], r["tint"]), (True, "", 1))
+        self.assertEqual(r["rows"], ["m1#1"])  # its box stays the one open
+
+    def test_copied_is_said_only_when_the_clipboard_holds_it(self):
+        for k in ("null", "false"):
+            r = self.o[k]
+            self.assertEqual(len(r["copied"]), 1, k)
+            self.assertEqual((r["note"], r["tint"]), (False, 0), k)
+            self.assertEqual((r["say"], r["err"]), ("Could not copy: another program is using the clipboard. Try again.", True), k)
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

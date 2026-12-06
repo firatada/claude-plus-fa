@@ -1004,25 +1004,55 @@ def together(replies):
     return "\n".join(out)
 
 
+VERIFY_AFTER = 0.15  # seconds a copy is left before it is read back: another program putting its own over it shows by then
+
+
+def open_clipboard(user32):
+    for _ in range(10):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def clipboard_text(user32, kernel32):
+    """(the clipboard's text or None, its sequence number) read with the clipboard open; None when it stays busy."""
+    if not open_clipboard(user32):
+        return None
+    try:
+        h = user32.GetClipboardData(13)
+        p = h and kernel32.GlobalLock(h)
+        if not p:
+            return None, user32.GetClipboardSequenceNumber()
+        try:
+            n = kernel32.GlobalSize(h) // 2
+            return ctypes.wstring_at(p, n).split("\0")[0], user32.GetClipboardSequenceNumber()
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
+
+
 def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
-    """Text alone on the clipboard (CF_UNICODETEXT). Answers the clipboard's sequence number after it (True when
-    Windows gives none), False when another program keeps it busy. expect, a sequence number this returned before: the
-    clipboard is written only while it still holds that copy (checked with the clipboard open, so nothing can come in
-    between), else None and nothing changes (the area's copy following its answer never covers what the user copied
-    since). user32 and kernel32 stand in for Windows' in tests."""
+    """Text alone on the clipboard (CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
+    sequence number then (True when Windows gives none) only while it still holds that text; None when another
+    program has put something else there meanwhile (2026-12-06: "Copied" must mean the clipboard holds it), False when
+    another program keeps it busy. expect, a sequence number this returned before: the clipboard is written only while
+    it still holds that copy (checked with the clipboard open, so nothing can come in between), else None and nothing
+    changes (the area's copy following its answer never covers what the user copied since). user32 and kernel32 stand
+    in for Windows' in tests."""
     user32, kernel32 = user32 or ctypes.windll.user32, kernel32 or ctypes.windll.kernel32
     kernel32.GlobalAlloc.restype = kernel32.GlobalLock.restype = ctypes.c_void_p
     kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
     kernel32.GlobalLock.argtypes = kernel32.GlobalUnlock.argtypes = kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalSize.restype = ctypes.c_size_t
     user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.restype = user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
     user32.GetClipboardSequenceNumber.restype = ctypes.c_uint32
     data = text.encode("utf-16-le") + b"\0\0"
-    for _ in range(10):
-        if user32.OpenClipboard(None):
-            break
-        time.sleep(0.05)
-    else:
+    if not open_clipboard(user32):
         return False
     try:
         if expect is not None and user32.GetClipboardSequenceNumber() != expect:
@@ -1038,7 +1068,13 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
             return False
     finally:
         user32.CloseClipboard()
-    return user32.GetClipboardSequenceNumber() or True
+    time.sleep(VERIFY_AFTER)
+    got = clipboard_text(user32, kernel32)
+    if got is None:
+        return False
+    if got[0] != text.split("\0")[0]:
+        return None
+    return got[1] or True
 
 
 # ---------- Dictation in an answer box (Space held) ----------

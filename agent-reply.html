@@ -762,15 +762,17 @@ function holdsUpdates(o) { return !!(o.box && o.focused) || !!o.dictating; }
 // Claude wrote it. It starts anywhere, on text too (asked 2026-11-25: "Her yerden başlayabilsin çerçeve"):
 //   a press with another button than the left, or on a control (a button, an answer box and its row), or on a scroll
 //     bar (#body's, or a code block's or pre line's own sideways bar): the control's own
-//   the second or third press of a double or triple click (detail 2+): the browser's word or paragraph selection
-//   a code block's text (asked 2026-12-02): selected natively as in any editor, Ctrl+C copies it as plain text; a
-//     press released in place with nothing selected opens its box, as a paragraph's; an area that takes in a code
-//     block is drawn from outside it
+//   a code block's text (asked 2026-12-02): selected natively as in any editor (a double click a word, a triple a
+//     line), Ctrl+C copies it as plain text; a press released in place with nothing selected opens its box, as a
+//     paragraph's; an area that takes in a code block is drawn from outside it
 //   anything else (text, links, blank space): a drag from it draws the rectangle once the pointer has gone 4 px; a
-//     press released in place stays a click (a paragraph's box opens, a link opens)
-// c: {button, ctl, scrollbar, code, detail}. Answers "area" or "".
+//     press released in place stays a click (a paragraph's box opens, a link opens). The second or third press of a
+//     double or triple click too: outside code pywebview's style selects nothing natively, and a press on the spot
+//     of the click that opened a box, within the double-click time, drew nothing and copied nothing, so the older
+//     clipboard stayed (measured 2026-12-06)
+// c: {button, ctl, scrollbar, code}. Answers "area" or "".
 function areaPress(c) {
-  return c.button !== 0 || c.ctl || c.scrollbar || c.code || c.detail > 1 ? "" : "area";
+  return c.button !== 0 || c.ctl || c.scrollbar || c.code ? "" : "area";
 }
 // The rectangle while it is drawn: the press at p {x, y}, the pointer at q, b {w, h} the replies' own size. It spans
 // the two points whichever way the pointer went, kept inside b.
@@ -3021,7 +3023,7 @@ const NO_ANSWER = "No reply has an answer yet. Nothing was sent.";
 $("copy").addEventListener("click", () => {
   const list = toCopy();
   if (!list.length) { say(NO_REPLY, true); return; }
-  api().copy(S.sid, list).then(ok => say(ok ? "Copied" : "Could not copy: another program holds the clipboard. Try again.", !ok));
+  api().copy(S.sid, list).then(ok => say(ok ? "Copied" : COPY_FAILED, !ok));
 });
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
 // terminal took the answers with it); each press pastes the whole text again after what the prompt holds. A press
@@ -3179,7 +3181,7 @@ function areaCopy(text, list, els, key, blocks) {
   const c = key && S ? {sid: S.sid, key, seq: null} : null;
   const r = Promise.resolve(api().copy_area(text, list, null)).then(seq => {
     if (seq) areaCopied(els);
-    else { areaTint(null); say("Could not copy: another program holds the clipboard. Try again.", true); }
+    else { areaTint(null); say(COPY_FAILED, true); }
     if (c && typeof seq === "number") c.seq = seq;
   });
   if (c) { c.ready = r; clip = c; }
@@ -3191,6 +3193,8 @@ function areaCopy(text, list, els, key, blocks) {
 // handed seq and leaves the clipboard alone when anything else was copied since (null), and the area stops
 // following. Another box's typing never touches it. No "Copied" for these: the note belongs to the release.
 const CLIP_MS = 300;
+// a copy not written (the clipboard busy) or no longer there when read back (another program put its own over it)
+const COPY_FAILED = "Could not copy: another program is using the clipboard. Try again.";
 let clip = null, clipJob = null;
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   const rid = String(key).slice(0, String(key).lastIndexOf("#"));
@@ -3212,7 +3216,7 @@ function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP
         if (clip !== c) return;
         if (typeof seq === "number") c.seq = seq;
         else if (seq === null) clip = null;  // something else was copied since: leave it, and stop following
-        else say("Could not copy: another program holds the clipboard. Try again.", true);
+        else say(COPY_FAILED, true);
       });
     });
   };
@@ -3287,18 +3291,16 @@ function dropArea(k) {  // an area taken into another: its answer, draft and box
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre"), detail: 1};
+  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre")};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   if (areaPress(c) !== "area") return;
   if (typing()) document.activeElement.blur();  // as a press outside a box always did: the box is left
   apend = Object.assign({id: e.pointerId, c, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
 });
-// the click count comes with mousedown (a pointerdown's detail is 0): the second and third press of a double or
-// triple click are the browser's (a word, a paragraph selected; Ctrl+C copies it). Any other press starts no text
-// selection and clears one left from before (the click still comes, so a paragraph's box or a link opens as before)
+// a press that may draw the area starts no text selection and clears one left from before (the click still comes, so
+// a paragraph's box or a link opens as before; a double or triple click's later clicks do nothing: clickAction())
 $("body").addEventListener("mousedown", e => {
   if (!apend) return;
-  if (areaPress(Object.assign({}, apend.c, {detail: e.detail})) !== "area") { apend = null; return; }
   e.preventDefault();
   getSelection().removeAllRanges();
 });
