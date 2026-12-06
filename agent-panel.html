@@ -40,12 +40,9 @@
   --violet: #5c3bcd;         /* the hero's violet (its sleeping "z"): the outside agent's dashes, 7:1 on white */
   --blue: #1b4df5; --green: #16a34a; --gold: #f5a623; --red: #e11d48; --on-accent: #ffffff;
   --red-deep: #be123c; --red-tint: #fde8ec; --green-tint: #e7f6ec; --green-breath: #c2ead0; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --hit: #dbe4ff; --thumb: #d5dcea; --thumb-hover: #b5bdd0;
-  --ring: 0 0 0 3px rgba(27, 77, 245, .12);
   --shadow: 0 10px 30px rgba(10, 26, 64, .08);
   --shadow-pop: 0 10px 30px rgba(10, 26, 64, .16); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
-  --glow: 0 4px 14px rgba(27, 77, 245, .35); --glow-red: 0 4px 14px rgba(225, 29, 72, .35);
   --glow-green: 0 0 14px 2px rgba(22, 163, 74, .45);   /* the working card's breath at its peak */
-  --glow-blue: 0 0 14px 2px rgba(27, 77, 245, .35);    /* the update line's pulse at its peak */
   --tip-bg: rgba(10, 26, 64, .88);
   --r-card: 14px; --r-ctl: 10px; --r-pill: 20px; --r-small: 6px;
   --edge: 16px;              /* every box and every heading starts here */
@@ -62,7 +59,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 button { font: inherit; cursor: pointer; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
+   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
+   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
+   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
+   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
+   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
+   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
+  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
+@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+/* } states */
 
 /* gap 6: at 280 px the title, a three-digit count and the three buttons fit on one line only so (278 px measured) */
 header { flex: none; height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 var(--edge); cursor: grab; }
@@ -108,7 +116,7 @@ h1 { font-size: 15px; font-weight: 600; }
   padding: 0 6px 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl);
   cursor: text;
 }
-.search:focus-within { border-color: var(--blue); box-shadow: var(--ring); }
+.search:focus-within { border-color: var(--sel-line); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
 .search > svg { flex: none; color: var(--muted); }
 /* the search and, right of it, "+": a new session in a recent folder or one picked; one height */
 body:not(.top) #find { flex: none; display: flex; gap: 8px; margin: 2px var(--edge) 12px; }
@@ -128,7 +136,7 @@ body.top #find { display: contents; }
 .nf { width: 236px; padding: 4px 0 2px; animation: drop .16s var(--ease); }
 .nf .pbox { width: auto; height: 30px; padding: 0 4px 0 9px; border-radius: var(--r-ctl); }
 .nf .pbox input { font-size: inherit; }
-.nf .pbox.bad { border-color: var(--red); box-shadow: 0 0 0 3px rgba(225, 29, 72, .16); }
+.nf .pbox.bad { border-color: var(--red); outline: var(--sel-w) solid var(--red); outline-offset: calc(-1 * var(--sel-w)); }
 .nfe { padding: 4px 10px 0; font-size: 11px; line-height: 14px; color: var(--red); overflow-wrap: anywhere;
        animation: drop .16s var(--ease); }
 .nfe[hidden] { display: none; }
@@ -139,7 +147,7 @@ body.top #find { display: contents; }
 .nlink { flex: none; margin-left: -4px; padding: 2px 4px; border: 0; border-radius: var(--r-small); background: none; color: var(--blue);
          font: inherit; font-weight: 600; }
 .nlink:hover { text-decoration: underline; }
-.nlink:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--blue); }
+.nlink:focus-visible { outline: 0; box-shadow: inset 0 0 0 var(--focus-w) var(--focus-line); }
 /* the hint gives way first when the folder's name is long (mindmap inline-editing.md) */
 .nfh { flex: 0 1000 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: clip; }
 .shake { animation: shake .4s ease-in-out; }
@@ -168,7 +176,8 @@ body.top #find { display: contents; }
 }
 /* only a card that does something on a click reacts to the pointer */
 .card.here { cursor: pointer; }
-.card.here:hover, .card.target { border-color: var(--blue); box-shadow: var(--card-shadow), 0 0 0 .5px var(--blue); }
+.card.here:hover { border-color: var(--blue); }
+.card.target { border-color: var(--sel-line); background: var(--sel-bg); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }  /* its menu is open */
 .card.here:active { transform: scale(.98); }
 .card:focus-visible { outline-offset: 1px; }
 .t { display: flex; align-items: center; gap: 6px; height: 18px; }
@@ -210,8 +219,10 @@ body.top #find { display: contents; }
    and a thin blue ring for FRESH_MS, so it is not missed; the mark then fades away in 300 ms, ease-out (design.md:
    no UI motion over 300 ms). Nothing pulses; under reduced motion the mark simply goes. A working or asking card's
    own colours win (their rules come later). */
-.card.fresh { background: var(--hit); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--blue); }
-.card.marked { transition: transform .16s ease-out, background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.card.marked:not(:focus-visible) { outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); outline-color: transparent; }
+.card.fresh { background: var(--hit); border-color: var(--sel-line); }
+.card.fresh:not(:focus-visible) { outline-color: var(--sel-line); }
+.card.marked { transition: transform .16s ease-out, background-color .3s var(--ease), border-color .3s var(--ease), outline-color .3s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .card.marked { transition: none; } }
 .card.ask { animation: alarm 1.2s ease-in-out infinite; }
 @keyframes alarm { 50% { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); } }
@@ -305,7 +316,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
    place under it, how to keep such a folder on the disk, the block for the case at hand first */
 .say .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
 .say .ub:hover { text-decoration: underline; }
-.say .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+.say .ub:focus-visible { border-radius: 2px; }
 .say .ub i { display: inline-block; margin-left: 3px; font-style: normal; transition: transform .2s var(--ease); }
 .say.open .ub i { transform: rotate(180deg); }
 .say .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .14s var(--ease); }
@@ -355,12 +366,12 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
    waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent. A layer
    under the words fades in and out every 1.8 s, ease-in-out: at its peak the --hit tint, a 2 px --blue border inside
-   the box (on top the window is clipped to the box) and, on the right dock, a soft blue glow; at rest the quiet line.
+   the box (on top the window is clipped to the box), hard-edged, no glow (states block); at rest the quiet line.
    Only the layer's opacity moves, the words never dim; 0.56 Hz, far under 3 Hz. It stops while the pointer is on the
    line (.hold), and is not there with What's New open, while updating (the progress words are enough) or on a
    failure (red stays still). Under reduced motion: no pulse, a still 2 px blue border. */
 #upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--hit); box-shadow: inset 0 0 0 2px var(--blue), var(--glow-blue); opacity: 0;
+  background: var(--hit); box-shadow: inset 0 0 0 2px var(--sel-line); opacity: 0;
   transition: opacity .2s var(--ease); }
 #upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
 @keyframes beckon { 50% { opacity: 1; } }
@@ -388,7 +399,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   transition: background-color .16s ease-out, transform .16s ease-out; }
 #spend .amt:hover { background: var(--hit); text-decoration-color: var(--blue); }
 #spend .amt:active { transform: scale(.97); }
-#spend .amt:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#spend .amt:focus-visible { outline-offset: 1px; }
 #spend .ed { box-sizing: border-box; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--blue); border-radius: 0; outline: none;
   background: var(--hit); color: var(--text); font: inherit; line-height: inherit; vertical-align: baseline; }
 #spend .ed.bad { background: var(--red-tint); border-bottom-color: var(--red); }
@@ -402,7 +413,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   transition: background-color .16s ease-out, transform .16s ease-out; }
 #spend .lk:hover { background: var(--hit); }
 #spend .lk:active { transform: scale(.97); }
-#spend .lk:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#spend .lk:focus-visible { outline-offset: 1px; }
 #spend .lk svg { width: 11px; height: 11px; margin: auto; }
 #spend.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
   transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
@@ -445,7 +456,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) { #sizes { animation: none; } #sizes.going { transition: opacity .12s linear; } }
 :is(#upd, #aupd, #sizes) .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
 :is(#upd, #aupd, #sizes) .ub:hover { text-decoration: underline; }
-:is(#upd, #aupd, #sizes) .ub:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+:is(#upd, #aupd, #sizes) .ub:focus-visible { border-radius: 2px; }
 :is(#upd, #aupd, #sizes) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
 :is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
 #upd.open .notes, #anotes.open { grid-template-rows: 1fr; }
@@ -547,7 +558,7 @@ body.prefs #prefs {
   display: flex; align-items: center; width: 62px; height: 24px; padding: 0 2px 0 8px; background: var(--panel);
   border: 1px solid var(--line); border-radius: var(--r-small); cursor: text;
 }
-.pbox:focus-within { border-color: var(--blue); box-shadow: var(--ring); }
+.pbox:focus-within { border-color: var(--sel-line); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
 .pbox input {
   flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; font: inherit; font-size: 12px;
   color: var(--text);
@@ -570,7 +581,7 @@ body.prefs #prefs {
 #about p { line-height: 18px; }
 .alink { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); cursor: pointer; }
 .alink:hover { text-decoration: underline; }
-.alink:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 2px; }
+.alink:focus-visible { border-radius: 2px; }
 #amsg { color: var(--red); }
 #amsg:not(:empty) { margin-top: 4px; }
 /* the About line's update state (drawAbout()): on its own line under the version (the view is too narrow for both
@@ -604,7 +615,7 @@ body.prefs #prefs {
   border-radius: var(--r-ctl); background: none; color: var(--text);
 }
 .item:hover { background: var(--surface2); }
-.item:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--blue); }
+.item:focus-visible { outline: 0; box-shadow: inset 0 0 0 var(--focus-w) var(--focus-line); }
 .item.danger { color: var(--red); }
 .item.danger:hover { background: var(--red-tint); color: var(--red-deep); }
 .item[aria-disabled="true"] { color: var(--faint); cursor: default; }
@@ -620,8 +631,8 @@ body.prefs #prefs {
   background: var(--panel); color: var(--text); font-weight: 600; transition: transform .16s ease-out;
 }
 .btn:hover { background: var(--surface2); }
-.btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); box-shadow: var(--glow); }
-.btn.danger { background: var(--red); border-color: var(--red); color: var(--on-accent); box-shadow: var(--glow-red); }
+.btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); }
+.btn.danger { background: var(--red); border-color: var(--red); color: var(--on-accent); }
 .btn.go:hover, .btn.danger:hover { filter: brightness(1.08); }
 .btn:active, .item:active, #hide:active, #qx:active, #footer:active, #status:active, .empty button:active { transform: scale(.97); }
 #footer { transition: transform .16s ease-out; }

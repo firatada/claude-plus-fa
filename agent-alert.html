@@ -22,7 +22,18 @@ body {
   overflow: hidden; user-select: none; cursor: default;
 }
 button { font: inherit; cursor: pointer; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
+   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
+   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
+   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
+   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
+   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
+   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
+  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
+@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+/* } states */
 /* the card is the whole window: a red frame drawn inside it, the window region rounds the corners */
 .card { height: 100%; border: 3px solid var(--red); border-radius: var(--r-card); padding: 13px 13px 10px 13px; }
 .top { display: flex; align-items: center; gap: 12px; height: 56px; }

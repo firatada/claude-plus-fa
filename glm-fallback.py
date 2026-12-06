@@ -70,7 +70,7 @@ STYLE = """<style>
 :root { --bg: #f4f6fb; --panel: #ffffff; --surface2: #eef2fb; --line: #e2e8f5; --text: #0a1a40; --muted: #4b5672;
   --blue: #1b4df5; --on-accent: #ffffff; --amber-tint: #fff7e6; --amber-line: #f5d9a8; --amber-text: #7a4b00;
   --red-tint: #fdecec; --red-line: #f3c4c4; --red-text: #a01818; --green: #10845a;
-  --glow: 0 4px 14px rgba(27, 77, 245, .35); --r-ctl: 10px; --r-small: 6px; }
+  --r-ctl: 10px; --r-small: 6px; }
 *, *::before, *::after { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
 body { background: var(--panel); color: var(--text); font: 400 13px/1.45 "Segoe UI", system-ui, sans-serif;
@@ -79,7 +79,18 @@ body { background: var(--panel); color: var(--text); font: 400 13px/1.45 "Segoe 
 button { font: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 [hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
+   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
+   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
+   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
+   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
+   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
+   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
+  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
+@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+/* } states */
 /* the hero's drawing fills its 56 px frames almost edge to edge (ink x 3..52), so the box is the drawing's
    size; -1 px puts its ink on the title's left edge */
 .brand { display: flex; align-items: center; gap: 8px; padding: 12px 20px 0; color: var(--muted);
@@ -114,7 +125,7 @@ footer { display: flex; gap: 12px; padding: 14px 20px; border-top: 1px solid var
   transition: transform .16s ease-out; }
 .btn:hover:not(:disabled) { background: var(--surface2); }
 .btn[aria-expanded="true"] { border-color: var(--blue); color: var(--blue); }
-.btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); box-shadow: var(--glow); }
+.btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); }
 .btn.go:hover:not(:disabled) { filter: brightness(1.08); background: var(--blue); }
 .btn:active:not(:disabled), #x:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .btn:active, #x:active { transform: none; } }

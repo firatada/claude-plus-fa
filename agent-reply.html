@@ -88,6 +88,18 @@
   --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
+   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
+   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
+   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
+   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
+   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
+   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
+  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
+@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+/* } states */
 html, body { height: 100%; }
 body { background: var(--panel); color: var(--text); font: 400 14px/22px "Segoe UI", system-ui, sans-serif;
   overflow: hidden; display: flex; flex-direction: column; }
@@ -139,9 +151,8 @@ body.histshut #histw svg { transform: rotate(180deg); }
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; }
 .hx { position: relative; width: 100%; display: block; padding: 5px 6px; margin-bottom: 4px; border: 1px solid transparent;
   border-radius: var(--r-small); background: none; text-align: left; color: var(--text); transition: transform .16s ease-out; }
-.hx:hover { border-color: var(--blue); background: var(--panel); }
+.hx:hover { background: var(--panel); }  /* a quiet lift off the list's grey */
 .hx:active { transform: scale(.97); }
-.hx.on { border-color: var(--blue); background: var(--panel); box-shadow: 0 0 0 .5px var(--blue), 0 0 0 3px rgba(27, 77, 245, .12); }
 .hx .ht { display: block; padding-right: 10px; color: var(--faint); font: 400 11px/15px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hx .ht b { color: var(--blue); font-weight: 600; }
@@ -179,9 +190,8 @@ body.sizing { user-select: none; }
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
   text-align: left; transition: transform .16s ease-out;
 }
-.tab:hover { border-color: var(--blue); }
+.tab:hover { background: var(--hover-bg); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
-.tab.on { border-color: var(--blue); box-shadow: 0 0 0 .5px var(--blue), 0 0 0 3px rgba(27, 77, 245, .12); }
 .tab .nm { align-self: center; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
 .tab .nm.two { white-space: normal; overflow-wrap: normal; }
@@ -209,9 +219,13 @@ body.sizing { user-select: none; }
 .chip { flex: 0 1 auto; min-width: 0; max-width: 250px; height: 28px; display: flex; align-items: center;
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--muted);
   font: 400 12px "Segoe UI", system-ui, sans-serif; transition: transform .16s ease-out; }
-.chip:hover { border-color: var(--blue); }
+.chip:hover { background: var(--hover-bg); }
 .chip:active { transform: scale(.97); }
-.chip.on { border-color: var(--blue); color: var(--text); box-shadow: 0 0 0 .5px var(--blue), 0 0 0 3px rgba(27, 77, 245, .12); }
+/* the one shown: a tab, a chip (Latest or a pin), a History row or its number in the folded strip; the states block's
+   accent edge and tint, after every hover so it holds under the pointer; --faint words on the tint read as --muted */
+:is(.tab, .chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
+.chip.on { color: var(--text); }
+:is(.chip, .hx).on :is(.at, .ht) { color: var(--muted); }
 .chip button { height: 100%; border: 0; background: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .chip .go { padding: 0 10px; min-width: 0; color: inherit; }
 .chip .go svg { width: 11px; height: 11px; fill: var(--blue); flex: none; }
@@ -279,11 +293,11 @@ body.sizing { user-select: none; }
   border-radius: 50%; animation: turn .8s linear infinite; }
 .rsend.busy, .rsend.done { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .rsend.busy, .rsend.busy:hover, .b.primary.busy, .b.primary.busy:hover { cursor: default; }
-.rsend.off, .b.primary.off { opacity: .5; cursor: default; box-shadow: none; }
+.rsend.off, .b.primary.off { opacity: .5; cursor: default; }
 .rsend.off:hover { background: var(--blue); border-color: var(--blue); }
 .b.primary.off:hover { background: var(--blue); }
 .rsend.off:active, .b.primary.off:active, .rsend.busy:active, .b.primary.busy:active { transform: none; }
-.rsend { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 2px 8px rgba(27, 77, 245, .3); }
+.rsend { background: var(--blue); border-color: var(--blue); color: #fff; }
 .rsend:hover { background: #1640d6; border-color: #1640d6; color: #fff; }
 .rpin.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 .para { position: relative; padding: 4px 0; border-radius: 6px; overflow-wrap: anywhere; }
@@ -306,10 +320,10 @@ div.table .boxtr > td { padding: 4px 6px 6px; }
 /* rows answered as a whole: one frame on their cells and their boxes' (inset, so nothing moves) */
 :is(#replies, #prompt) tr[data-rf] > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
   box-shadow: var(--fl), var(--fr), var(--ft), var(--fb); }
-:is(#replies, #prompt) tr[data-rf] > td:first-child { --fl: inset 1.5px 0 rgba(27, 77, 245, .5); }
-:is(#replies, #prompt) tr[data-rf] > td:last-child { --fr: inset -1.5px 0 rgba(27, 77, 245, .5); }
-:is(#replies, #prompt) tr.rf1[data-rf] > td { --ft: inset 0 1.5px rgba(27, 77, 245, .5); }
-:is(#replies, #prompt) tr.rfz[data-rf] > td { --fb: inset 0 -1.5px rgba(27, 77, 245, .5); }
+:is(#replies, #prompt) tr[data-rf] > td:first-child { --fl: inset var(--sel-w) 0 var(--frame-line); }
+:is(#replies, #prompt) tr[data-rf] > td:last-child { --fr: inset calc(-1 * var(--sel-w)) 0 var(--frame-line); }
+:is(#replies, #prompt) tr.rf1[data-rf] > td { --ft: inset 0 var(--sel-w) var(--frame-line); }
+:is(#replies, #prompt) tr.rfz[data-rf] > td { --fb: inset 0 calc(-1 * var(--sel-w)) var(--frame-line); }
 .para.pre { font: 400 12px/18px "Cascadia Mono", Consolas, monospace; white-space: pre; overflow-x: auto; }
 a.lnk { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(27, 77, 245, .4); cursor: pointer; }
 a.lnk:hover { text-decoration-color: var(--blue); }
@@ -365,7 +379,7 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .ans.blank::before { content: attr(data-ph); position: absolute; color: var(--faint); pointer-events: none; }
 .ans:focus, .ans.has { border: 0; border-left: 2px solid var(--blue); border-radius: 0 var(--r-small) var(--r-small) 0;
   background: var(--ans-bg); padding-left: 10px; }
-.ans:focus { box-shadow: 0 0 0 3px rgba(27, 77, 245, .12); }
+.ans:focus { outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }  /* the box being typed in: the states block's edge, nothing round it */
 /* quick answers: chips at the right end inside an empty box (Pin's look: 20 px, --r-small, quiet until hover); a
    click puts the chip's text in the box. They go once the box holds text or Space is dictating, and while they show
    the box's right padding (--qw, quickFit()) keeps the placeholder and the caret clear of them */
@@ -408,7 +422,7 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 /* Space held in a box: dictation. The line under the box says what is happening: "Keep holding…", "Starting Voice
    to Text…", listening (a red pulsing dot, the words, a five-bar level meter), "Transcribing…" (pulsing grey, as
    Claude Code's), or a note in amber */
-.ans.listening { border-left-color: var(--red); box-shadow: 0 0 0 3px rgba(225, 29, 72, .12); }
+.ans.listening { border-left-color: var(--red); outline-color: var(--red); }
 .vline { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted);
   font: 400 12px/16px "Segoe UI", system-ui, sans-serif; }
 .vline.on::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red);
@@ -434,20 +448,20 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
    at the frame's corner (#areaNote: text, no button) */
 body.areaing, body.areaing * { user-select: none; }
 body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
-#area { position: absolute; z-index: 5; border: 1.5px solid var(--blue); border-radius: var(--r-ctl); background: rgba(27, 77, 245, .05);
+#area { position: absolute; z-index: 5; border: var(--sel-w) solid var(--sel-line); border-radius: var(--r-ctl); background: rgba(27, 77, 245, .05);
   pointer-events: none; }
 #area[hidden], #areaNote[hidden] { display: none; }
 #areaNote { position: absolute; z-index: 6; pointer-events: none; padding: 0 6px; border-radius: 4px; background: var(--panel);
   color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap; animation: fade .16s ease-out; }
 #replies .inarea, #replies .inarea:hover, #replies .copied, #replies .copied:hover { background-color: rgba(27, 77, 245, .09); }
-#replies .code.inarea, #replies .code.copied { border-color: rgba(27, 77, 245, .45); }
+#replies .code.inarea, #replies .code.copied { border-color: var(--frame-line); }
 /* what a release copied keeps the drag's tint for AREA_TINT_MS, then .fading carries it back over AREA_FADE_MS
    (reduced motion: the rule below drops the transition, so it just goes) */
 #replies .fading { transition: background-color .3s ease-out, border-color .3s ease-out; }
 /* an area answered as a whole: its blocks in one frame (drawn round them, so nothing moves), its box under the last;
    --r-ctl round the blocks' own 6 px tint 4 px inside it, so the corners nest */
 .agroup { position: relative; z-index: 0; }
-.agroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: 1.5px solid rgba(27, 77, 245, .5);
+.agroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: var(--sel-w) solid var(--frame-line);
   border-radius: var(--r-ctl); background: rgba(27, 77, 245, .025); pointer-events: none; }
 .ansrow.area { margin: 6px 0 4px; }
 #empty { color: var(--muted); padding: 6px 0; }
@@ -511,10 +525,10 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
   border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: inline-flex; align-items: center;
   gap: 6px; flex: none; transition: transform .16s ease-out, background-color .12s, color .12s; }
 .b:hover { color: var(--blue); border-color: var(--blue); }
-.b.primary { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 4px 14px rgba(27, 77, 245, .3); }
+.b.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 .b.primary:hover { background: #1640d6; color: #fff; }
 .b:active { transform: scale(.97); }
-.b:disabled { opacity: .45; cursor: default; transform: none; box-shadow: none; }
+.b:disabled { opacity: .45; cursor: default; transform: none; }
 .b:disabled:hover { color: var(--muted); border-color: var(--line); }
 .b.primary:disabled:hover { background: var(--blue); color: #fff; }
 .b svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

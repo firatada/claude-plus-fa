@@ -1,12 +1,13 @@
 # The update line above Status pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
 #   - Ready (a newer release, not yet updated or put off with Later): the line carries .beckon and the layer under its
 #     words (#upd::before) runs `beckon`, 1.8 s, ease-in-out, infinite, from opacity 0 to 1 at 50 % and back; the
-#     layer is the --hit tint with a 2 px --blue border inside the box and the --glow-blue glow; the words never dim;
+#     layer is the --hit tint with a 2 px --blue border inside the box, hard-edged (no glow: the page's states
+#     block); the words never dim;
 #   - the pointer on the line (pointerenter) stops it, leaving (pointerleave) starts it again;
 #   - What's New open stops it, Hide Notes starts it again;
 #   - an update under way (download, verify, save, install, wait) and done do not pulse; a failure does not either;
 #   - the About line in Settings never pulses;
-#   - on the top dock the same, the glow clipped with the box (the window's region), the line keeps its pop shadow;
+#   - on the top dock the same, the line keeps its pop shadow;
 #   - under reduced motion nothing moves and the Ready line holds a 2 px blue border instead.
 # The page runs in a frame (the panel's 280 css px, or a wide strip on top), fed made-up states through app.update().
 # Run: python -I tools/test-update-pulse.py
@@ -77,7 +78,6 @@ MEASURE = r"""<script>
   const kf = [...document.styleSheets].flatMap(sh => [...sh.cssRules])
     .find(r => r.type === CSSRule.KEYFRAMES_RULE && r.name === "beckon");
   out.peak = kf ? [...kf.cssRules].map(r => [r.keyText, r.style.opacity]) : null;
-  out.glow = getComputedStyle(document.documentElement).getPropertyValue("--glow-blue").trim();
   parent.document.getElementById("tout").textContent = JSON.stringify(out);
 })().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>"""
@@ -136,15 +136,14 @@ class Common:
         self.pulses("ready")
         self.pulses("again")
 
-    def test_the_layer_is_the_tint_a_blue_border_and_a_glow_under_the_words(self):
+    def test_the_layer_is_the_tint_and_a_hard_blue_border_under_the_words(self):
         s = self.o["at"]["ready"]
         self.assertEqual(s["layerBg"], "rgb(219, 228, 255)")  # --hit
         self.assertIn(BLUE + " 0px 0px 0px 2px inset", s["layerShadow"])
-        self.assertIn("rgba(27, 77, 245, 0.35) 0px 0px 14px 2px", s["layerShadow"])
+        self.assertEqual(s["layerShadow"], BLUE + " 0px 0px 0px 2px inset")  # no blurred glow round it
         self.assertEqual((s["layerZ"], s["iso"]), ("-1", "isolate"))
         self.assertEqual(s["words"], "1")
         self.assertEqual(self.o["peak"], [["50%", "1"]])
-        self.assertEqual(self.o["glow"], "0 0 14px 2px rgba(27, 77, 245, .35)")
 
     def test_the_pointer_on_the_line_stops_it_and_leaving_starts_it(self):
         self.assertIn("hold", self.o["at"]["hover"]["cls"].split())
