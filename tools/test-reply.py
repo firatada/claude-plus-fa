@@ -3829,8 +3829,51 @@ addEventListener("error", e => errs.push(e.message));
   o.leftEmpty = rows();
   click(pre, q.left + 30, q.top + 8);
   await later(20);
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
   o.secondCloses = rows();
   document.activeElement.blur();
+  // a real press moves the keyboard out of the box before the click: the press on its own block must not close the
+  // box (the click would open it again), the click closes it; left by blur alone (a click outside) it goes at once
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  const open1 = rows();
+  ev(pre, "pointerdown", q.left + 30, q.top + 8); ev(pre, "mousedown", q.left + 30, q.top + 8);
+  document.activeElement.blur();
+  await later(20);
+  const duringPress = rows();
+  ev(pre, "pointerup", q.left + 30, q.top + 8); ev(pre, "mouseup", q.left + 30, q.top + 8); ev(pre, "click", q.left + 30, q.top + 8);
+  await later(30);
+  o.realSecond = [open1, duringPress, rows()];
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  document.activeElement.blur();  // a click outside: the box has lost the keyboard
+  await later(20);
+  o.outside = rows();
+  // another block: its press takes the keyboard from this empty box, which goes; the click opens the other's
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  const a0 = document.querySelector('#replies .para[data-key="m1#0"]'), a0q = a0.getBoundingClientRect();
+  ev(a0, "pointerdown", a0q.left + 30, a0q.top + 8); ev(a0, "mousedown", a0q.left + 30, a0q.top + 8);
+  document.activeElement.blur();
+  await later(20);
+  ev(a0, "pointerup", a0q.left + 30, a0q.top + 8); ev(a0, "mouseup", a0q.left + 30, a0q.top + 8); ev(a0, "click", a0q.left + 30, a0q.top + 8);
+  await later(30);
+  o.another = rows();
+  document.activeElement.blur();
+  await later(20);
+  // an answer with text stays when left
+  click(pre, q.left + 30, q.top + 8);
+  await later(20);
+  typeIn(document.activeElement, "keep");
+  document.activeElement.blur();
+  await later(20);
+  o.withText = rows();
+  typeIn(document.querySelector('.ansrow[data-for="m1#1"] .ans'), "");
+  document.querySelector('.ansrow[data-for="m1#1"] .ans').focus();
+  document.activeElement.blur();
+  await later(20);
+  o.emptied = rows();
   // a drag on its code: nothing opens, no area
   click(pre, q.left + 30, q.top + 8, q.left + 160, q.top + 26);
   await later(20);
@@ -3905,8 +3948,17 @@ class CodeAnswerPage(unittest.TestCase):
 
     def test_a_click_on_its_code_opens_its_box_under_it_and_a_second_closes_it_empty(self):
         self.assertEqual(self.o["opened"], [["m1#1"], True, True])  # under it, caret in it; no hint while open
-        self.assertEqual(self.o["leftEmpty"], ["m1#1"])  # left by blur alone it stays, as any block's
+        self.assertEqual(self.o["leftEmpty"], [])  # left empty (a click outside) it goes at once, as an area's does
         self.assertEqual(self.o["secondCloses"], [])
+
+    def test_a_press_on_its_own_block_closes_an_empty_box_once_and_another_block_replaces_it(self):
+        self.assertEqual(self.o["realSecond"], [["m1#1"], ["m1#1"], []])  # the press keeps it, the click closes it
+        self.assertEqual(self.o["outside"], [])
+        self.assertEqual(self.o["another"], ["m1#0"])
+
+    def test_a_box_with_text_stays_when_left_and_goes_when_emptied_and_left(self):
+        self.assertEqual(self.o["withText"], ["m1#1"])
+        self.assertEqual(self.o["emptied"], [])
 
     def test_a_drag_or_a_selection_on_its_code_opens_nothing(self):
         self.assertEqual(self.o["drag"], [[], True])
@@ -5733,6 +5785,8 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   reply.show(st(["Yes"]));
   await later(30);
   o.held = [...document.querySelectorAll("#replies .ansrow .quick")].map(x => [...x.children].map(b => b.textContent));
+  document.activeElement.value = "kept";  // an answer in it keeps it open (an empty box left goes)
+  document.activeElement.dispatchEvent(new Event("input", {bubbles: true}));
   document.activeElement.blur();
   await later(30);
   o.synced = [...document.querySelectorAll("#replies .ansrow .quick")].map(x => [...x.children].map(b => b.textContent));

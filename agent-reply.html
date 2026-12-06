@@ -2632,7 +2632,7 @@ document.addEventListener("focusout", e => {
   if (!busy.has(e.target)) vline(e.target, "");  // "Transcribing…" stays: its text still comes
   const row = e.target.parentElement;
   if (row && document.hasFocus() && !busy.has(e.target) && !(rec && rec.t === e.target) && !boxFilled(row) &&
-      (row.classList.contains("area") || aopened.has(row.dataset.for))) closeBox(row);  // an empty box the area opened
+      !(pressOn && !row.classList.contains("area") && pressOn.isConnected && (paraOf(row) || row).contains(pressOn))) closeBox(row);  // an empty box left goes (a press on its own block: that click closes it)
   release();  // Tab to the next box: still held
 });
 addEventListener("blur", release);  // another window in front: the box keeps the focus, but nothing is typed now
@@ -2691,6 +2691,11 @@ let down = null;
 document.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY, t: e.target}; }, true);
 // a press on a quick answer leaves the keyboard in its box: an empty box left would close before the click came
 document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rsend")) e.preventDefault(); }, true);
+// the block a press is on, while it lasts: leaving an empty box by pressing its own block must not close it before the
+// click, which closes it (a close at the press would let the click open it again)
+let pressOn = null;
+document.addEventListener("mousedown", e => { pressOn = e.target; }, true);
+addEventListener("mouseup", () => setTimeout(() => { pressOn = null; }), true);
 function dragged(e) { return !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4; }
 // what a click is on: what was pressed, also when the press made the page move under a still pointer (an empty box
 // left above it closes) and the click lands on what holds both
