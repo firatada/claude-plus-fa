@@ -299,8 +299,24 @@ def paste_row():
                 "Turns it on. Windows Terminal asks before pasting more than 5 KiB.")
 
 
+# The commands that come with claude-plus (its skills, MANIFEST "skill"): the settings view's first section lists each
+# as typed, with one line on what it does; plain text, no control
+COMMANDS = (
+    ("/save-context-fa", "Saves what this session knows to the project's docs (memory.md, trials.md, handoff.md) and "
+                         "commits it, so a /compact loses nothing."),
+    ("/opus-lead-fa", "Opus leads this session and hands heavy jobs to Sonnet 5.5 workers; /opus-lead-fa off ends it."),
+)
+
+
 def settings_rows():
-    """The settings view's rows, in order, with the values in force now."""
+    """The settings view's rows, in order, with the values in force now: the commands first (kind "command", drawn
+    in their own section), then the settings."""
+    cmds = [{"key": "cmd:" + name, "kind": "command", "label": name, "hint": what} for name, what in COMMANDS]
+    return cmds + setting_rows()
+
+
+def setting_rows():
+    """The settings, in order, with the values in force now."""
     mod, _ = drive_pause_py()
     found, on = drive_found(mod), local("drive_pause") is True
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
@@ -817,6 +833,29 @@ def spend_on():
     """The spending section: "spend_section" in claude-plus.local.json, on unless set to false (the settings view's
     switch); read at every push."""
     return local("spend_section") is not False
+
+
+def lead_of(sessions, now):
+    """Opus lead (cp-worker.py leads(), model_view()): (the set of sessions marked, for their cards' tag; which model
+    did the work in the open ones since each was marked, for the spending section, or None). Each open marked
+    session's claude -p runs seen now (child_runs(), kind "run") are added to its mark, so their turns still count
+    after they end. Empty and None when cp-worker.py cannot be read."""
+    mod = credit_py()
+    if not mod or not hasattr(mod, "leads"):
+        return set(), None
+    try:
+        marks = mod.leads()
+        open_marks = {}
+        for s in sessions:
+            m = marks.get(s["id"])
+            if m and s["status"] and not s.get("headless"):
+                kids = [w.get("sid") for w in s.get("bg") or () if w.get("kind") == "run" and w.get("sid")]
+                if any(k not in (m.get("kids") or []) for k in kids) and mod.lead_kids(s["id"], kids):
+                    m = mod.lead(s["id"]) or m
+                open_marks[s["id"]] = m
+        return set(marks), mod.model_view(open_marks, now)
+    except Exception:
+        return set(), None
 
 
 def spend_of(credit, now):
@@ -9795,6 +9834,7 @@ class Panel:
     def state(self):
         lim, now, hours = read_limits(), time.time(), headless_hours()
         credit = credit_view(self.sessions, now)
+        leads, models = lead_of(self.sessions, now)
         turns, seen, warn, keep = {}, {}, cache_warning_on(), keepalive_on()
 
         def usage(v, fmt):
@@ -9817,7 +9857,7 @@ class Panel:
                              if warn or keep else None,
                              "via": (self.returns.get(s["id"]) or {}).get("via"),
                              "viaOpen": bool((self.returns.get(s["id"]) or {}).get("open")),
-                             "credit": credit.get(s["id"]),
+                             "credit": credit.get(s["id"]), "lead": s["id"] in leads,
                              "bg": [{"kind": w["kind"], "what": w["what"], "for": lasted(w["since"])} for w in s.get("bg", [])],
                              "agents": [{"name": a["name"], "since": int(a["since"] * 1000)}
                                         for a in s.get("agents", [])] if s["status"] else [],
@@ -9831,6 +9871,7 @@ class Panel:
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
                "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view()}
         out["spend"] = spend_of(credit, now)  # the spending section above Status, or None
+        out["models"] = models  # its lines on which model did the work in Opus lead sessions, or None
         self.turns = turns  # only the sessions in a turn now: one that left its turn starts afresh next time
         self.bg_seen = seen
         return out

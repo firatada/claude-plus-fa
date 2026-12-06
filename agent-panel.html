@@ -270,6 +270,9 @@ body.top #list .rnh { display: none; }
 /* the flags take the free room and stand against the time; past the bar they give way last, cut with … */
 .meta > .flags { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta > .bar { flex: 0 1000 56px; min-width: 20px; }
+/* Opus lead's tag (cp-opus-lead marked the session): a small pill on the meta row's centre, left of the flags */
+.meta > .lead { flex: none; height: 14px; padding: 0 6px; border-radius: var(--r-pill); background: var(--hit);
+  color: var(--blue); font-size: 10px; font-weight: 600; line-height: 14px; white-space: nowrap; }
 .bar { flex: none; width: 56px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 3px; }
 mark { background: var(--hit); color: inherit; border-radius: 2px; }
@@ -378,6 +381,8 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   overflow: hidden; box-shadow: var(--spend-lift, 0 0 transparent); }
 #spend[hidden] { display: none; }
 #spend .sh { color: var(--text); font-weight: 600; }
+#spend .cpart[hidden], #spend .mpart[hidden] { display: none; }
+#spend .cpart:not([hidden]) + .mpart { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 #spend .amt { padding: 0; margin: 0; border: 0; border-radius: 2px; background: none; font: inherit; color: var(--text);
   cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 2px;
   transition: background-color .16s ease-out, transform .16s ease-out; }
@@ -517,6 +522,12 @@ body.prefs #prefs {
   background: var(--amber-tint); border: 1px solid var(--amber-line);
 }
 .prow.off .pl, .prow.off .ph { color: var(--faint); }
+/* the commands that come with claude-plus: the first section, its heading on the rows' text edge (their 12 px padding
+   and 1 px border), each command a row of plain text (its name as typed, one line on what it does), a hairline under
+   the section as over About */
+#pcmds[hidden] { display: none; }
+#pcmds { margin-bottom: 10px; padding-bottom: 2px; border-bottom: 1px solid var(--line); }
+#pcmds h3 { padding-left: 13px; margin-bottom: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
 /* the switch: Spark's toggle (44 x 24, the knob 18), as a button with role="switch" */
 .sw {
   flex: none; position: relative; width: 44px; height: 24px; padding: 0; border: 0; border-radius: var(--r-pill);
@@ -698,7 +709,7 @@ body.top #list .av { width: 28px; height: 28px; }
 body.top #list .body { flex-direction: row; align-items: center; gap: 8px; }
 body.top #list .t { flex: 1; min-width: 0; }
 body.top #list .name { font-size: 12px; }
-body.top #list .age, body.top #list .arrow, body.top #list .cx, body.top #list .flags { display: none; }
+body.top #list .age, body.top #list .arrow, body.top #list .cx, body.top #list .flags, body.top #list .lead { display: none; }
 /* a tab is one 34 px row reading the card's two lines in order: the title and its signs, then the ctx bar and percent
    (no time); the cache mark keeps its corner there */
 body.top #list .cw { position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; font-size: 10px; }
@@ -808,6 +819,10 @@ body.top #drop.open {
     </button>
     <h2 id="prefs-h">Settings</h2>
   </div>
+  <section id="pcmds" aria-labelledby="pcmds-h" hidden>
+    <h3 id="pcmds-h">Commands That Come with claude-plus</h3>
+    <div id="pcmd"></div>
+  </section>
   <div id="prows"></div>
   <div id="pmsg" role="status"></div>
   <!--about-->
@@ -1058,6 +1073,9 @@ const creditFlags = c => c ? ["on extra usage"].concat(c.ready ? ["work on API c
 const flagsOf = s => creditFlags(s.credit).concat(s.via ? ["on " + s.via] : [], s.hidden ? ["hidden"] : [], s.headless ? ["headless"] : [],
                                                          s.here ? [] : [s.away ? s.away.flag : "folder deleted"],
                                                          s.failed ? ["did not start"] : []).join(" · ");
+// Opus lead's tag on the card (cp-opus-lead marked it): what it means and how it ends
+const LEAD_SAID = "Opus lead: Claude here keeps the conversation and the decisions, and hands heavy jobs to Sonnet 5.5 " +
+  "workers. /opus-lead-fa off ends it.";
 // the flags' tooltip while the session is in that mode: what it means and when it ends
 const creditSaid = c => `Its ${c.limit} limit is used up until ${c.until}, so this session runs on extra usage. ` +
   (c.ready ? "Claude here keeps its own turns short and has a worker on the API credit do the work (cp-worker)."
@@ -1110,7 +1128,9 @@ function fill(el, s, q) {
   // the meta row is built with the card and patched, so a tooltip on it survives the 2 s refresh;
   // a session with no context reading shows no ctx bar at all, its time still at the line's right end
   const m = el.querySelector(".meta");
-  const [cx, b, pc, fl] = m.children, has = s.ctx != null;
+  const [cx, b, pc] = m.children, fl = m.querySelector(".flags"), ld = m.querySelector(".lead"), has = s.ctx != null;
+  ld.hidden = !s.lead;
+  if (s.lead) ld.dataset.full = LEAD_SAID;
   [cx, b, pc].forEach(x => { x.hidden = !has; });
   if (has) {
     const v = Math.round(Math.max(0, Math.min(100, s.ctx)));
@@ -1160,7 +1180,7 @@ function cacheSaid(c, short) {
 function cardLabel(s, st) {
   const bg = s.bg || [];
   return [s.title, said(s, st).toLowerCase(), s.path, runSince(s) ? "" : s.age,
-    s.ctx == null ? "" : "context " + pct(s.ctx), flagsOf(s),
+    s.ctx == null ? "" : "context " + pct(s.ctx), s.lead ? "Opus lead" : "", flagsOf(s),
     bg.length ? bgSaid(s) : "", agentsSaid(s).toLowerCase(), s.cache ? cacheSaid(s.cache, true) : ""]
     .filter(Boolean).join(", ");
 }
@@ -1206,7 +1226,7 @@ function cardEl(s, old, q) {
                    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
                    '</svg></span><span class="dot" role="img" data-tip></span></span></div>' +
                    '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
-                   '<span class="flags"></span><span class="age"></span></div></div>';
+                   '<span class="lead" data-tip hidden>Opus lead</span><span class="flags"></span><span class="age"></span></div></div>';
   }
   fill(el, s, q);
   return el;
@@ -1783,9 +1803,23 @@ function spendWords(u) {
   }
   return {head, extra, credit};
 }
+// Which model did the work in the Opus lead sessions (agent-panel.pyw lead_of(), cp-worker.py model_view()): a head
+// line, then one line per model, its turns and tokens, most tokens first. Shown with the spending lines or alone.
+const turnsSaid = n => n === 1 ? "1 turn" : `${n} turns`;
+const tokSaid = n => n < 1000 ? String(n) : kTokens(n);
+function modelHtml(v) {
+  const head = (v.sessions > 1 ? `Opus lead in ${v.sessions} sessions since ` : "Opus lead since ") + esc(v.since);
+  const rows = (v.models || []).map(m => {
+    const tip = `${m.name}'s replies since Opus lead was turned on: the session's own, its subagents' and the claude -p ` +
+      "runs it started. Tokens are input, output, cache reads and cache writes.";
+    return `<div class="mrow"><span data-tip data-full="${esc(tip)}">${esc(m.name)}: ${turnsSaid(m.turns)}, ` +
+      `${tokSaid(m.tokens)} tokens</span></div>`;
+  });
+  return `<div class="sh">${head}</div>` + (rows.length ? rows.join("") : `<div class="mrow">No turns yet</div>`);
+}
 function drawSpend() {
-  const u = state.spend, el = $("spend");
-  if (!u) {
+  const u = state.spend, v = state.models, el = $("spend");
+  if (!u && !v) {
     spendEdit = null;
     if (!spendShown || spendGoing) return;
     spendShown = false; tipHide();
@@ -1795,21 +1829,33 @@ function drawSpend() {
     el.classList.add("going");
     spendGoing = setTimeout(() => {
       spendGoing = null;
-      if (state.spend) return drawSpend();  // came back while it left
+      if (state.spend || state.models) return drawSpend();  // came back while it left
       el.hidden = true; el.className = ""; el.style.maxHeight = ""; el.innerHTML = "";
       document.body.style.removeProperty("--spendh");
     }, 130);
     return;
   }
   if (spendGoing) { clearTimeout(spendGoing); spendGoing = null; }
-  const w = spendWords(u);
-  if (!spendShown || !el.querySelector(".sh")) {
+  if (!spendShown || !el.querySelector(".cpart")) {
     el.className = ""; el.style.maxHeight = "";
-    el.innerHTML = `<div class="sh"></div>` + ["extra", "credit"].map(k => `<div class="srow" data-k="${k}"><span class="sx"></span></div>`).join("");
+    el.innerHTML = `<div class="cpart"><div class="sh"></div>` + ["extra", "credit"].map(k =>
+      `<div class="srow" data-k="${k}"><span class="sx"></span></div>`).join("") + `</div><div class="mpart"></div>`;
     el.hidden = false; spendShown = true;
     el.style.animation = "none"; el.offsetWidth; el.style.animation = "";  // fades in each time it comes
   }
-  const sh = el.querySelector(".sh");
+  el.setAttribute("aria-label", [u ? "Spending on extra usage" : "", v ? "Work by model" : ""].filter(Boolean).join(" and "));
+  const mp = el.querySelector(".mpart"), mh = v ? modelHtml(v) : "";
+  mp.hidden = !v;
+  if (mp.dataset.html !== mh) { mp.innerHTML = mh; mp.dataset.html = mh; }
+  const cp = el.querySelector(".cpart");
+  cp.hidden = !u;
+  if (!u) { spendEdit = null; cp.querySelectorAll(".sx").forEach(x => { x.innerHTML = ""; x.dataset.html = ""; }); }
+  else drawCredit(el, spendWords(u));
+  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--spendh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
+}
+// the spending lines' part of the section, each line redrawn only when its words changed
+function drawCredit(el, w) {
+  const sh = el.querySelector(".cpart .sh");
   if (sh.textContent !== w.head) sh.textContent = w.head;
   for (const [k, html] of [["extra", w.extra], ["credit", w.credit]]) {
     const x = el.querySelector(`.srow[data-k="${k}"] .sx`);
@@ -1821,7 +1867,6 @@ function drawSpend() {
       if (b) b.focus({preventScroll: true});
     }
   }
-  if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--spendh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }
 // the field: digits and one point (the comma key types it), at most 2 decimals, grouped in thousands as typed
 function spendTyped(f) {
@@ -2852,8 +2897,9 @@ $("about").addEventListener("click", e => {
 // closes it (on top a click outside too, as for the set-aside list). The rows come from agent-panel.pyw
 // (settings_rows(): {key, kind, label, hint, value, blocked, why, tip, default, max}; a blocked row is dimmed, its
 // control unusable; "why" is the amber line under it), each drawn by its kind ("switch", "minutes", or "note": the
-// words and the reason only, no control); a change is saved at once (set_setting()), which answers with the rows as
-// they now stand and a line for #pmsg -----
+// words and the reason only, no control; "command": a command that comes with claude-plus, its name and one line, in
+// the first section #pcmds); a change is saved at once (set_setting()), which answers with the rows as they now stand
+// and a line for #pmsg -----
 const prefsOpen = () => document.body.classList.contains("prefs");
 let pmsgJob = null;
 function openPrefs() {
@@ -2905,8 +2951,9 @@ function saveSetting(key, v) {
 // rows are kept and patched by key, so a box being typed in keeps its caret
 function drawRows(rs) {
   if (!Array.isArray(rs)) return;
-  const box = $("prows");
   for (const r of rs) {
+    const box = r.kind === "command" ? $("pcmd") : $("prows");  // the commands have a section of their own
+    if (r.kind === "command") $("pcmds").hidden = false;
     let el = box.querySelector(`.prow[data-key="${r.key}"]`);
     if (el && el._row && el._row.kind !== r.kind) {  // a row that changed its kind (a switch or a line) is made again
       const fresh = rowEl(r);
@@ -2985,8 +3032,8 @@ function rowEl(r) {
     });
     clr.addEventListener("mousedown", e => e.preventDefault());
     clr.onclick = () => { clearTimeout(job); inp.value = ""; clr.hidden = true; inp.focus(); };
-  } else if (r.kind === "note") {
-    // a setting that cannot be changed here now: its words and the reason, no control
+  } else if (r.kind === "note" || r.kind === "command") {
+    // a setting that cannot be changed here now, or a command that comes with claude-plus: its words, no control
     el.querySelector(".pl").removeAttribute("for");
   } else return null;  // a kind this page cannot draw yet
   return el;

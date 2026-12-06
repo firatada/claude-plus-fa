@@ -1,1 +1,3 @@
 cp-worker text eol=lf
+cp-opus-lead text eol=lf
+skills/** text eol=lf

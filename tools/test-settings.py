@@ -25,7 +25,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
-         "idle_minutes", "settings_rows", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
+         "idle_minutes", "settings_rows", "setting_rows", "COMMANDS", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
          "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
@@ -120,7 +120,8 @@ class Settings(unittest.TestCase):
     def test_default_is_off_with_30_minutes(self):
         self.installed()
         r = self.rows()
-        self.assertEqual(list(r), ["cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
+        self.assertEqual(list(r), ["cmd:/save-context-fa", "cmd:/opus-lead-fa",
+                                  "cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
                                   "trust_folders", "work_on_api_credit", "spend_section", "limits_watch",
                                   "child_files"])
         self.assertIs(r["drive_pause"]["value"], False)
@@ -130,6 +131,19 @@ class Settings(unittest.TestCase):
         self.assertEqual(r["drive_idle_minutes"]["default"], 30)
         self.assertEqual(r["drive_idle_minutes"]["kind"], "minutes")
         self.assertFalse(os.path.exists(self.local), "showing the rows writes nothing")
+
+    def test_commands_come_first_as_plain_text(self):
+        """The commands that come with claude-plus: one row each, its name as typed and one line, no control."""
+        self.installed()
+        cmds = [r for r in self.p["settings_rows"]() if r["kind"] == "command"]
+        self.assertEqual([r["label"] for r in cmds], ["/save-context-fa", "/opus-lead-fa"])
+        for r in cmds:
+            self.assertTrue(r["hint"] and len(r["hint"].splitlines()) == 1, r)
+            self.assertNotIn("value", r)
+        with open(os.path.join(ROOT, "agent-panel-update.py"), encoding="utf-8") as f:
+            shipped = f.read()
+        for r in cmds:  # each names a skill claude-plus ships
+            self.assertIn('".claude/skills/%s", "skill")' % r["label"][1:], shipped)
 
     def test_rows_show_the_values_in_force(self):
         self.installed()

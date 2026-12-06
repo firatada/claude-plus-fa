@@ -4,14 +4,16 @@
 #   ~/.claude        -> statusline.py, the eight hook scripts, the state folders
 #   Task Scheduler   -> the Google Drive pause's watcher task (a Drive it started is left running)
 #   terminals        -> every session terminal Field Agents took off the taskbar is shown on it again
-#   ~/.local/bin     -> glm.cmd, cp-worker.cmd, cp-worker
+#   ~/.local/bin     -> glm.cmd, cp-worker.cmd, cp-worker, cp-opus-lead.cmd, cp-opus-lead
+#   ~/.claude/skills -> save-context-fa, opus-lead-fa, each file only while it is still the text claude-plus wrote
+#                       (a copy you changed stays)
 #   Windows Terminal -> copyOnSelect as it was before the install, where the install changed it and it is still
 #                       on (copy_on_select.py); where you changed it since, it stays as you set it
 #   Windows Terminal -> the warning before a long paste is left as it is now, on or off: that is your choice
 #                       (paste_warning.py; its record ~/.claude/state/large-paste.json stays, so a reinstall keeps it)
 # Kept on purpose: your z.ai key file and ~/.claude/claude-plus.local.json (yours,
 # not ours), the install backup, and ~/.local/bin on PATH (other tools live there).
-import ctypes, json, os, shutil, stat, subprocess, sys, time, winreg
+import ctypes, hashlib, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
@@ -43,7 +45,11 @@ FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(HOME, ".local", "bin", "glm.cmd"),
     os.path.join(HOME, ".local", "bin", "cp-worker.cmd"),
     os.path.join(HOME, ".local", "bin", "cp-worker"),
+    os.path.join(HOME, ".local", "bin", "cp-opus-lead.cmd"),
+    os.path.join(HOME, ".local", "bin", "cp-opus-lead"),
 ]
+SKILLS = os.path.join(CLAUDE_DIR, "skills")
+SKILLS_RECORD = os.path.join(CLAUDE_DIR, "state", "skills.json")  # install.py put_skills(): what claude-plus wrote
 STATE = os.path.join(CLAUDE_DIR, "state", "context")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ClaudePlusFA agent panel"
@@ -104,7 +110,35 @@ def remove_tree(path):
     shutil.rmtree(path, **({"onexc": again} if sys.version_info >= (3, 12) else {"onerror": again}))
 
 
+def remove_skills():
+    """The shipped skills' files claude-plus wrote and the user has not changed since (SKILLS_RECORD), then their
+    folders when left empty, then the record. A file the user changed stays."""
+    try:
+        with open(SKILLS_RECORD, encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return
+    for key, ours in (record.items() if isinstance(record, dict) else ()):
+        path = os.path.join(SKILLS, *key.split("/"))
+        try:
+            with open(path, "rb") as f:
+                have = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            continue
+        if isinstance(ours, list) and have in ours:
+            os.remove(path)
+            print("deleted %s" % path)
+        else:
+            print("kept    %s (you changed it)" % path)
+        folder = os.path.dirname(path)
+        while folder != SKILLS and os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
+    os.remove(SKILLS_RECORD)
+
+
 def remove_files():
+    remove_skills()
     for path in FILES:
         if os.path.exists(path):
             os.remove(path)

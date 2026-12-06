@@ -80,7 +80,7 @@ Install claude-plus-fa from github.com/firatada/claude-plus-fa.
 
 Or download the ZIP from this page, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session.
 
-To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your own hooks, `claude-plus.local.json` and your screenshots stay.
+To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your own hooks, a shipped skill you changed, `claude-plus.local.json` and your screenshots stay.
 
 ### Updates
 
@@ -92,6 +92,8 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - The API credit needs an Anthropic API key in `~/.claude/claude-plus-api.env` (a line `ANTHROPIC_API_KEY=...`), or in the `ANTHROPIC_API_KEY` environment variable; **Set Up API Credit** shows the file. Its runs are billed to the API credit, never to your subscription or extra usage.
 - Limit used up and the session carries on with extra usage? We ask Claude there to keep its own turns short and hand the work to `cp-worker`, a worker on the API credit (same key), and flag the card *on extra usage · work on API credit* until the limit resets. Turn it off in Field Agents' Settings: **Work on API Credit When the Limit Is Used Up**.
 - While a session works on API credit, Field Agents shows above Status until when your limit is used up and what your usage credits and the API credit have spent since (an estimate), each with a link to its page. Click an amount and type the balance that page shows: from then on the line says about what is left, and for usage credits what is left of the monthly spend limit. Turn it off in Settings: **Show What Is Left of Usage Credits and API Credit**.
+- Type `/opus-lead-fa` in a session to run it as Opus lead: Opus talks with you and decides, and heavy jobs go to Sonnet 5.5 workers. We remind Claude of this on every prompt, tag its card *Opus lead*, and show above Status which model did the work since (turns and tokens). `/opus-lead-fa off` ends it.
+- Before a manual `/compact`, type `/save-context-fa`: Claude writes what the session knows to your project's docs and commits it, so nothing is lost. Field Agents' Settings lists both commands. Changed either skill in `~/.claude/skills`? Installs and updates keep your copy.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
 - Drag over part of a reply to frame it, then press **Pin** in its answer box: that part stays as a chip under the session tabs, to come back to just it.
 - Double-click a pinned chip to give it a name; Enter keeps it, Esc cancels, and an empty name shows its time again.

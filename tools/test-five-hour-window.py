@@ -102,6 +102,7 @@ class StateSendsIt(unittest.TestCase):
         ns = pyw("five_hour_window", cls_methods=("state",))
         ns.update(read_limits=lambda: lim, headless_hours=lambda: 24, credit_view=lambda ss, now: {},
                   cache_warning_on=lambda: False, keepalive_on=lambda: False, spend_of=lambda c, now: None,
+                  lead_of=lambda ss, now: (set(), None),
                   user32=type("U", (), {"GetDoubleClickTime": staticmethod(lambda: 500)}))
 
         class P:

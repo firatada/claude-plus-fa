@@ -46,12 +46,15 @@ EXPECTED = ("install.py", "install.cmd", "uninstall.py", "agent-panel.pyw", "age
 VERSION_FILE = "claude-plus-fa.version"  # the installed copy of the repo's VERSION, beside agent-panel.pyw
 
 # Every file the installer puts in place: (source in the repo, destination under the user's home, when). "early" is
-# copied first (hooks, status line, glm.cmd); "panel" once the panel has been stopped; a folder is replaced whole.
+# copied first (hooks, status line, glm.cmd); "panel" once the panel has been stopped; a folder is replaced whole;
+# "skill" is a skill folder whose files are written one by one, a copy the user changed kept (install.py put_skills()).
 # install.py reads this list; the updater reads it from both the installed and the new release's copy (as data).
 MANIFEST = (
     ("glm.cmd", ".local/bin/glm.cmd", "early"),
     ("cp-worker.cmd", ".local/bin/cp-worker.cmd", "early"),  # the worker command, for cmd and PowerShell
     ("cp-worker", ".local/bin/cp-worker", "early"),          # the same for Git Bash
+    ("cp-opus-lead.cmd", ".local/bin/cp-opus-lead.cmd", "early"),  # Opus lead's mark (cp-worker.py --opus-lead)
+    ("cp-opus-lead", ".local/bin/cp-opus-lead", "early"),          # the same for Git Bash
     ("cp-worker.py", ".claude/hooks/cp-worker.py", "early"),
     ("glm-fallback.py", ".claude/hooks/glm-fallback.py", "early"),
     ("context-guard.py", ".claude/hooks/context-guard.py", "early"),
@@ -79,6 +82,10 @@ MANIFEST = (
     ("copy_on_select.py", ".claude/copy_on_select.py", "panel"),  # paste_warning.py's reader of the settings file
     ("VERSION", ".claude/claude-plus-fa.version", "panel"),  # VERSION_FILE: written out, the list is read as data
     ("mascot", ".claude/agent-panel-mascot", "panel"),
+    # the skills behind the commands that come with claude-plus: install.py put_skills() writes each file unless the
+    # user changed the installed copy (then it is kept)
+    ("skills/save-context-fa", ".claude/skills/save-context-fa", "skill"),
+    ("skills/opus-lead-fa", ".claude/skills/opus-lead-fa", "skill"),
 )
 
 

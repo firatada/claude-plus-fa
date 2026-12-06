@@ -26,12 +26,18 @@
 #               read from the kind's own page ("balances" in claude-plus.local.json, typed in the section), the line
 #               says about what is left of it instead: that balance less what claude-plus logged as spent after it
 #               was read (the usage credits ledger, runs.jsonl), and for usage credits the monthly spend limit too.
+#   Opus lead  `cp-opus-lead on|off` (cp-opus-lead.cmd and cp-opus-lead in ~/.local/bin; the /opus-lead-fa skill runs
+#               it) marks or unmarks the session it is run from: ~/.claude/state/context/<session>.lead.json, found by
+#               CLAUDE_CODE_SESSION_ID (else CLAUDE_PID's session file). While marked, --hook adds LEAD to each prompt;
+#               with work on API credit on too, both texts and BOTH (the API credit wins for where the work runs).
+#               Field Agents tags the card and, while a marked session is open, counts which model did the work
+#               since the mark (model_view(): its own turns, its subagents', the claude -p runs it started).
 #
 # The setting: "work_on_api_credit" in claude-plus.local.json, on unless false (Field Agents' settings view); off
-# means no instruction and no card flag.
+# means no instruction and no card flag. Opus lead has no setting: the mark is the switch.
 #
 # Part of claude-plus. Edit the copy in the claude-plus-fa folder and rerun install.cmd.
-import datetime, glob, hashlib, importlib.util, json, mmap, os, shutil, subprocess, sys, time
+import datetime, glob, hashlib, importlib.util, json, mmap, os, re, shutil, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".claude", "state", "context")               # statusline.py writes here
@@ -72,6 +78,18 @@ WORKER_RULES = (
     "Do the work each brief asks for, following the project's CLAUDE.md. Your final reply is all that session "
     "reads, so keep it short: what you did, the files you changed, the checks you ran with their results, and "
     "anything left open or needing a decision.")
+# Opus lead: the reminder on each prompt of a marked session (kept under 80 words), and the line added when work on
+# API credit is on as well
+LEAD = ("Opus lead (claude-plus, /opus-lead-fa): you keep the conversation with the user, the decisions and the plans. "
+        "Heavy jobs (reading many files, editing several, tests, research) go to Sonnet 5.5: in this project a "
+        "subagent with model \"sonnet\", in another project's folder `claude -p --model claude-sonnet-5-5`. A handful "
+        "of tool calls stays here. Haiku 5.5 only when the user names it.")
+BOTH = ("Both modes are on: for where the work runs, work on API credit wins, so heavy jobs go through cp-worker, not "
+        "a Sonnet subagent.")
+LEAD_SUFFIX = ".lead.json"                                               # <session>.lead.json in STATE
+SESSIONS = os.path.join(HOME, ".claude", "sessions")                     # <pid>.json: the session a process holds
+LEAD_USAGE = "usage: cp-opus-lead on|off\nMarks or unmarks the Claude Code session it is run from as Opus lead."
+LEAD_CHUNK = 4 * 1024 * 1024  # bytes read at a time when counting a transcript's turns
 USAGE = ("usage: cp-worker [--new] [brief file]\n"
          "Runs a Claude Code worker on the API credit in this folder with the brief (the file, or stdin when no file "
          "or - is given) and prints its report. --new starts a fresh worker instead of resuming this folder's.")
@@ -176,21 +194,255 @@ def steer_text(m):
     return STEER % {"limit": LIMIT_NAMES.get(m["limit"], m["limit"]), "until": until_text(m)}
 
 
+def hook_text(sid, prompt, env=None):
+    """What --hook adds to a prompt, or "" for nothing.
+
+        if the prompt is Claude Code's own message (a task notification, a reminder, a keep-alive): nothing
+        credit = STEER while the mode is on and a key is found, unless on a gateway or an API key
+                 (GLM, the API credit's own run and the worker are not on extra usage)
+        lead = LEAD while the session is marked Opus lead, unless on a gateway (GLM is not Opus)
+        both: the two texts and BOTH, the API credit deciding where the work runs
+    """
+    env = os.environ if env is None else env
+    if prompt.lstrip().startswith(MACHINE):
+        return ""
+    parts = []
+    if not env.get("ANTHROPIC_BASE_URL") and not env.get("ANTHROPIC_API_KEY"):
+        m = mode(sid)
+        if m and key_found()[0]:
+            parts.append(steer_text(m))
+    if not env.get("ANTHROPIC_BASE_URL") and lead(sid):
+        parts.append(LEAD)
+        if len(parts) == 2:
+            parts.append(BOTH)
+    return "\n\n".join(parts)
+
+
 def hook():
-    """UserPromptSubmit: the instruction while the mode is on; silent otherwise. Never blocks a prompt."""
+    """UserPromptSubmit: the instructions while a mode is on; silent otherwise. Never blocks a prompt."""
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     except (OSError, ValueError):
         return
-    sid, prompt = data.get("session_id") or "", (data.get("prompt") or "").lstrip()
-    # GLM (a gateway), the API credit's own run and the worker (an API key) are not on extra usage
-    if os.environ.get("ANTHROPIC_BASE_URL") or os.environ.get("ANTHROPIC_API_KEY") or prompt.startswith(MACHINE):
-        return
-    m = mode(sid)
-    if not m or not key_found()[0]:
+    text = hook_text(data.get("session_id") or "", data.get("prompt") or "")
+    if not text:
         return
     sys.stdout.reconfigure(encoding="utf-8")
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": steer_text(m)}}))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
+
+
+# ---------- Opus lead: the mark, the command, and which model did the work ----------
+def lead_path(sid):
+    return os.path.join(STATE, sid + LEAD_SUFFIX)
+
+
+def lead(sid):
+    """The session's Opus lead mark ({at, transcript, from, kids}) while it is marked, else None."""
+    v = read_json(lead_path(sid)) if sid else None
+    return v if isinstance(v, dict) and v.get("at") is not None else None
+
+
+def leads():
+    """{session id: mark} for every session marked Opus lead."""
+    out = {}
+    for path in glob.glob(os.path.join(STATE, "*" + LEAD_SUFFIX)):
+        sid = os.path.basename(path)[:-len(LEAD_SUFFIX)]
+        m = lead(sid)
+        if m:
+            out[sid] = m
+    return out
+
+
+def write_json(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
+def calling_session(env=None):
+    """The session id of the Claude Code that runs this command: CLAUDE_CODE_SESSION_ID, which Claude Code gives its
+    tools' shells, else the session file of CLAUDE_PID. None when neither names one."""
+    env = os.environ if env is None else env
+    sid = (env.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+    if sid:
+        return sid
+    v = read_json(os.path.join(SESSIONS, "%s.json" % (env.get("CLAUDE_PID") or "").strip())) \
+        if (env.get("CLAUDE_PID") or "").strip().isdigit() else None
+    return (v or {}).get("sessionId") if isinstance(v, dict) else None
+
+
+def transcript_of(sid):
+    """The session's transcript (the newest when a moved session has several), or None."""
+    found = glob.glob(os.path.join(PROJECTS, "*", sid + ".jsonl"))
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def opus_lead(args, env=None, now=None):
+    """cp-opus-lead on|off: marks or unmarks the calling session. The mark keeps where its transcript stood, so the
+    count of who did the work starts there."""
+    if len(args) != 1 or args[0] not in ("on", "off"):
+        sys.stderr.write(LEAD_USAGE + "\n")
+        return 2
+    sid = calling_session(env)
+    if not sid:
+        say("no Claude Code session found; run it from a session's Bash or PowerShell tool.")
+        return 2
+    path = lead_path(sid)
+    if args[0] == "off":
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        print("Opus lead is off for this session.")
+        return 0
+    if lead(sid):
+        print("Opus lead is already on for this session.")
+        return 0
+    t = transcript_of(sid)
+    try:
+        size = os.path.getsize(t) if t else 0
+    except OSError:
+        size = 0
+    write_json(path, {"at": round(time.time() if now is None else now, 3), "transcript": t, "from": size, "kids": []})
+    print("Opus lead is on for this session; /opus-lead-fa off ends it.")
+    return 0
+
+
+def lead_kids(sid, kids):
+    """Adds the claude -p runs Field Agents saw this marked session start (their session ids) to its mark, so their
+    turns count after they end. True when the mark changed."""
+    m = lead(sid)
+    new = [k for k in kids if k and k != sid and k not in (m or {}).get("kids", [])]
+    if not m or not new:
+        return False
+    m["kids"] = list(m.get("kids") or []) + new
+    try:
+        write_json(lead_path(sid), m)
+    except OSError:
+        return False
+    return True
+
+
+def model_name(mid):
+    """claude-opus-5-5 -> Opus 5.5, claude-haiku-4-5-20251001 -> Haiku 4.5; any other id as it is."""
+    m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", mid or "")
+    if not m:
+        return mid
+    return m.group(1).capitalize() + " " + m.group(2) + ("." + m.group(3) if m.group(3) else "")
+
+
+_counted = {}  # path -> {"since", "pos", "ids", "models": {model: [turns, tokens]}}: what was read of each file
+
+
+def count_file(path, since, start=0):
+    """{model: [turns, tokens]} of a transcript's assistant turns written at or after `since` (epoch s), read on from
+    where the last call stopped (whole lines only). Claude Code writes one line per content block of a reply, each
+    with the same message id and usage, so a turn is counted once by its id. Tokens: input, output, cache reads
+    and cache writes. Turns of model <synthetic> (Claude Code's own) are left out."""
+    c = _counted.get(path)
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return {}
+    if not c or c["since"] != since or size < c["pos"]:
+        c = _counted[path] = {"since": since, "pos": start, "ids": set(), "models": {}}
+    if size <= c["pos"]:
+        return c["models"]
+    try:
+        with open(path, "rb") as f:
+            f.seek(c["pos"])
+            while True:
+                chunk = f.read(LEAD_CHUNK)
+                if not chunk:
+                    break
+                end = chunk.rfind(b"\n")
+                if end < 0:
+                    if len(chunk) < LEAD_CHUNK:
+                        break  # a line still being written
+                    end = len(chunk) - 1  # a line longer than a chunk: skipped whole below
+                for raw in chunk[:end + 1].split(b"\n"):
+                    if b'"assistant"' not in raw:
+                        continue
+                    try:
+                        d = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict) or d.get("type") != "assistant":
+                        continue
+                    msg = d.get("message") or {}
+                    model = msg.get("model")
+                    if not model or model == "<synthetic>":
+                        continue
+                    try:
+                        at = datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()
+                    except ValueError:
+                        continue
+                    if at < since or (msg.get("id") and msg["id"] in c["ids"]):
+                        continue
+                    if msg.get("id"):
+                        c["ids"].add(msg["id"])
+                    u = msg.get("usage") or {}
+                    tok = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                                           "cache_creation_input_tokens") if isinstance(u.get(k), int))
+                    row = c["models"].setdefault(model, [0, 0])
+                    row[0] += 1
+                    row[1] += tok
+                c["pos"] += end + 1
+                f.seek(c["pos"])
+    except OSError:
+        pass
+    return c["models"]
+
+
+def agent_files(transcript, sid, since):
+    """The session's subagent transcripts (any depth, Workflow runs included) written to since `since`."""
+    out = []
+    for root, _, names in os.walk(os.path.join(os.path.dirname(transcript), sid, "subagents")):
+        for n in names:
+            p = os.path.join(root, n)
+            try:
+                if n.startswith("agent-") and n.endswith(".jsonl") and os.path.getmtime(p) >= since:
+                    out.append(p)
+            except OSError:
+                continue
+    return out
+
+
+def model_view(marks, now=None):
+    """Which model did the work in the open sessions marked Opus lead (`marks`: {session id: mark}), since each was
+    marked, or None when there are none.
+
+        for each marked session:
+            its own transcript from where it stood at the mark; its subagents' transcripts;
+            each claude -p run it started (the mark's kids) and that run's subagents
+            count every assistant turn written since the mark, once per message id (count_file())
+        sum per model; lines ordered by tokens, most first
+    """
+    if not marks:
+        return None
+    now = time.time() if now is None else now
+    total = {}
+    for sid, m in marks.items():
+        since = float(m["at"])
+        own = m.get("transcript") if m.get("transcript") and os.path.exists(m["transcript"]) else transcript_of(sid)
+        files = []
+        if own:
+            files.append((own, int(m.get("from") or 0) if own == m.get("transcript") else 0))
+            files += [(p, 0) for p in agent_files(own, sid, since)]
+        for kid in m.get("kids") or ():
+            t = transcript_of(kid)
+            if t:
+                files += [(t, 0)] + [(p, 0) for p in agent_files(t, kid, since)]
+        for path, start in files:
+            for model, (turns, tok) in count_file(path, since, start).items():
+                row = total.setdefault(model, [0, 0])
+                row[0] += turns
+                row[1] += tok
+    first = min(float(m["at"]) for m in marks.values())
+    return {"sessions": len(marks), "since": when_text(first, now),
+            "models": [{"id": k, "name": model_name(k), "turns": v[0], "tokens": v[1]}
+                       for k, v in sorted(total.items(), key=lambda kv: -kv[1][1])]}
 
 
 # ---------- the worker ----------
@@ -578,4 +830,6 @@ if __name__ == "__main__":
         except Exception:
             pass  # never block a prompt over a convenience
         sys.exit(0)
+    if sys.argv[1:2] == ["--opus-lead"]:
+        sys.exit(opus_lead(sys.argv[2:]))
     sys.exit(worker(sys.argv[1:]))

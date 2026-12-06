@@ -298,11 +298,12 @@ class Manifest(unittest.TestCase):
     def test_every_source_exists_and_the_installer_uses_it(self):
         for src, dest, kind in U.MANIFEST:
             self.assertTrue(os.path.exists(os.path.join(ROOT, src)), src)
-            self.assertIn(kind, ("early", "panel"))
+            self.assertIn(kind, ("early", "panel", "skill"))
         with open(os.path.join(ROOT, "install.py"), encoding="utf-8") as f:
             src = f.read()
         self.assertIn('put("early")', src)
         self.assertIn('put("panel")', src)
+        self.assertIn('put_skills()', src)
 
     def test_the_uninstaller_removes_what_is_new(self):
         with open(os.path.join(ROOT, "uninstall.py"), encoding="utf-8") as f:

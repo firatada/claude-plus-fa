@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opus lead, for Git Bash: marks or unmarks the Claude Code session it is run from (cp-opus-lead on|off).
+# Part of claude-plus; cp-opus-lead.cmd is the same for cmd and PowerShell.
+exec python "$HOME/.claude/hooks/cp-worker.py" --opus-lead "$@"

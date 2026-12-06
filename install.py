@@ -7,8 +7,11 @@
 #   quote-reply.py   -> ~/.claude/hooks     (UserPromptSubmit: ": answer" or ":1 answer :3 answer" quotes the selections)
 #   drive-pause.py   -> ~/.claude/hooks     (UserPromptSubmit + Stop, and a scheduled task while drive_pause is on:
 #                                            Google Drive runs only while Claude Code is idle; off by default)
-#   cp-worker.py     -> ~/.claude/hooks     (UserPromptSubmit: work on API credit while a session is on extra usage;
-#                                            also the worker command cp-worker, ~/.local/bin/cp-worker(.cmd))
+#   cp-worker.py     -> ~/.claude/hooks     (UserPromptSubmit: work on API credit while a session is on extra usage,
+#                                            and Opus lead's reminder; also the worker command cp-worker and the
+#                                            command cp-opus-lead, ~/.local/bin/cp-worker(.cmd), cp-opus-lead(.cmd))
+#   skills/          -> ~/.claude/skills    (save-context-fa, opus-lead-fa: /save-context-fa and /opus-lead-fa;
+#                                            a copy you changed is kept, ~/.claude/state/skills.json says which is ours)
 #   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
 #                                            characters, with the clean-up order and the memory.md rules; never blocks)
 #   md-children.py   -> ~/.claude/hooks     (PostToolUse on Read: names a .md file's child files, those whose Parent
@@ -37,7 +40,7 @@
 #   Windows Terminal -> the warning before a paste over 5 KiB off in each settings file, once (paste_warning.py,
 #                       installed with copy_on_select.py beside the panel, which offers the switch in its Settings;
 #                       the record in ~/.claude/state/large-paste.json keeps a later reinstall from undoing your choice)
-import ctypes, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
+import ctypes, hashlib, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
@@ -53,6 +56,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ClaudePlusFA agent panel"
 SHORTCUT = "Field Agents.lnk"  # on the user's Desktop
 OLD_SHORTCUTS = ("Agent Panel.lnk",)  # the same icon under the panel's earlier name
+SKILLS_RECORD = os.path.join(CLAUDE_DIR, "state", "skills.json")  # every text claude-plus wrote into a shipped skill
 
 
 def remove_tree(path):
@@ -94,8 +98,58 @@ def put(when):
         print("copied  %s -> %s" % (", ".join(names), folder))
 
 
+def digest(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def put_skills():
+    """The skills behind the commands that come with claude-plus (MANIFEST "skill"), each file into
+    ~/.claude/skills/<name>/. A copy the user changed is kept, as the installer keeps a setting the user chose:
+
+        for each file of each shipped skill:
+            installed = the file there now
+            if it is missing, already the shipped text, or exactly a text claude-plus wrote there before
+               (SKILLS_RECORD keeps every one, so an older release's copy or a rolled-back update still counts as ours):
+                write the shipped text and add it to the record
+            else: keep it (the user's own) and say so
+    """
+    record = {}
+    try:
+        with open(SKILLS_RECORD, encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        pass
+    record = record if isinstance(record, dict) else {}
+    for src, dest, kind in manifest():
+        if kind != "skill":
+            continue
+        name = os.path.basename(dest)
+        for root, _, files in os.walk(os.path.join(HERE, src)):
+            for n in files:
+                rel = os.path.relpath(os.path.join(root, n), os.path.join(HERE, src)).replace("\\", "/")
+                key, new = name + "/" + rel, digest(os.path.join(root, n))
+                to = os.path.join(HOME, *dest.split("/"), *rel.split("/"))
+                have, ours = digest(to), record.get(key) if isinstance(record.get(key), list) else []
+                if have is not None and have != new and have not in ours:
+                    print("kept    your own %s (it differs from the one claude-plus ships)" % to)
+                    continue
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                shutil.copyfile(os.path.join(root, n), to)
+                record[key] = ours + ([new] if new not in ours else [])
+        print("copied  %s -> %s" % (name, os.path.dirname(os.path.join(HOME, *dest.split("/")))))
+    os.makedirs(os.path.dirname(SKILLS_RECORD), exist_ok=True)
+    with open(SKILLS_RECORD + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=1)
+    os.replace(SKILLS_RECORD + ".tmp", SKILLS_RECORD)
+
+
 def copy_files():
     put("early")  # glm.cmd, the hooks, the status line
+    put_skills()  # /save-context-fa, /opus-lead-fa
 
 
 def ensure_on_path():
