@@ -5384,6 +5384,12 @@ class Api:
     def click(self, sid):
         return self._p.click(sid)
 
+    def quiet(self, on):
+        self._p.quiet(bool(on))
+
+    def front(self):
+        self._p.raise_panel()  # a right-click on an open session's card: its menu takes the keyboard (quiet())
+
     def open(self, sid):
         return self._p.open(sid)
 
@@ -6798,6 +6804,19 @@ class Panel:
         else:
             self.toggle()
 
+    def quiet(self, on):
+        """The pointer is on an open session's card (on) or has left it: a press there brings that session's terminal
+        forward, so the panel takes no activation from it (WS_EX_NOACTIVATE). Activated, Windows would raise the
+        panel with the strip and the Reply window it owns over that terminal at the press, and the click would put
+        them back under it a moment later: all three flickered (measured 2026-12-06, tools/card-click-trial.py).
+        Anywhere else on the panel a click activates it as before."""
+        if not self.hwnd:
+            return
+        ex = user32.GetWindowLongW(self.hwnd, -20)  # GWL_EXSTYLE
+        want = ex | 0x08000000 if on else ex & ~0x08000000  # WS_EX_NOACTIVATE
+        if want != ex:
+            user32.SetWindowLongW(self.hwnd, -20, want)
+
     def raise_panel(self):
         user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST, no move or size
         user32.SetWindowPos(self.hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002)  # back to HWND_NOTOPMOST
@@ -7091,7 +7110,7 @@ class Panel:
         the band goes back only once the pointer has left it (hover_back())."""
         if not self.visible or self.dragging or not hwnd or user32.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST
             return
-        if self.hover_holds():
+        if self.hover_holds() or self.beneath(hwnd):  # already right under it: nothing to move
             return
         flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         user32.SetWindowPos(self.hwnd, hwnd, 0, 0, 0, 0, flags)  # hWndInsertAfter: right below that window
@@ -8907,9 +8926,17 @@ class Panel:
         key = json.dumps(state, sort_keys=True)
         if key == self.reply_key:
             return
+        # another session shown (a card clicked, a tab pressed, a terminal followed): its head goes in the same call
+        # as its replies, so the page swaps both in one paint, never the new replies under the old head
+        drawn = next((t["sid"] for t in (self.head_key or {}).get("tabs", []) if t.get("on")), None)
+        head = self.head_state() if self.head_key and drawn != self.reply_sid else None
         self.reply_key = key
         try:
-            h = self.reply.evaluate_js("reply.show(%s)" % key)
+            if head:
+                self.head_key = head
+                h = self.reply.evaluate_js("reply.head(%s), reply.show(%s)" % (json.dumps(head), key))
+            else:
+                h = self.reply.evaluate_js("reply.show(%s)" % key)
             self.reply_h = max(0, int(h or 0)) or self.reply_h
         except Exception:
             pass

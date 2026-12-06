@@ -1513,4 +1513,12 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Checked that the working tests still hold for a `claude -p` run alone: it is in `bg`, so `groupOf()`, `delegated()`, `bg_start()` and the tray's `working()` count it as before; for Codex they count `agents` as before.
 - Tests: `test-outside-agents.py` 20 (Codex only, `claude -p` only, both, none; one run and two; the tooltip words; the card's group and the tray's count in each).
 - Looked at in the hidden test instance at 100 % (`tools/outside-agent-trial.py`, a copy of PING.EXE named codex.exe, then a second): *Waiting on Codex, 2 runs. The session started them and waits for their answers.* Screenshots deleted.
-- Mindmap followed: `tooltip.md` (the tooltip says what the mark means), `design.md` § Before a UI change.
+- Mindmap followed: `design.md` § Before a UI change (the short routine: no other doc read).
+
+## 2026-12-06 A card click no longer makes the panel, the strip and the Reply window flicker
+- Asked: a click on any session card made the panel, the screenshot strip and the Reply window vanish and come back at once.
+- Measured with `tools/card-click-trial.py` in the hidden test instance at 100 %: a cloaked made-up terminal over the work area left of the panel (the strip and the Reply window under it), the foreground simulated (never the real one, no key pressed), every `SetWindowPos`, `ShowWindow`, `SetWindowRgn` and `SetWindowLongPtrW` logged, the band's place against the terminal sampled every 2 ms, `reply.show()`, `reply.head()` and card-list rebuilds counted. A card click made no hide, show, region or page rebuild. The press activated the panel, so Windows raised the panel with the strip and the Reply window over the terminal; the click's `bring_front()` then raised the terminal back over them (10 ms later in the trial; on a real press until the button comes up): the two z-order flips are the flicker.
+- Fix: while the pointer is on an open session's card the panel takes no activation (`WS_EX_NOACTIVATE` through `api().quiet()`); a right-click there activates it (`api().front()`) so the menu and Rename keep the keyboard. `lift()` skips a panel already right under the window. A session switch sends the Reply window's head and replies in one call (one paint). Trial again: no change of the band's place at all on a click, twice.
+- Tests: `test-card-click.py` 7 (new), `test-hover-raise.py` 49, `test-reply.py` 465, `test-tray-front.py` 35, `test-link-front.py` 15.
+- Not seen on the live panel (never the maintainer's windows); the real press on a real Windows Terminal is for the maintainer to try.
+- Mindmap followed: `design.md` § Before a UI change (the short routine: no other doc read).

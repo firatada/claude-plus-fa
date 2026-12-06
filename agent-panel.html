@@ -2809,6 +2809,30 @@ addEventListener("click", e => { if (swallow) { swallow = false; e.stopPropagati
 // A second click on an open session's card minimises the window its first click raised (the panel decides), so the
 // second click of a double click is ignored: a double click counts as one click there, not as raise and minimise.
 let dblAt = 0, firstClick = null;
+// A press on an open session's card brings its terminal forward (agent-panel.pyw focus_session()), so it must not
+// activate the panel first: Windows would raise the panel with the strip and the Reply window over that terminal at
+// the press, and the click would put them back under it a moment later, a flicker of all three (measured
+// 2026-12-06, tools/card-click-trial.py). While the pointer is on such a card the panel takes no activation from a
+// click (api().quiet(): WS_EX_NOACTIVATE); anywhere else it is activated as before (the search box, a menu, a
+// closed card).
+const quietFor = s => !!(s && s.status && !s.starting && (s.here || s.away));
+// a right-click on such a card opens its menu, whose Rename types in the card: the panel is activated then, as the
+// press used to do
+let quietNow = false;
+function quietSet(on) {
+  if (on === quietNow || !window.pywebview) return;
+  quietNow = on;
+  api().quiet(on);
+}
+addEventListener("pointerover", e => {
+  const c = e.target.closest && e.target.closest(".card[data-id]");
+  quietSet(!!c && !c.querySelector("input") && quietFor(find(c.dataset.id)));
+});
+addEventListener("contextmenu", e => {
+  if (quietNow && e.target.closest && e.target.closest(".card[data-id]")) { quietSet(false); api().front(); }
+}, true);
+document.documentElement.addEventListener("pointerleave", () => quietSet(false));
+addEventListener("blur", () => quietSet(false));
 for (const box of [list, $("drop")]) {
 box.addEventListener("click", e => {
   const c = cardOf(e);
