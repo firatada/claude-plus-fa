@@ -1371,6 +1371,14 @@ out.areaKeys = [areaKey("m1", 1, 4), areaRange("m1#1-4"), areaRange("a#b#12-30")
 out.areaMerge = {fresh: areaMerge([], "m1", 2, 3), over: areaMerge(["m1#1-4"], "m1", 3, 3),
   extend: areaMerge(["m1#1-4"], "m1", 4, 6), chain: areaMerge(["m1#5-6", "m1#1-2", "m1#8-9"], "m1", 2, 5),
   apart: areaMerge(["m1#1-2", "m2#3-4"], "m1", 3, 4), ownPara: areaMerge(["m1#3"], "m1", 3, 5)};
+// a block or row pinned from its own box (asked 2026-12-06): its id, and a drag over it taking its pin in
+out.partOf = [partOf("m1#3"), partOf("m1#2-5"), partOf("m1#4.2"), partOf("m1#4.2-3"), partOf("m1"), partOf("m1#whole")];
+out.ownPart = ["m1#3", "m1#4.2", "m1#2-5", "m1#4.2-3", "m1", "m1#whole"].map(ownPart);
+out.ownScope = [ownScope("m1#3", false), ownScope("m1#3", true), ownScope("m1#4.2", true), ownScope("m1#4.2", false), ownScope("m1#2-5", false)];
+const OWN = new Set(["m1#3", "m1#4.2"]), OP = k => areaRange(k) || (OWN.has(k) ? ownScope(k, false) : null);
+const OR = k => rowScope(k) || (OWN.has(k) ? ownScope(k, true) : null);
+out.ownMerge = {block: areaMerge(["m1#3", "m1#5-6"], "m1", 2, 5, OP), alone: areaMerge(["m1#3"], "m1", 3, 3, OP),
+  row: areaMerge(["m1#4.2"], "m1#4", 1, 3, OR, rowKey)};
 // Send to Session's list: an area's answer stands after its blocks, after the last block's own answer
 out.areaSend = sendList({"m1#1-4": {text: "Onaylıyorum"}, "m1#4": {text: "only this"}, "m1#0": {text: "intro"}},
   {"m1#0": "Intro.", "m1#4": "3. c", "m1#1-4": "## H\n\n1. a\n2. b\n3. c"}, ["m1#0", "m1#1", "m1#2", "m1#3", "m1#4", "m1#1-4", "m1#5"],
@@ -2228,6 +2236,18 @@ class AreaRules(unittest.TestCase):
         self.assertEqual((m["chain"]["key"], m["chain"]["from"]), ("m1#1-6", ["m1#1-2", "m1#5-6"]))
         self.assertEqual(m["apart"]["key"], "m1#3-4")  # another reply's area is never taken in
         self.assertEqual(m["ownPara"]["from"], [])  # a paragraph's own answer is never taken into an area
+
+    def test_a_block_or_row_pinned_from_its_own_box(self):
+        self.assertEqual(self.md["partOf"], [{"rid": "m1", "a": 3, "b": 3, "one": True}, {"rid": "m1", "a": 2, "b": 5, "one": False},
+                                             {"rid": "m1", "n": 4, "a": 2, "b": 2, "many": False},
+                                             {"rid": "m1", "n": 4, "a": 2, "b": 3, "many": True}, None, None])
+        self.assertEqual(self.md["ownPart"], [True, True, False, False, False, False])
+        self.assertEqual(self.md["ownScope"], [{"rid": "m1", "a": 3, "b": 3}, None, {"rid": "m1#4", "a": 2, "b": 2}, None, None])
+        m = self.md["ownMerge"]
+        # a drag over a pinned block takes its pin into the grown area (and the areas the run then touches)
+        self.assertEqual((m["block"]["key"], m["block"]["from"]), ("m1#2-6", ["m1#3", "m1#5-6"]))
+        self.assertEqual((m["alone"]["key"], m["alone"]["from"]), ("m1#3-3", ["m1#3"]))  # areaSync() keeps it the block's own
+        self.assertEqual((m["row"]["key"], m["row"]["from"]), ("m1#4.1-3", ["m1#4.2"]))
 
     def test_an_area_answer_goes_after_its_last_blocks_own_answer(self):
         self.assertEqual(self.md["areaSend"], [["m1#0", 0], ["m1#4", 6], ["m1#1-4", 6]])
@@ -3184,6 +3204,14 @@ class AreaPins(unittest.TestCase):
         self.assertEqual(sorted(ar.stale(A, None, {"m2"}, gone="m1#1-4")), ["m1#1-4", "m1#2", "m1#2-3"])
         self.assertEqual(ar.area_of("msg_01#2-5"), ("msg_01", 2, 5))
         self.assertIsNone(ar.area_of("msg_01"))
+        # one block or row pinned from its own box (asked 2026-12-06): a part of itself, holding its own answer
+        self.assertEqual(ar.area_of("msg_01#3"), ("msg_01", 3, 3))
+        self.assertEqual(ar.area_of("msg_01#4.2"), ("msg_01", 4, 2, 2))
+        self.assertIsNone(ar.area_of("msg_01#whole"))
+        B = {"m1#3": {"at": 1}, "m1#4": {"at": 1}, "m1#2-3": {"at": 1}, "m1#3.1": {"at": 1}, "m1#whole": {"at": 1}}
+        self.assertEqual(sorted(ar.stale(B, 5, ar.shown_ids([{"id": "m2"}], [{"id": "m1#3"}]))), ["m1#2-3", "m1#4", "m1#whole"])
+        self.assertEqual(sorted(ar.stale(B, None, {"m2"}, gone="m1#3")), ["m1#3", "m1#3.1"])  # unpinned: its answer goes
+        self.assertEqual(ar.stale({"m1#4.2": {"at": 1}, "m1#4.3": {"at": 1}}, 5, {"m1#4.2"}), ["m1#4.3"])
 
     def test_a_new_prompt_and_a_restart_keep_its_answer(self):
         pins_file = os.path.join(self.dir, "sub", "reply-pins.json")
@@ -5398,7 +5426,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.after = {value: t.value, focus: document.activeElement === t, caret: [t.selectionStart, t.selectionEnd],
     chips: shown(row.querySelector(".quick")), boxes: document.querySelectorAll("#replies .ansrow").length,
     draft: (T.drafts || []).slice(-1)[0], count: document.getElementById("count").textContent,
-    pad: parseFloat(getComputedStyle(t).paddingRight)};
+    pad: parseFloat(getComputedStyle(t).paddingRight), pin: t.parentElement.querySelector(".apin").offsetWidth};
   // emptied again: the chips come back
   t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true}));
   o.back = shown(row.querySelector(".quick"));
@@ -5445,7 +5473,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(30);
   press(document.querySelector('#replies .para[data-key="m1#0"]'));
   await later(30);
-  o.none = [document.activeElement.closest(".ansrow").querySelectorAll(".quick button").length, getComputedStyle(document.activeElement).paddingRight];
+  o.none = [document.activeElement.closest(".ansrow").querySelectorAll(".quick button").length, parseFloat(getComputedStyle(document.activeElement).paddingRight) - document.activeElement.parentElement.querySelector(".apin").offsetWidth];
   document.activeElement.blur();
   // the four defaults: beside the placeholder in a wide box; on a row of their own under it, wrapping, in a narrow one
   const DEF = [{label: "Agreed", text: "Agreed.", tip: "Approves what the reply proposed."},
@@ -5511,7 +5539,7 @@ class QuickPage(unittest.TestCase):
         self.assertEqual(a["boxes"], 1)  # no other box opened, this one not closed
         self.assertEqual(a["draft"], ["s1", "m1#0", "Intro paragraph.", "Onaylıyorum"])  # saved as typing is
         self.assertEqual(a["count"], "1 answer")
-        self.assertEqual(a["pad"], 10)
+        self.assertEqual(a["pad"], a["pin"] + 16)  # the box's Pin stays while it holds text: its padding clears it
         self.assertTrue(self.o["back"])  # emptied: back
 
     def test_tab_never_lands_on_a_chip(self):
@@ -5532,7 +5560,7 @@ class QuickPage(unittest.TestCase):
         self.assertEqual((a["key"][1], a["key"][3]), ("m1#1-2", long))
 
     def test_an_empty_list_shows_no_chip(self):
-        self.assertEqual(self.o["none"], [0, "10px"])
+        self.assertEqual(self.o["none"], [0, 16])  # the box's usual padding, plus its Pin's room (quickFit(): pin + 4 + 12)
 
     def test_the_four_defaults_on_one_row_beside_the_placeholder_when_wide(self):
         w = self.o["wide"]
@@ -7040,6 +7068,10 @@ class TableRowsText(unittest.TestCase):
         clip = "| # | Topic |\n|---|---|\n| **9** | a |\n| 10 \"x\" | b |"
         self.assertEqual(ar.area_label(clip), "Rows \"9\" to \"10 'x'\" of the table")
         self.assertEqual(ar.area_label("| a | b |\nplain"), "a b")  # no dash row: a line as before
+        one = "| # | Topic |\n|---|---|\n| **9** | a |"
+        self.assertEqual(ar.area_label(one, "m1#2.3"), 'Row "9" of the table')  # one row pinned from its box
+        self.assertEqual(ar.area_label(clip, "m1#2.1-2"), "Rows \"9\" to \"10 'x'\" of the table")
+        self.assertEqual(ar.area_label(clip, "m1#2"), "# Topic")  # a table pinned whole: its words, not rows
 
     def test_a_pinned_rows_part_keeps_its_markdown_across_a_restart(self):
         with tempfile.TemporaryDirectory(prefix="claude-plus-test-") as d:

@@ -8973,8 +8973,9 @@ class Panel:
 
     def pins_of(self, sid):
         """The session's pinned replies for its chips, in the order they were pinned: id, the chip's words, the
-        reply's time (with the day when it is not today) and its text; a pinned area also "area" true, its chip's
-        words its first line (area_label()); a pin the user named also "name"."""
+        reply's time (with the day when it is not today) and its text; a pinned part (an area, rows, or one block
+        or row pinned from its own box) also "area" true, its chip's words its first line (area_label()); a pin the
+        user named also "name"."""
         mod, out = self.reply_mod, []
         today = time.strftime("%Y-%m-%d")
         for p in (self.pinned.get(sid) if self.pinned else []):
@@ -8984,7 +8985,7 @@ class Panel:
                 lt = time.localtime(at)
                 when = time.strftime("%H:%M" if time.strftime("%Y-%m-%d", lt) == today else "%d %b %H:%M", lt)
             if "area" in p:
-                q = {"id": p["id"], "label": mod.area_label(p["area"]), "when": when, "text": p["text"], "area": True}
+                q = {"id": p["id"], "label": mod.area_label(p["area"], p["id"]), "when": when, "text": p["text"], "area": True}
             else:
                 q = {"id": p["id"], "label": mod.pin_label(p["text"]), "when": when, "text": p["text"]}
             if p.get("name"):
@@ -9006,8 +9007,8 @@ class Panel:
     def reply_pin(self, sid, rid, text, mode, area="", old=""):
         """Pin, unpin, or unpin the oldest and pin (the page's answer to the limit); "move": a pinned area (old) grown
         into rid. A reply is pinned with its text and time as the transcript has them (the page's copy when the
-        transcript no longer holds it); a framed area (rid "<message id>#<a>-<b>", area its markdown) with its whole
-        reply's. Returns the session's pins; "full" with the oldest one's words when PIN_MAX are pinned already."""
+        transcript no longer holds it); a part (rid "<message id>#<a>-<b>", or one block's own "<message id>#<n>",
+        rows' or one row's; area its markdown) with its whole reply's. Returns the session's pins; "full" with the oldest one's words when PIN_MAX are pinned already."""
         if not self.pinned:
             return err("Pins are not available (the reply rules did not load).")
         x = next((x for x in self.tabs if x["s"]["id"] == sid), None)

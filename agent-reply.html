@@ -55,6 +55,8 @@
      A framed part pinned (2026-12-04): an area's answer box carries Pin at its right end, beside the quick answers;
      its chip names the area's first line and its reply's time, and shows the area's blocks alone, framed, with its
      box. It counts among the 8, stays framed wherever its reply shows, and a drag that takes it in moves the pin.
+     A block pinned from its own box (2026-12-06): every block's answer box carries the same Pin; the pin keeps the
+     block and its answer as typed, its box stays open wherever the block shows, its chip shows the block alone.
      The area (2026-11-25): a drag that starts anywhere in the replies, on text too, draws a rectangle (past the top or
      bottom edge the replies scroll); every block it touches is tinted whole while it is drawn. Let go, the rectangle
      and the tint go at once (no frame inside a frame), and those blocks go on the clipboard as Claude wrote them, with
@@ -382,11 +384,12 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .quick button:active { transform: scale(.97); }
 .quick:empty, .ans:not(.blank) ~ .quick, .ans.listening ~ .quick, .ans.ghosted ~ .quick { display: none; }
 .ans.blank:not(.listening):not(.ghosted) { padding-right: var(--qw, 10px); }
-/* a framed part's Pin (a reply's Pin, the same control): at the box's right end, the quick answers left of it; it
-   stays while the box holds text, so the box's right padding (--pw, quickFit()) keeps clear of it then too */
-.ansrow.area .apin { position: absolute; top: 7px; right: 6px; margin: 0; }
-.ansrow.area:not(.qbelow) .quick { right: var(--qr, 6px); }
-.ansrow.area .ans { padding-right: var(--pw, 10px); }
+/* a framed part's Pin, and a block's own box's (a reply's Pin, the same control): at the box's right end, the quick
+   answers left of it; it stays while the box holds text, so the box's right padding (--pw, quickFit()) keeps clear
+   of it then too */
+.ansrow .apin { position: absolute; top: 7px; right: 6px; margin: 0; }
+.ansrow:has(> .apin):not(.qbelow) .quick { right: var(--qr, 6px); }
+.ansrow:has(> .apin) .ans { padding-right: var(--pw, 10px); }
 /* a picture or file in an answer (pasted, Alt+V, dropped): a chip in the line where it went in, a tiny thumbnail or a
    file glyph and its number (data-label, the number it is sent with; labelChips()); deleted like one character.
    A click opens it as a file link in a reply opens; its tooltip is its path */
@@ -740,8 +743,11 @@ function histTip(when, words) {
   const w = String(words || "").replace(/\s+/g, " ").trim();
   return (when ? when + "\n" : "") + (w.length > HIST_TIP_WORDS ? w.slice(0, HIST_TIP_WORDS - 1).trimEnd() + "…" : w);
 }
+function kindWord(kind) {  // what the screen calls a block: in its hint, its box's Pin and its pin's chip
+  return kind === "table" ? "table" : kind === "row" ? "row" : kind === "li" ? "item" : kind === "code" ? "code block" : "paragraph";
+}
 function paraTip(kind) {  // the hint of a block whose box is shut (an open box's block has none)
-  return `Click to answer this ${kind === "table" ? "table" : kind === "row" ? "row" : kind === "li" ? "item" : kind === "code" ? "code block" : "paragraph"}`;
+  return `Click to answer this ${kindWord(kind)}`;
 }
 // A table row's own key "<message id>#<table>.<row>", or rows a to b of it answered as a whole (an area of rows)
 // "<message id>#<table>.<a>-<b>"; rows count from 1. {rid, n, a, b, many} or null (pure, node-tested)
@@ -750,6 +756,25 @@ function rowRange(key) {
   return m ? {rid: m[1], n: +m[2], a: +m[3], b: m[4] ? +m[4] : +m[3], many: !!m[4]} : null;
 }
 function rowKey(scope, a, b) { return `${scope}.${a}-${b}`; }  // scope "<message id>#<table>"
+// A pinned part's id (pure, node-tested): an area "<id>#<a>-<b>" or one block pinned from its own box "<id>#<n>" as
+// {rid, a, b} (one: true for the block); rows "<id>#<table>.<a>-<b>" or one row "<id>#<table>.<row>" as rowRange()
+// gives them; null for a reply's own id. own(): one block or one row, pinned from its own answer box (asked
+// 2026-12-06), whose box, not a frame, shows the pin.
+function partOf(id) {
+  const w = rowRange(id);
+  if (w) return w;
+  const m = /^(.*)#(\d+)(?:-(\d+))?$/.exec(String(id || ""));
+  return m ? {rid: m[1], a: +m[2], b: m[3] ? +m[3] : +m[2], one: !m[3]} : null;
+}
+function ownPart(id) { const g = partOf(id); return !!g && (g.one || g.n !== undefined && !g.many); }
+// such a pin as areaMerge() reads a scope's areas (pure): a block among blocks {rid, a, b}, a row among its table's rows
+// {rid: "<id>#<table>", a, b} (rows: true); null when it is not of that kind
+function ownScope(id, rows) {
+  const g = ownPart(id) && partOf(id);
+  if (!g) return null;
+  if (rows) return g.n !== undefined ? {rid: g.rid + "#" + g.n, a: g.a, b: g.b} : null;
+  return g.one ? {rid: g.rid, a: g.a, b: g.b} : null;
+}
 // rows areas as areaMerge() reads them: the table ("<message id>#<table>") in place of the reply
 function rowScope(key) { const g = rowRange(key); return g && g.many ? {rid: g.rid + "#" + g.n, a: g.a, b: g.b} : null; }
 // Elements in the order their answers stand when sent: reading order, but a table after its rows (its own answer,
@@ -1256,14 +1281,16 @@ function draw() {
   areaClear();
   $("empty").hidden = !!reps.length;
   $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
-  for (const key of new Set([...opened, ...Object.keys(answers)])) {
+  // a block or row pinned from its own box: that box open wherever the block shows, with or without an answer
+  const own = (S.pins || []).filter(p => p.area && ownPart(p.id)).map(p => p.id);
+  for (const key of new Set([...opened, ...Object.keys(answers), ...own])) {
     const p = list.querySelector(`.para[data-key="${CSS.escape(key)}"]`);
     if (p) openBox(p, answers[key] ? answers[key].text : undefined, false);
   }
   // the areas answered as a whole: framed, their box open with the answer (one in a reply not shown waits)
   for (const key of Object.keys(answers)) if (areaRange(key)) openAreaBox(key, answers[key].text, false);
   for (const key of Object.keys(answers)) if (rowScope(key)) openRowArea(key, answers[key].text, false);  // rows answered as a whole
-  for (const p of S.pins || []) if (p.area && !answers[p.id]) (rowRange(p.id) ? openRowArea : openAreaBox)(p.id, undefined, false);  // pinned: framed, its box open
+  for (const p of S.pins || []) if (p.area && !answers[p.id] && !ownPart(p.id)) (rowRange(p.id) ? openRowArea : openAreaBox)(p.id, undefined, false);  // pinned: framed, its box open
   wholeSync(reps);
   labelChips();
   mark();
@@ -1511,7 +1538,8 @@ function openBox(p, text, animate, files) {
     row = document.createElement("div");
     row.className = "ansrow" + (animate ? " new" : "");
     row.dataset.for = p.dataset.key;
-    row.innerHTML = boxHtml(`Your answer to this ${p.tagName === "TR" ? "row" : "paragraph"}. Hold Space to speak it.`);
+    // its Pin as an area's (asked 2026-12-06): pins the block, its answer kept with it while the pin stays
+    row.innerHTML = boxHtml(`Your answer to this ${p.tagName === "TR" ? "row" : "paragraph"}. Hold Space to speak it.`) + areaPinHtml(p.dataset.key, paraWord(p));
     boxify(row.firstChild);
     if (p.tagName === "TR") {
       const b = boxTr(p, row);
@@ -1532,6 +1560,7 @@ function closeBox(row) {  // only an empty box closes (no text, no picture or fi
   if (!row || row.id === "whole" || boxFilled(row)) return;
   aopened.delete(row.dataset.for);
   if (row.classList.contains("area")) { if (!pinnedArea(row.dataset.for)) unframe(row); return; }  // a pinned part stays framed
+  if (pinnedArea(row.dataset.for)) return;  // a block pinned from its box: the box stays, holding its Pin
   const p = paraOf(row);
   opened.delete(row.dataset.for);
   (row.closest(".boxtr") || row).remove();
@@ -2646,35 +2675,53 @@ document.addEventListener("click", e => {
       moved: dragged(e), selected});
     tipHide();
     if (act === "open") openBox(p, undefined, true).focus();
-    else if (act === "close") closeBox(box);
-    else if (act === "focus") box.firstChild.focus();
+    else if (act === "close" && !pinnedArea(box.dataset.for)) closeBox(box);
+    else if (act === "focus" || act === "close") box.firstChild.focus();  // a pinned block's box stays: the click focuses it
     return;
   }
 });
 
 // ---------- pins ----------
 function shownReplies() {  // a pin's reply when its chip is chosen, else the replies since the last prompt
-  const p = view && (S.pins || []).find(p => p.id === view), g = p && p.area && areaRange(p.id), w = p && p.area && rowScope(p.id) && rowRange(p.id);
-  if (g) return [{id: g.rid, when: p.when, text: p.text, area: {a: g.a, b: g.b}}];  // a framed part: its blocks alone
-  // rows framed as a whole: their table alone, its header row and those rows (as the rows' copy builds them)
-  if (w) return [{id: w.rid, when: p.when, text: p.text, area: {a: w.n, b: w.n, rows: {a: w.a, b: w.b}}}];
+  const p = view && (S.pins || []).find(p => p.id === view), g = p && p.area && partOf(p.id);
+  // rows framed as a whole, or one row pinned from its box: their table alone, its header row and those rows (as the
+  // rows' copy builds them)
+  if (g && g.n !== undefined) return [{id: g.rid, when: p.when, text: p.text, area: {a: g.n, b: g.n, rows: {a: g.a, b: g.b}}}];
+  if (g) return [{id: g.rid, when: p.when, text: p.text, area: {a: g.a, b: g.b}}];  // a framed part, or one block: its blocks alone
   if (p) return [{id: p.id, when: p.when, text: p.text}];
   return xview && older && older.id === xview ? older.replies : (S.replies || []);  // a history row's exchange
 }
-// the reply a pin's id names: a framed part's ("<id>#<a>-<b>") or rows' ("<id>#<table>.<a>-<b>") own reply, else the id
-function pinRid(id) { const g = areaRange(id) || rowScope(id) && rowRange(id); return g ? g.rid : id; }
+// the reply a pin's id names: a part's (partOf()) own reply, else the id
+function pinRid(id) { const g = partOf(id); return g ? g.rid : id; }
 function pinnedArea(key) { return !!S && (S.pins || []).some(p => p.area && p.id === key); }
-function areaPinHtml(key) {
-  const on = pinnedArea(key);
-  return `<button type="button" class="rpin apin${on ? " on" : ""}" tabindex="-1" aria-pressed="${on}" aria-label="Pin the framed part" data-tip="${areaPinTip(on)}">Pin</button>`;
+// what the screen calls a block, from its element (kindWord()): its box's Pin and its tooltip say it
+function paraWord(p) {
+  const c = p.classList;
+  return p.tagName === "TR" ? "row" : kindWord(c.contains("table") ? "table" : c.contains("code") ? "code" : c.contains("li") ? "li" : "");
 }
-function areaPinTip(on) { return on ? "Unpins the framed part: its chip under the tabs goes" : "Keeps the framed part as a chip under the tabs, after newer prompts and restarts"; }
-function areaPinsSync() {  // the framed parts' Pin follows the pins at once, also while a box holds the page
+// a pin's chip names what it keeps: a block or row pinned from its own box by its kind (blocks() of the pin's reply)
+function pinWord(p) {
+  const g = p.area && ownPart(p.id) && partOf(p.id);
+  if (!g) return "";
+  if (g.n !== undefined) return "row";
+  const b = blocks(p.text)[g.a];
+  return kindWord(b ? b.kind : "");
+}
+// Pin in an answer box: an area's (word empty: "the framed part") or a block's own box (word: what it is, paraWord())
+function areaPinHtml(key, word) {
+  const on = pinnedArea(key);
+  return `<button type="button" class="rpin apin${on ? " on" : ""}" tabindex="-1" aria-pressed="${on}" aria-label="${word ? "Pin this " + word : "Pin the framed part"}"${word ? ` data-word="${word}"` : ""} data-tip="${areaPinTip(on, word)}">Pin</button>`;
+}
+function areaPinTip(on, word) {
+  if (word) return on ? `Unpins this ${word}: its chip under the tabs goes` : `Keeps this ${word} and its answer as a chip under the tabs, after newer prompts and restarts`;
+  return on ? "Unpins the framed part: its chip under the tabs goes" : "Keeps the framed part as a chip under the tabs, after newer prompts and restarts";
+}
+function areaPinsSync() {  // the boxes' Pin follows the pins at once, also while a box holds the page
   for (const b of document.querySelectorAll("#replies .apin")) {
     const on = pinnedArea(b.closest(".ansrow").dataset.for);
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on);
-    b.dataset.tip = areaPinTip(on);
+    b.dataset.tip = areaPinTip(on, b.dataset.word);
   }
 }
 // A pin's own name (asked 2026-12-06): a double click on a pin's chip (never Latest) turns its words into a field
@@ -2737,16 +2784,17 @@ function drawChips() {
     // a pin's chip: its pin, its name or else its time, and its x, so a row of them fits (asked 2026-12-06); its
     // words are in its tooltip, under the name in full (tooltip.md: a cut-off label shows in full)
     pins.map(p => {
-      const on = view === p.id, first = p.text.trim().split("\n")[0], name = p.name || "";
+      const on = view === p.id, first = p.text.trim().split("\n")[0], name = p.name || "", kw = pinWord(p);
       const words = p.area ? p.label : (first.length > 120 ? first.slice(0, 120) + "…" : first);
       const of = name && p.when ? " of " + p.when : "";
-      const tip = (name ? name + "\n" : "") + (p.area ? `Shows this pinned part${of} alone, in its frame: ` : `Shows this pinned reply${of}: `) +
-        words + "\nDouble-click to rename it.";
+      // a block or row pinned from its own box is named by its kind ("item", "row"), shown alone with its answer
+      const what = kw ? `Shows this pinned ${kw}${of} alone, with its answer: ` : p.area ? `Shows this pinned part${of} alone, in its frame: ` : `Shows this pinned reply${of}: `;
+      const tip = (name ? name + "\n" : "") + what + words + "\nDouble-click to rename it.";
       const cls = `chip${on ? " on" : ""}${p.area ? " area" : ""}${name ? " named" : ""}`;
       if (ren && ren.id === p.id)
         return `<span class="${cls} editing"><span class="ren">${PIN}<input type="text" maxlength="${PIN_NAME_MAX}" spellcheck="false" autocomplete="off" aria-label="Name of this pin" placeholder="${esc(p.when || "")}" value="${esc(name)}" data-tip="Enter keeps the name, Esc cancels. Left empty, the chip shows its time."><button type="button" class="clr" tabindex="-1" aria-label="Clear the name" data-tip="Clears the name"${name ? "" : " hidden"}>${X}</button></span></span>`;
       const label = name || p.when;
-      return `<span class="${cls}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((name ? name + ", " : "") + (p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${label ? `<span class="w">${esc(label)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(name || p.label)}" data-tip="${p.area ? "Unpins this part. Its chip and the text kept with it go" : "Unpins this reply. Its chip and the text kept with it go"}">${X}</button></span>`;
+      return `<span class="${cls}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((name ? name + ", " : "") + (kw ? "Pinned " + kw : p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${label ? `<span class="w">${esc(label)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(name || p.label)}" data-tip="Unpins this ${kw || (p.area ? "part" : "reply")}. Its chip and the text kept with it go">${X}</button></span>`;
     }).join("");
   if (ren) { ren.input = $("chips").querySelector(".ren input"); if (ren.input) renameWire(ren.input); else ren = null; }
 }
@@ -3356,15 +3404,20 @@ function areaSync(bs, rw) {
   if (!bs.length || !S || new Set(bs.map(b => b.r)).size > 1) return null;
   $("replies").querySelectorAll(".ansrow.area").forEach(closeBox);  // only an empty one closes
   const rid = bs[0].el.closest(".reply").dataset.id, ns = rw ? [rw.a, rw.b] : bs.map(b => b.n);
-  const parse = rw ? rowScope : areaRange, scope = rw ? rid + "#" + rw.n : rid;
+  const area = rw ? rowScope : areaRange, scope = rw ? rid + "#" + rw.n : rid;
+  // a block (or, among rows, a row) pinned from its own box counts here as an area of itself, so a drag over it takes
+  // its pin into the grown area; its own answer stays its own (never joined into the area's, never dropped)
+  const own = new Set((S.pins || []).filter(p => p.area && ownPart(p.id)).map(p => p.id));
+  const parse = k => area(k) || (own.has(k) ? ownScope(k, rw) : null);
   const pins = (S.pins || []).filter(p => p.area).map(p => p.id);  // areaMerge() reads only those of this scope
-  const done = [...new Set(Object.keys(answers).filter(k => parse(k) && filled(answers[k])).concat(pins))];  // a pinned part is kept as an answered one
+  const done = [...new Set(Object.keys(answers).filter(k => area(k) && filled(answers[k])).concat(pins))];  // a pinned part is kept as an answered one
   const m = areaMerge(done, scope, Math.min(...ns), Math.max(...ns), parse, rw ? rowKey : areaKey);
-  const text = m.from.map(k => answers[k] ? String(answers[k].text || "").trim() : "").filter(Boolean).join("\n\n");
+  const areas = m.from.filter(k => area(k));
+  const text = areas.map(k => answers[k] ? String(answers[k].text || "").trim() : "").filter(Boolean).join("\n\n");
   const first = rw ? rw.rows[0] : bs[0].el;
-  const lone = m.a === m.b && !text && !m.from.length && first.classList.contains("para") ? first : null;
+  const lone = m.a === m.b && !text && !areas.length && first.classList.contains("para") ? first : null;
   const key = lone ? lone.dataset.key : m.key;
-  for (const k of m.from) if (k !== key) dropArea(k);  // taken in
+  for (const k of areas) if (k !== key) dropArea(k);  // taken in
   let t;
   if (lone) {
     if (!ownRow(lone)) aopened.add(key);
@@ -3381,7 +3434,9 @@ function areaSync(bs, rw) {
   for (const p of S.pins || []) if (p.area && p.id !== key && m.from.includes(p.id)) {  // the pin follows the grown area
     pinDo("move", key, p.id);  // after openAreaBox(): its markdown (sources) names the chip
     if (view === p.id) view = key;
+    const old = p.id;
     p.id = key;  // at once, so nothing draws the old frame again before the panel answers
+    if (own.has(old)) closeBox($("replies").querySelector(`.ansrow:not(.area)[data-for="${CSS.escape(old)}"]`));  // its box, now unpinned, closes when empty
   }
   count();
   t.focus();

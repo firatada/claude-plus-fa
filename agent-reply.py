@@ -64,6 +64,7 @@ ROWS_LEAD = 'My answer to the %d rows from "%s" to "%s" of the table, as a whole
 ROW_KEY = re.compile(r"\d+\.\d+(-\d+)?")
 NAME_CUT = 60          # characters of the first line named in ANSWER and AREA
 ROWS_LABEL = 'Rows "%s" to "%s" of the table'  # framed rows' chip words (area_label())
+ROW_LABEL = 'Row "%s" of the table'  # one row pinned from its box
 TABLE_SEP = re.compile(r"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$")  # a table's dash row, as the page's SEP reads it
 FENCE = re.compile(r"(`{3,}|~{3,})")  # a code fence (a stripped line), as the page's blocks() opens a code block
 
@@ -575,20 +576,22 @@ def shown_ids(replies, pins):
     return {r["id"] for r in replies or []} | {p["id"] for p in pins or []}
 
 
-AREA_ID = re.compile(r"^(.*)#(\d+)-(\d+)$")
+AREA_ID = re.compile(r"^(.*)#(\d+)(?:-(\d+))?$")
 
 
-ROWS_ID = re.compile(r"^(.*)#(\d+)\.(\d+)-(\d+)$")
+ROWS_ID = re.compile(r"^(.*)#(\d+)\.(\d+)(?:-(\d+))?$")
 
 
 def area_of(pid):
-    """A pinned part's id: an area of blocks ("<message id>#<a>-<b>") as (message id, a, b); rows of a table framed as
-    a whole ("<message id>#<table>.<a>-<b>") as (message id, table, a, b); None for a reply's own id."""
+    """A pinned part's id: an area of blocks ("<message id>#<a>-<b>"), or one block pinned from its own answer box
+    ("<message id>#<n>", asked 2026-12-06), as (message id, a, b); rows of a table framed as a whole ("<message
+    id>#<table>.<a>-<b>"), or one row pinned from its box ("<message id>#<table>.<row>"), as (message id, table, a, b);
+    None for a reply's own id."""
     m = AREA_ID.match(str(pid or ""))
     if m:
-        return (m.group(1), int(m.group(2)), int(m.group(3)))
+        return (m.group(1), int(m.group(2)), int(m.group(3) or m.group(2)))
     m = ROWS_ID.match(str(pid or ""))
-    return (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))) if m else None
+    return (m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4) or m.group(3))) if m else None
 
 
 def inside(key, area):
@@ -758,14 +761,17 @@ def pin_label(text, words=5, cap=32):
     return "Reply"
 
 
-def area_label(passage):
+def area_label(passage, pid=None):
     """A pinned area's chip: the area's first line, named as ANSWER names a block (lead()): the first non-blank line
     (a code block's first line of code), cut at NAME_CUT with "…", its double quotes single; markdown's marks left
     out, as a chip shows text, not its source. Framed rows (the table's header and separator lines, then the rows, as
-    their copy builds them) are named by their first and last row's first cell (ROWS_LABEL)."""
+    their copy builds them; pid, when given, a rows id) are named by their first and last row's first cell
+    (ROWS_LABEL), one row by its first cell (ROW_LABEL); a block or area that is or starts with a table, by its words."""
     lines = [l.strip() for l in (passage or "").split("\n") if l.strip()]
     first = lines[0] if lines else ""
-    if len(lines) >= 4 and "|" in first and TABLE_SEP.match(lines[1]):
+    if (pid is None or ROWS_ID.match(str(pid))) and len(lines) >= 3 and "|" in first and TABLE_SEP.match(lines[1]):
+        if len(lines) == 3:
+            return ROW_LABEL % (first_cell(lines[2]) or "…")
         return ROWS_LABEL % (first_cell(lines[2]) or "…", first_cell(lines[-1]) or "…")
     fence = FENCE.match(first)
     if fence and len(lines) > 1 and not lines[1].startswith(fence.group(1)):
