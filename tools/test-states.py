@@ -1,14 +1,15 @@
-# The selected, active and focused look, one hard-edged set for every page (asked 2026-12-06: a blurred blue glow round
-# the selected chip read as ink bled past its edge):
+# The selected, active and focused look, one light set for every page (asked 2026-12-06: a heavy accent line round a
+# selected chip read as a ballpoint pen line):
 #   - every page (agent-panel.html, agent-reply.html, agent-shots.html, agent-alert.html, glm-fallback.py) carries the
 #     same states block, word for word, between "/* states {" and "/* } states */": the tokens and the focus ring;
-#   - no page draws a blurred or see-through ring in the accent or red round a control: no box-shadow with a blur
-#     radius in --blue or --red, no rgba accent in a box-shadow, outline or border; the old --ring and --glow tokens are
-#     gone (elevation shadows, which are neutral navy, stay);
-#   - in the real Reply window page in headless Edge, the shown tab, chip and History row and the answer box being
-#     typed in have the accent edge as an outline over their own edge (offset minus its width, so nothing moves), no
-#     box-shadow, and the tint; whole screen pixels, 2 of them at a page scale of 1 (the 2 px token) and at 1.5 (its
-#     1.5 px rounded down to 2 pixels, 1.333 px); nothing moves when one is selected.
+#   - --sel-line, the selected edge, is lighter than the accent and still 3:1 or more on the tint, on white and on the
+#     #f9f9f9 page;
+#   - no page stacks an outline on a selected edge (no outline in --sel-line) and none draws a blurred or see-through
+#     ring in the accent or red round a control; the old --sel-w, --frame-line, --ring and --glow tokens are gone;
+#   - in the real Reply window page in headless Edge, at a page scale of 1 and 1.5: the shown tab, chip and History
+#     row have their own 1 px border in --sel-line, no outline, no box-shadow, and the tint; the chip's and the row's
+#     words are semibold; the box being typed in has the 1 px --sel-line edge on its border, no outline; nothing moves
+#     when a tab, chip or row is selected or the box is focused.
 # Run: python -I tools/test-states.py
 import html
 import json
@@ -38,6 +39,17 @@ def css_of(text):
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
 
+def luminance(hexc):
+    c = [int(hexc[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def contrast(x, y):
+    a, b = sorted((luminance(x), luminance(y)))
+    return (b + 0.05) / (a + 0.05)
+
+
 class Block(unittest.TestCase):
     def test_every_page_carries_the_same_states_block(self):
         blocks = {p: BLOCK.findall(read(p)) for p in PAGES}
@@ -46,11 +58,30 @@ class Block(unittest.TestCase):
         first = blocks[PAGES[0]][0]
         for p in PAGES[1:]:
             self.assertEqual(blocks[p][0], first, p)
-        for token in ("--sel-line", "--sel-w", "--sel-bg", "--hover-bg", "--focus-line", "--focus-w", "--focus-gap", "--frame-line"):
+        for token in ("--sel-line", "--sel-bg", "--hover-bg", "--focus-line", "--focus-w", "--focus-gap"):
             self.assertIn(token + ":", first)
+        for token in ("--sel-w", "--frame-line"):
+            self.assertNotIn(token, first)
+
+    def test_the_selected_edge_is_lighter_than_the_accent_and_still_3_to_1(self):
+        first = BLOCK.findall(read(PAGES[0]))[0]
+        tok = dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-f]{6})", first))
+        line, tint = tok["--sel-line"], tok["--sel-bg"]
+        self.assertEqual(SEL, "rgb(%d, %d, %d)" % tuple(int(line[i:i + 2], 16) for i in (1, 3, 5)))
+        self.assertLess(contrast(line, "#ffffff"), contrast("#1b4df5", "#ffffff") * 0.7)  # clearly lighter
+        for ground in (tint, "#ffffff", "#f9f9f9"):
+            self.assertGreaterEqual(contrast(line, ground), 3, ground)
 
 
 class NoGlow(unittest.TestCase):
+    def test_no_outline_stacked_on_a_selected_edge(self):
+        for p in PAGES:
+            css = css_of(read(p))
+            for m in re.finditer(r"outline(?:-color)?\s*:\s*([^;}]*)", css):
+                self.assertNotIn("--sel-line", m.group(1), (p, m.group(0)))
+            for token in ("--sel-w", "--frame-line"):
+                self.assertNotIn(token, css, (p, token))
+
     def test_no_blurred_or_see_through_ring_in_the_accent_or_red(self):
         accent = r"(?:var\(--(?:blue|red|sel-line|focus-line|frame-line)\)|rgba?\(\s*(?:27, ?77, ?245|225, ?29, ?72))"
         for p in PAGES:
@@ -72,27 +103,44 @@ PROBE = """<script>
 addEventListener("load", () => {
   const box = document.createElement("div");
   box.id = "probe";
+  const LONG = "Which one is the oldest";
   box.innerHTML = '<div class="tabs" style="display:grid;grid-template-columns:repeat(2,120px)">'
     + '<button class="tab"><span class="nm">a</span></button><button class="tab on"><span class="nm">b</span></button></div>'
-    + '<div class="chips" style="display:flex"><div class="chip"><button class="go"><span class="w">Latest</span></button></div>'
-    + '<div class="chip on"><button class="go"><span class="w">09:30</span><span class="at">09:30</span></button></div></div>'
-    + '<div id="hist" style="display:block"><div class="hrows"><button class="hx"><span class="ht">t</span></button>'
-    + '<button class="hx on"><span class="ht">t</span></button></div></div>'
+    + '<div class="chips" style="display:flex"><div class="chip"><button class="go"><span class="w" data-t="Latest">Latest</span></button></div>'
+    + '<div class="chip on"><button class="go"><span class="w" data-t="Totals">Totals</span><span class="at">09:30</span></button></div>'
+    + '<div class="chip" id="pchip"><button class="go"><span class="w" data-t="Release plan">Release plan</span></button></div></div>'
+    + '<div id="hist" style="display:block;width:160px"><div class="hrows"><button class="hx"><span class="ht">t</span>'
+    + '<span class="hw" data-t="' + LONG + '"><span>' + LONG + '</span></span></button>'
+    + '<button class="hx on"><span class="ht">t</span><span class="hw" data-t="Which one"><span>Which one</span></span></button></div></div>'
     + '<div class="ansrow"><div class="ans has" contenteditable="true">yes</div></div>';
   document.body.prepend(box);
-  const st = e => { const c = getComputedStyle(e); return {ow: c.outlineWidth, os: c.outlineStyle, oc: c.outlineColor,
-    off: c.outlineOffset, sh: c.boxShadow, bg: c.backgroundColor, bc: c.borderTopColor}; };
+  const st = e => { const c = getComputedStyle(e); return {os: c.outlineStyle, sh: c.boxShadow, bg: c.backgroundColor,
+    bw: [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth], bs: c.borderTopStyle,
+    bc: [c.borderTopColor, c.borderRightColor, c.borderBottomColor]}; };
   const rect = e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
   const q = s => box.querySelector(s);
-  const ans = q(".ans");
-  const before = rect(ans);
+  const ans = q(".ans"), text = () => { const r = document.createRange(); r.selectNodeContents(ans); return rect(r); };
+  const before = [rect(ans), text()];
   ans.focus();
   const out = {dpr: devicePixelRatio, tab: st(q(".tab.on")), tabOff: st(q(".tab:not(.on)")), chip: st(q(".chip.on")),
     chipAt: getComputedStyle(q(".chip.on .at")).color, hx: st(q(".hx.on")), hxAt: getComputedStyle(q(".hx.on .ht")).color,
-    ans: st(ans), moved: JSON.stringify(rect(ans)) !== JSON.stringify(before), focused: document.activeElement === ans};
+    weights: [q(".chip.on .w"), q(".hx.on .hw"), q(".chip:not(.on) .w"), q(".hx:not(.on) .hw")].map(e => getComputedStyle(e).fontWeight),
+    ans: st(ans), moved: JSON.stringify([rect(ans), text()]) !== JSON.stringify(before), focused: document.activeElement === ans};
   const t = q(".tab:not(.on)"), r0 = rect(t.querySelector(".nm"));
   t.classList.add("on");
   out.tabMoved = JSON.stringify(rect(t.querySelector(".nm"))) !== JSON.stringify(r0);
+  // the row just as wide as its words in the regular weight: semibold, they would take a second line
+  const c = q("#pchip"), h = q(".hx:not(.on)"), m = document.createElement("span");
+  m.style.cssText = 'position: absolute; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; white-space: nowrap';
+  m.textContent = LONG;
+  document.body.append(m);
+  h.style.width = (m.getBoundingClientRect().width + 12 + 2 + 1) + "px";
+  m.remove();
+  const c0 = [rect(c), rect(q(".chips"))], h0 = [rect(h), rect(q(".hrows"))];
+  c.classList.add("on"); h.classList.add("on");
+  out.chipMoved = JSON.stringify([rect(c), rect(q(".chips"))]) !== JSON.stringify(c0);
+  out.hxMoved = JSON.stringify([rect(h), rect(q(".hrows"))]) !== JSON.stringify(h0);
+  out.semibold = [getComputedStyle(c.querySelector(".w")).fontWeight, getComputedStyle(h.querySelector(".hw")).fontWeight];
   document.getElementById("tout").textContent = JSON.stringify(out);
 });
 </script><pre id="tout"></pre>"""
@@ -120,37 +168,44 @@ def measure(dsf):
         shutil.rmtree(d, ignore_errors=True)
 
 
-BLUE, TINT, MUTED = "rgb(27, 77, 245)", "rgb(237, 242, 255)", "rgb(75, 86, 114)"
+BLUE, SEL, TINT, MUTED = "rgb(27, 77, 245)", "rgb(99, 131, 245)", "rgb(237, 242, 255)", "rgb(75, 86, 114)"
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class ReplyPage(unittest.TestCase):
-    def edge(self, o, w, tinted=True):
-        self.assertEqual((o["os"], o["oc"]), ("solid", BLUE))
-        self.assertAlmostEqual(float(o["ow"][:-2]), w, places=3)
-        self.assertAlmostEqual(float(o["off"][:-2]), -w, places=3)
+    def edge(self, o, dsf, tinted=True):
+        """One border of one screen pixel or more, in --sel-line, nothing on it: no outline, no shadow."""
+        self.assertEqual(o["os"], "none")
         self.assertEqual(o["sh"], "none")
-        self.assertEqual(o["bc"], BLUE)
+        self.assertEqual(o["bs"], "solid")
+        self.assertEqual(o["bc"], [SEL] * 3)
+        for w in o["bw"]:
+            self.assertTrue(1 <= round(float(w[:-2]) * dsf, 3) <= 1.5, o["bw"])  # 1 CSS px, never the old 2 or 3
         if tinted:
             self.assertEqual(o["bg"], TINT)
 
-    def check(self, dsf, w):
+    def check(self, dsf):
         o = measure(dsf)
         self.assertAlmostEqual(o["dpr"], dsf, places=2)
         for k in ("tab", "chip", "hx"):
-            self.edge(o[k], w)
+            self.edge(o[k], dsf)
         self.assertEqual(o["tabOff"]["os"], "none")
+        self.assertNotEqual(o["tabOff"]["bc"][0], SEL)
         self.assertEqual((o["chipAt"], o["hxAt"]), (MUTED, MUTED))  # --faint would fall under 4.5:1 on the tint
+        self.assertEqual(o["weights"], ["600", "600", "400", "400"])  # the shown chip's and row's words semibold
+        self.assertEqual(o["semibold"], ["600", "600"])
         self.assertTrue(o["focused"])
-        self.edge(o["ans"], w, tinted=False)
+        self.edge(o["ans"], dsf, tinted=False)
         self.assertFalse(o["moved"])
         self.assertFalse(o["tabMoved"])
+        self.assertFalse(o["chipMoved"])
+        self.assertFalse(o["hxMoved"])
 
-    def test_at_scale_1_the_edge_is_2_screen_pixels(self):
-        self.check(1, 2)
+    def test_at_scale_1(self):
+        self.check(1)
 
-    def test_at_scale_1_5_the_edge_is_2_screen_pixels(self):
-        self.check(1.5, 2 / 1.5)
+    def test_at_scale_1_5(self):
+        self.check(1.5)
 
 
 if __name__ == "__main__":

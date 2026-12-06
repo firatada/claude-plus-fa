@@ -108,7 +108,7 @@ def act(out, home, tag):
         def shot(name):
             ist.capture(ns["own_window"](ns["REPLY_TITLE"]), os.path.join(out, name + ".png"))
 
-        pin = lambda key: mid('#replies .ansrow[data-for="%s"] .apin' % key)
+        pin = lambda key: mid('#replies .apin[data-for="%s"]' % key)
         r = {}
         if tag == "first":
             click(*at('#replies .para[data-key="m1#3"]'))  # the list item "2. 2026-10-11, ..."

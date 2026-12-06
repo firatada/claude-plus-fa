@@ -89,16 +89,14 @@
   --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
-   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
-   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
-   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
-   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
-   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
-   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
-:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
-  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
-@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+/* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
+   selected chip read as a ballpoint pen line). A selected or active control keeps its own 1 px border, drawn in
+   --sel-line, a blue lighter than the accent (3.1:1 on the tint, 3.4:1 on white, 3.3:1 on #f9f9f9), with the light
+   accent tint, and its words semibold where it has words; no outline, shadow or second line on it, so nothing moves.
+   Keyboard focus is a 2 px ring 2 px out; hover a quiet tint. A frame round answered blocks (an area, table rows) is
+   the same 1 px edge over its own see-through tint. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #6383f5; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5; --focus-w: 2px;
+  --focus-gap: 2px; }
 :focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
 /* } states */
 html, body { height: 100%; }
@@ -157,8 +155,12 @@ body.histshut #histw svg { transform: rotate(180deg); }
 .hx .ht { display: block; padding-right: 10px; color: var(--faint); font: 400 11px/15px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hx .ht b { color: var(--blue); font-weight: 600; }
-.hx .hw { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  font: 400 12px/16px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+.hx .hw { display: grid; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+/* the shown row's words are semibold: under them lies their semibold copy, hidden (data-t), so a row is already as
+   tall as its semibold words and nothing moves when it is shown */
+.hx .hw > span, .hx .hw::after { grid-area: 1 / 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden; }
+.hx .hw::after { content: attr(data-t); font-weight: 600; visibility: hidden; }
 .hx.on .hw { font-weight: 600; }
 .hx .hd { position: absolute; top: 9px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
 .hx .hd[hidden] { display: none; }
@@ -224,13 +226,16 @@ body.sizing { user-select: none; }
 .chip:active { transform: scale(.97); }
 /* the one shown: a tab, a chip (Latest or a pin), a History row or its number in the folded strip; the states block's
    accent edge and tint, after every hover so it holds under the pointer; --faint words on the tint read as --muted */
-:is(.tab, .chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
+:is(.tab, .chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); }
 .chip.on { color: var(--text); }
 :is(.chip, .hx).on :is(.at, .ht) { color: var(--muted); }
 .chip button { height: 100%; border: 0; background: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .chip .go { padding: 0 10px; min-width: 0; color: inherit; }
 .chip .go svg { width: 11px; height: 11px; fill: var(--blue); flex: none; }
 .chip .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the shown chip's words are semibold: a hidden line of no height holds their semibold copy (data-t), so the chip is
+   already as wide as its semibold words and nothing moves when it is shown */
+.chip .w::after { content: attr(data-t); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .chip.on .w { font-weight: 600; }
 .chip .at { flex: none; color: var(--faint); font-size: 11px; }
 .chip.area { max-width: 420px; }  /* a framed part's first line, cut at 60 characters as an answer names it */
@@ -268,8 +273,8 @@ body.sizing { user-select: none; }
 /* one reply; several are parted by a hairline and the time each came */
 .reply + .reply { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 /* a reply's top line: its time, and Pin at the right (the strip's Pin: blue when on) */
-.rtop { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 2px; }
-.reply.part .rtop { margin-bottom: 8px; }  /* a framed part shown alone: its frame, drawn 4 px above, clears Pin */
+/* 8 px under it, so a frame round the first block (drawn 4 px above it) and its Pin tab clear the reply's Pin */
+.rtop { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 8px; }
 .when { color: var(--faint); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
 .rpin { margin-left: auto; }
 .rsent { color: var(--green); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
@@ -319,12 +324,12 @@ div.table.rowsonly { position: relative; border-radius: 6px; overflow-wrap: anyw
 div.table .boxtr > td { padding: 4px 6px 6px; }
 .boxtr .ansrow, .boxtr .ansrow.area { margin: 0; contain: inline-size; }
 /* rows answered as a whole: one frame on their cells and their boxes' (inset, so nothing moves) */
-:is(#replies, #prompt) tr[data-rf] > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
+:is(#replies, #prompt) :is(tr[data-rf], tr.of) > td { --fl: 0 0 transparent; --fr: 0 0 transparent; --ft: 0 0 transparent; --fb: 0 0 transparent;
   box-shadow: var(--fl), var(--fr), var(--ft), var(--fb); }
-:is(#replies, #prompt) tr[data-rf] > td:first-child { --fl: inset var(--sel-w) 0 var(--frame-line); }
-:is(#replies, #prompt) tr[data-rf] > td:last-child { --fr: inset calc(-1 * var(--sel-w)) 0 var(--frame-line); }
-:is(#replies, #prompt) tr.rf1[data-rf] > td { --ft: inset 0 var(--sel-w) var(--frame-line); }
-:is(#replies, #prompt) tr.rfz[data-rf] > td { --fb: inset 0 calc(-1 * var(--sel-w)) var(--frame-line); }
+:is(#replies, #prompt) :is(tr[data-rf], tr.of) > td:first-child { --fl: inset 1px 0 var(--sel-line); }
+:is(#replies, #prompt) :is(tr[data-rf], tr.of) > td:last-child { --fr: inset -1px 0 var(--sel-line); }
+:is(#replies, #prompt) :is(tr.rf1[data-rf], tr.of1:not([data-rf])) > td { --ft: inset 0 1px var(--sel-line); }
+:is(#replies, #prompt) :is(tr.rfz[data-rf], tr.ofz:not([data-rf])) > td { --fb: inset 0 -1px var(--sel-line); }
 .para.pre { font: 400 12px/18px "Cascadia Mono", Consolas, monospace; white-space: pre; overflow-x: auto; }
 a.lnk { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(27, 77, 245, .4); cursor: pointer; }
 a.lnk:hover { text-decoration-color: var(--blue); }
@@ -378,9 +383,11 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
   border: 1px dashed #c3cdea; border-radius: var(--r-small); background: var(--panel); color: var(--blue);
   font: 400 14px/22px "Segoe UI", system-ui, sans-serif; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ans.blank::before { content: attr(data-ph); position: absolute; color: var(--faint); pointer-events: none; }
-.ans:focus, .ans.has { border: 0; border-left: 2px solid var(--blue); border-radius: 0 var(--r-small) var(--r-small) 0;
+.ans:focus, .ans.has { border: 1px solid transparent; border-left: 2px solid var(--blue); border-radius: 0 var(--r-small) var(--r-small) 0;
   background: var(--ans-bg); padding-left: 10px; }
-.ans:focus { outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }  /* the box being typed in: the states block's edge, nothing round it */
+/* the box being typed in: the states block's 1 px edge on its own border (transparent while it is left, so nothing
+   moves), the answer's 2 px blue rule on the left kept */
+.ans:focus { border-color: var(--sel-line); border-left-color: var(--blue); }
 /* quick answers: chips at the right end inside an empty box (Pin's look: 20 px, --r-small, quiet until hover); a
    click puts the chip's text in the box. They go once the box holds text or Space is dictating, and while they show
    the box's right padding (--qw, quickFit()) keeps the placeholder and the caret clear of them */
@@ -399,12 +406,6 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .quick button:active { transform: scale(.97); }
 .quick:empty, .ans:not(.blank) ~ .quick, .ans.listening ~ .quick, .ans.ghosted ~ .quick { display: none; }
 .ans.blank:not(.listening):not(.ghosted) { padding-right: var(--qw, 10px); }
-/* a framed part's Pin, and a block's own box's (a reply's Pin, the same control): at the box's right end, the quick
-   answers left of it; it stays while the box holds text, so the box's right padding (--pw, quickFit()) keeps clear
-   of it then too */
-.ansrow .apin { position: absolute; top: 7px; right: 6px; margin: 0; }
-.ansrow:has(> .apin):not(.qbelow) .quick { right: var(--qr, 6px); }
-.ansrow:has(> .apin) .ans { padding-right: var(--pw, 10px); }
 /* a picture or file in an answer (pasted, Alt+V, dropped): a chip in the line where it went in, a tiny thumbnail or a
    file glyph and its number (data-label, the number it is sent with; labelChips()); deleted like one character.
    A click opens it as a file link in a reply opens; its tooltip is its path */
@@ -423,7 +424,8 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 /* Space held in a box: dictation. The line under the box says what is happening: "Keep holding…", "Starting Voice
    to Text…", listening (a red pulsing dot, the words, a five-bar level meter), "Transcribing…" (pulsing grey, as
    Claude Code's), or a note in amber */
-.ans.listening { border-left-color: var(--red); outline-color: var(--red); }
+.ans.listening { border-left-color: var(--red); }
+.ans.listening:focus { border-color: var(--red); }
 .vline { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted);
   font: 400 12px/16px "Segoe UI", system-ui, sans-serif; }
 .vline.on::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red);
@@ -449,22 +451,49 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
    at the frame's corner (#areaNote: text, no button) */
 body.areaing, body.areaing * { user-select: none; }
 body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
-#area { position: absolute; z-index: 5; border: var(--sel-w) solid var(--sel-line); border-radius: var(--r-ctl); background: rgba(27, 77, 245, .05);
+#area { position: absolute; z-index: 5; border: 1px solid var(--sel-line); border-radius: var(--r-ctl); background: rgba(27, 77, 245, .05);
   pointer-events: none; }
 #area[hidden], #areaNote[hidden] { display: none; }
 #areaNote { position: absolute; z-index: 6; pointer-events: none; padding: 0 6px; border-radius: 4px; background: var(--panel);
   color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap; animation: fade .16s ease-out; }
 #replies .inarea, #replies .inarea:hover, #replies .copied, #replies .copied:hover { background-color: rgba(27, 77, 245, .09); }
-#replies .code.inarea, #replies .code.copied { border-color: var(--frame-line); }
+#replies .code.inarea, #replies .code.copied { border-color: var(--sel-line); }
 /* what a release copied keeps the drag's tint for AREA_TINT_MS, then .fading carries it back over AREA_FADE_MS
    (reduced motion: the rule below drops the transition, so it just goes) */
 #replies .fading { transition: background-color .3s ease-out, border-color .3s ease-out; }
 /* an area answered as a whole: its blocks in one frame (drawn round them, so nothing moves), its box under the last;
    --r-ctl round the blocks' own 6 px tint 4 px inside it, so the corners nest */
 .agroup { position: relative; z-index: 0; }
-.agroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: var(--sel-w) solid var(--frame-line);
+.agroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: 1px solid var(--sel-line);
   border-radius: var(--r-ctl); background: rgba(27, 77, 245, .025); pointer-events: none; }
 .ansrow.area { margin: 6px 0 4px; }
+/* a block with its own box open: the block and its box in one frame (.bgroup), as an area's; a table row's on its
+   cells and its box's (.of, as rows framed as a whole). Inside an area only the area's frame is drawn */
+.bgroup { position: relative; z-index: 0; }
+.bgroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: 1px solid var(--sel-line);
+  border-radius: var(--r-ctl); background: rgba(27, 77, 245, .025); pointer-events: none; }
+.agroup .bgroup::before { display: none; }
+.agroup tr.of > td { box-shadow: none; }
+/* Pin of a frame (asked 2026-12-06): a tab on the frame's top-right corner, never in the answer row; its top and right
+   edges are the frame's own 1 px edge, its outer corner the frame's, its inner corner small; blue filled when on. On
+   rows (a frame on cells) the corner is square. Where frames nest, only the outermost's tab shows */
+.rpin.apin { position: absolute; z-index: 1; top: -4px; right: -10px; margin: 0; border-color: var(--sel-line);
+  border-radius: 0 var(--r-ctl) 0 var(--r-small); }
+td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
+.rpin.apin:not(.on):hover { border-color: var(--sel-line); background: var(--sel-bg); }
+.rpin.apin.on { border-color: var(--blue); }
+.agroup .bgroup > .apin, .agroup tr .apin, tr[data-rf] > td > .apin.own { display: none; }
+/* the tab's room is kept in the frame's first line (and a code block's head, a table's last header cell), so it never
+   covers text: --pinr, the tab's width past the frame's 10 px side, and a 4 px gap */
+:root { --pinr: 26px; }
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para):not(.li, .code, .table)::before,
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).li > span:last-child::before,
+:is(tr.of1:not([data-rf]), tr.rf1[data-rf]) > td:last-child::before {
+  content: ""; float: right; width: var(--pinr); height: 12px; }
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).code > button,
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).table th:last-child {
+  padding-right: calc(12px + var(--pinr)); }
+:is(tr.of1:not([data-rf]), tr.rf1[data-rf]) > td:last-child { position: relative; }
 #empty { color: var(--muted); padding: 6px 0; }
 /* an older exchange's own prompt (asked 2026-12-06), over its replies: a quiet box, not a reply (no answer box, never
    sent or copied), its first PROMPT_LINES lines cut with an ellipsis; when cut, a click anywhere on it opens the
@@ -1365,7 +1394,7 @@ function linkNote(a, text) {
 function textNodes() {
   const out = [];
   const walk = document.createTreeWalker($("replies"), NodeFilter.SHOW_TEXT, {acceptNode: n =>
-    n.parentElement.closest("pre, .code, .ansrow, .rtop, .rfoot, .qb, .lnote") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+    n.parentElement.closest("pre, .code, .ansrow, .apin, .rtop, .rfoot, .qb, .lnote") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
   for (let n = walk.nextNode(); n; n = walk.nextNode()) out.push(n);
   return out;
 }
@@ -1502,15 +1531,12 @@ function boxHtml(label, ph = "Type your answer, or hold Space to speak…") {
 function quickHtml() {
   return `<span class="quick">${QUICK.map(q => `<button type="button" tabindex="-1" data-quick="${esc(q.text)}" data-tip="${esc(q.tip)}">${esc(q.label)}</button>`).join("")}</span>`;
 }
-// the box's padding keeps its text clear of the buttons (and an area's Pin) while they show: at the right end
-// (--qw) when they fit beside the placeholder, else under it (--qb, the row's height)
+// the box's padding keeps its text clear of the buttons while they show: at the right end (--qw) when they fit
+// beside the placeholder, else under it (--qb, the row's height). Pin is on the frame's corner, not in the row
 function quickFit(row) {
-  const q = row.querySelector(".quick"), pin = row.querySelector(".apin");
-  const pw = pin && pin.offsetWidth ? pin.offsetWidth + 4 : 0;  // 0: no Pin, or not laid out (folded)
-  if (pin && !pw) return;
-  if (pin) { row.style.setProperty("--qr", (6 + pw) + "px"); row.style.setProperty("--pw", (pw + 12) + "px"); }
+  const q = row.querySelector(".quick"), pw = 0;
   const bs = q ? [...q.children] : [];
-  if (!bs.length) { row.classList.remove("qbelow"); if (pw) row.style.setProperty("--qw", (pw + 12) + "px"); else row.style.removeProperty("--qw"); return; }
+  if (!bs.length) { row.classList.remove("qbelow"); row.style.removeProperty("--qw"); return; }
   row.classList.remove("qbelow");  // measured on one line
   if (!q.offsetWidth) return;  // not laid out (folded, or the box holds text)
   const wide = bs.reduce((w, b) => w + b.offsetWidth, 0) + 4 * (bs.length - 1);  // nowrap: each its one-line width
@@ -1553,14 +1579,14 @@ function openBox(p, text, animate, files) {
     row = document.createElement("div");
     row.className = "ansrow" + (animate ? " new" : "");
     row.dataset.for = p.dataset.key;
-    // its Pin as an area's (asked 2026-12-06): pins the block, its answer kept with it while the pin stays
-    row.innerHTML = boxHtml(`Your answer to this ${p.tagName === "TR" ? "row" : "paragraph"}. Hold Space to speak it.`) + areaPinHtml(p.dataset.key, paraWord(p));
+    row.innerHTML = boxHtml(`Your answer to this ${p.tagName === "TR" ? "row" : "paragraph"}. Hold Space to speak it.`);
     boxify(row.firstChild);
     if (p.tagName === "TR") {
       const b = boxTr(p, row);
       if (p.dataset.rf) b.dataset.rf = p.dataset.rf;  // inside rows framed as a whole: the frame goes on round it
       p.after(b);
     } else p.after(row);
+    frameOwn(p, row);
     quickFit(row);
   }
   const t = row.firstChild;
@@ -1571,6 +1597,30 @@ function openBox(p, text, animate, files) {
   grow(t);
   return t;
 }
+// A block's own box is framed with the block, its Pin (asked 2026-12-06: pins the block, its answer kept with it while
+// the pin stays) a tab on that frame's top-right corner: .bgroup round the block and its box, or on a table row's
+// cells and its box's (.of). Inside an area or rows framed as a whole only the outer frame and its tab show (CSS).
+function frameOwn(p, row) {
+  let host;
+  if (p.tagName === "TR") {
+    p.classList.add("of", "of1");
+    row.closest(".boxtr").classList.add("of", "ofz");
+    host = p.lastElementChild;
+  } else {
+    host = document.createElement("div");
+    host.className = "bgroup";
+    p.before(host);
+    host.append(p, row);
+  }
+  host.insertAdjacentHTML("beforeend", areaPinHtml(p.dataset.key, paraWord(p)));
+}
+function unframeOwn(p) {
+  const pin = $("replies").querySelector(`.apin.own[data-for="${CSS.escape(p.dataset.key)}"]`);
+  if (pin) pin.remove();
+  if (p.tagName === "TR") { p.classList.remove("of", "of1"); return; }
+  const w = p.parentElement;
+  if (w && w.classList.contains("bgroup")) w.replaceWith(...w.childNodes);
+}
 function closeBox(row) {  // only an empty box closes (no text, no picture or file); the whole reply's box never does
   if (!row || row.id === "whole" || boxFilled(row)) return;
   aopened.delete(row.dataset.for);
@@ -1579,7 +1629,7 @@ function closeBox(row) {  // only an empty box closes (no text, no picture or fi
   const p = paraOf(row);
   opened.delete(row.dataset.for);
   (row.closest(".boxtr") || row).remove();
-  if (p) tipFor(p);
+  if (p) { unframeOwn(p); tipFor(p); }
   size();
 }
 // Rows of a table answered as a whole ("<id>#<table>.<a>-<b>", a drag over them): framed inside the table (the
@@ -1599,13 +1649,14 @@ function openRowArea(key, text, animate, files) {
     row = document.createElement("div");
     row.className = "ansrow area" + (animate ? " new" : "");
     row.dataset.for = key;
-    row.innerHTML = boxHtml("Your answer to the rows in the frame. Hold Space to speak it.") + areaPinHtml(key);
+    row.innerHTML = boxHtml("Your answer to the rows in the frame. Hold Space to speak it.");
     boxify(row.firstChild);
     const b = boxTr(last, row);
     b.classList.add("rarea", "rfz");
     (own ? own.closest(".boxtr") : last).after(b);
     for (let el = trs[0]; el; el = el.nextElementSibling) { el.dataset.rf = key; if (el === b) break; }
     trs[0].classList.add("rf1");
+    trs[0].lastElementChild.insertAdjacentHTML("beforeend", areaPinHtml(key));  // Pin on the frame's top-right corner
     quickFit(row);
   }
   const t = row.firstChild;
@@ -1642,18 +1693,20 @@ function openAreaBox(key, text, animate, files) {
   if (!row) {
     const els = [...rep.querySelectorAll("[data-n]")].filter(el => +el.dataset.n >= g.a && +el.dataset.n <= g.b);
     if (!els.length) return null;
+    const top = el => el.parentElement.classList.contains("bgroup") ? el.parentElement : el;  // a block framed with its box
     let end = els[els.length - 1];
-    if (ownRow(end)) end = ownRow(end);  // the last block's own box
+    end = top(ownRow(end) || end);  // the last block's own box
     const box = document.createElement("div");
     box.className = "agroup";
-    els[0].before(box);
+    top(els[0]).before(box);
     for (let el = box.nextElementSibling; el; ) { const next = el.nextElementSibling; box.append(el); if (el === end) break; el = next; }
     row = document.createElement("div");
     row.className = "ansrow area" + (animate ? " new" : "");
     row.dataset.for = key;
-    row.innerHTML = boxHtml("Your answer to everything in the frame. Hold Space to speak it.") + areaPinHtml(key);
+    row.innerHTML = boxHtml("Your answer to everything in the frame. Hold Space to speak it.");
     boxify(row.firstChild);
     box.append(row);
+    box.insertAdjacentHTML("beforeend", areaPinHtml(key));  // Pin on the frame's top-right corner
     quickFit(row);
   }
   const t = row.firstChild;
@@ -1692,6 +1745,8 @@ function unframe(row) {  // an area's box goes, and its frame: the blocks stand 
   // a box with the keyboard is left first: removing it would fire its focusout mid-removal (Chromium does), whose
   // closeBox() would remove it under this call; when that has already taken it, nothing is left to do
   if (row.contains(document.activeElement)) { document.activeElement.blur(); if (!row.isConnected) return; }
+  const pin = $("replies").querySelector(`.apin:not(.own)[data-for="${CSS.escape(row.dataset.for)}"]`);
+  if (pin) pin.remove();
   const tr = row.closest(".boxtr");
   if (tr) {  // rows framed as a whole: the frame is on their cells
     tr.closest("table").querySelectorAll(`[data-rf="${CSS.escape(row.dataset.for)}"]`).forEach(el => { delete el.dataset.rf; el.classList.remove("rf1"); });
@@ -2646,7 +2701,7 @@ function clickTarget(e) {
 document.addEventListener("click", e => {
   const tg = clickTarget(e);
   const ap = tg.closest(".apin");
-  if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.closest(".ansrow").dataset.for); return; }  // its box keeps the keyboard
+  if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.dataset.for); return; }  // its box keeps the keyboard
   const sb = tg.closest(".rsend");
   if (sb) { sendReply(sb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
   const pb = tg.closest(".rpin");
@@ -2722,10 +2777,11 @@ function pinWord(p) {
   const b = blocks(p.text)[g.a];
   return kindWord(b ? b.kind : "");
 }
-// Pin in an answer box: an area's (word empty: "the framed part") or a block's own box (word: what it is, paraWord())
+// Pin of a frame, on its corner: an area's or rows' (word empty: "the framed part") or a block's own (word: what it is,
+// paraWord()); data-for is the key it pins
 function areaPinHtml(key, word) {
   const on = pinnedArea(key);
-  return `<button type="button" class="rpin apin${on ? " on" : ""}" tabindex="-1" aria-pressed="${on}" aria-label="${word ? "Pin this " + word : "Pin the framed part"}"${word ? ` data-word="${word}"` : ""} data-tip="${areaPinTip(on, word)}">Pin</button>`;
+  return `<button type="button" class="rpin apin${word ? " own" : ""}${on ? " on" : ""}" tabindex="-1" data-for="${esc(key)}" aria-pressed="${on}" aria-label="${word ? "Pin this " + word : "Pin the framed part"}"${word ? ` data-word="${word}"` : ""} data-tip="${areaPinTip(on, word)}">Pin</button>`;
 }
 function areaPinTip(on, word) {
   if (word) return on ? `Unpins this ${word}: its chip under the tabs goes` : `Keeps this ${word} and its answer as a chip under the tabs, after newer prompts and restarts`;
@@ -2733,7 +2789,7 @@ function areaPinTip(on, word) {
 }
 function areaPinsSync() {  // the boxes' Pin follows the pins at once, also while a box holds the page
   for (const b of document.querySelectorAll("#replies .apin")) {
-    const on = pinnedArea(b.closest(".ansrow").dataset.for);
+    const on = pinnedArea(b.dataset.for);
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on);
     b.dataset.tip = areaPinTip(on, b.dataset.word);
@@ -2795,7 +2851,7 @@ function drawChips() {
   }
   const pins = S.pins || [];
   const latest = !view && !xview;
-  $("chips").innerHTML = !pins.length ? "" : `<span class="chip${latest ? " on" : ""}"><button type="button" class="go" tabindex="-1" data-view="" aria-pressed="${latest}" data-tip="Shows the replies since your last prompt"><span class="w">Latest</span></button></span>` +
+  $("chips").innerHTML = !pins.length ? "" : `<span class="chip${latest ? " on" : ""}"><button type="button" class="go" tabindex="-1" data-view="" aria-pressed="${latest}" data-tip="Shows the replies since your last prompt"><span class="w" data-t="Latest">Latest</span></button></span>` +
     // a pin's chip: its pin, its name or else its time, and its x, so a row of them fits (asked 2026-12-06); its
     // words are in its tooltip, under the name in full (tooltip.md: a cut-off label shows in full)
     pins.map(p => {
@@ -2809,7 +2865,7 @@ function drawChips() {
       if (ren && ren.id === p.id)
         return `<span class="${cls} editing"><span class="ren">${PIN}<input type="text" maxlength="${PIN_NAME_MAX}" spellcheck="false" autocomplete="off" aria-label="Name of this pin" placeholder="${esc(p.when || "")}" value="${esc(name)}" data-tip="Enter keeps the name, Esc cancels. Left empty, the chip shows its time."><button type="button" class="clr" tabindex="-1" aria-label="Clear the name" data-tip="Clears the name"${name ? "" : " hidden"}>${X}</button></span></span>`;
       const label = name || p.when;
-      return `<span class="${cls}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((name ? name + ", " : "") + (kw ? "Pinned " + kw : p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${label ? `<span class="w">${esc(label)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(name || p.label)}" data-tip="Unpins this ${kw || (p.area ? "part" : "reply")}. Its chip and the text kept with it go">${X}</button></span>`;
+      return `<span class="${cls}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((name ? name + ", " : "") + (kw ? "Pinned " + kw : p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${label ? `<span class="w" data-t="${esc(label)}">${esc(label)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(name || p.label)}" data-tip="Unpins this ${kw || (p.area ? "part" : "reply")}. Its chip and the text kept with it go">${X}</button></span>`;
     }).join("");
   if (ren) { ren.input = $("chips").querySelector(".ren input"); if (ren.input) renameWire(ren.input); else ren = null; }
 }
@@ -3027,7 +3083,7 @@ function drawHist() {
   $("hrows").innerHTML = rows.map((r, i) => {
     const on = r.latest ? !view && !xview : xview === r.id, words = r.text || "(no words)";
     const what = r.latest ? "Shows the replies since your last prompt" : `Shows Claude's replies to your prompt${r.when ? " of " + r.when : ""}`;
-    return `<button type="button" class="hx${on ? " on" : ""}" tabindex="-1" data-x="${r.latest ? "" : esc(r.id)}" aria-pressed="${on}" data-what="${esc(what)}" data-words="${esc(words)}" data-when="${esc((r.latest ? "Latest" + (r.when ? " · " : "") : "") + (r.when || ""))}"><span class="hn">${i + 1}</span><span class="ht">${r.latest ? "<b>Latest</b>" + (r.when ? " · " : "") : ""}${esc(r.when)}</span><span class="hd" aria-hidden="true" hidden></span><span class="hw">${esc(words)}</span></button>`;
+    return `<button type="button" class="hx${on ? " on" : ""}" tabindex="-1" data-x="${r.latest ? "" : esc(r.id)}" aria-pressed="${on}" data-what="${esc(what)}" data-words="${esc(words)}" data-when="${esc((r.latest ? "Latest" + (r.when ? " · " : "") : "") + (r.when || ""))}"><span class="hn">${i + 1}</span><span class="ht">${r.latest ? "<b>Latest</b>" + (r.when ? " · " : "") : ""}${esc(r.when)}</span><span class="hd" aria-hidden="true" hidden></span><span class="hw" data-t="${esc(words)}"><span>${esc(words)}</span></span></button>`;
   }).join("") + (h.more ? `<button type="button" class="b${histAsked ? " wait" : ""}" id="older" tabindex="-1" aria-label="${histAsked ? "Loading" : "Show Older"}" data-tip="Adds the ${PAGE_ROWS} exchanges before these, read from the session's transcript"><span class="ol">${histAsked ? "Loading…" : "Show Older"}</span><span class="os" aria-hidden="true">…</span></button>` : "");
   histDots();
 }
@@ -3391,8 +3447,9 @@ function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP
   };
   if (now) go(); else clipJob = setTimeout(go, CLIP_MS);
 }
-// "Copied" for AREA_NOTE_MS, on the top border of the frame round els at its right corner (as the frame is drawn:
-// 4 px above the blocks, 10 px right of them), its white ground breaking the line; so it covers no answer box
+// "Copied" for AREA_NOTE_MS, on the top border of the frame round els near its right corner, left of the frame's Pin
+// tab (as the frame is drawn: 4 px above the blocks, 10 px right of them), its white ground breaking the line; so it
+// covers no answer box and no Pin
 function areaCopied(els) {
   const nt = $("areaNote");
   clearTimeout(acopied);
@@ -3405,7 +3462,8 @@ function areaCopied(els) {
   const right = bodyPt(Math.max(...qs.map(q => q.right)), 0).x + 10, top = tl.y - 4;
   nt.hidden = false;
   const w = nt.offsetWidth, h = nt.offsetHeight;
-  nt.style.left = Math.max(0, Math.min(right - 12 - w, $("body").clientWidth - w)) + "px";
+  const tab = [...$("replies").querySelectorAll(".apin")].find(b => b.offsetWidth), pw = tab ? tab.offsetWidth : 0;  // left of the frame's Pin tab
+  nt.style.left = Math.max(0, Math.min(right - 12 - pw - w, $("body").clientWidth - w)) + "px";
   nt.style.top = Math.max(0, top - h / 2) + "px";
   acopied = setTimeout(() => areaCopied(null), AREA_NOTE_MS);
 }

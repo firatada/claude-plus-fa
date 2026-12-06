@@ -105,7 +105,7 @@ def act(out, home, tag):
             drag(2, 4)
             r["rows"] = state()
             shot("1-rows")
-            click(*mid("#replies .ansrow.area .apin"))
+            click(*mid("#replies .apin:not(.own)"))
             time.sleep(0.5)
             r["pinned"] = state()
             r["pinsFile"] = read("reply-pins.json")

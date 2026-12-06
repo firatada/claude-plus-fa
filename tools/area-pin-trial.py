@@ -90,7 +90,7 @@ def act(out, home):
         time.sleep(0.5)
         r["area"] = state()
         shot("area")
-        click(*mid("#replies .ansrow.area .apin"))
+        click(*mid("#replies .apin:not(.own)"))
         time.sleep(0.5)
         r["pinned"] = state()
         r["pinsFile"] = read("reply-pins.json")

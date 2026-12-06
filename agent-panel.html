@@ -63,16 +63,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 button { font: inherit; cursor: pointer; }
-/* states { selected, active and focused: one hard-edged set for every page (asked 2026-12-06: a blurred blue glow
-   round a selected chip read as ink bled past its edge). No blur and no see-through ring round any control: a
-   selected or active control gets the accent edge, drawn as an outline over its own edge so nothing moves, and the
-   light accent tint; keyboard focus a 2 px ring 2 px out; hover a quiet tint. An outline's width rounds down to
-   whole screen pixels, so at a page scale under 1.45 the edge is 2 px (1.5 px would show as 1 pixel). A frame round
-   answered blocks (an area, table rows) is the same edge in a lighter accent, still opaque (3.2:1 on white), so the
-   box being typed in inside it stays the stronger edge. tools/test-states.py keeps this block the same in every page. */
-:root { --sel-line: #1b4df5; --sel-w: 1.5px; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5;
-  --focus-w: 2px; --focus-gap: 2px; --frame-line: #6a8af7; }
-@media (max-resolution: 1.44dppx) { :root { --sel-w: 2px; } }
+/* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
+   selected chip read as a ballpoint pen line). A selected or active control keeps its own 1 px border, drawn in
+   --sel-line, a blue lighter than the accent (3.1:1 on the tint, 3.4:1 on white, 3.3:1 on #f9f9f9), with the light
+   accent tint, and its words semibold where it has words; no outline, shadow or second line on it, so nothing moves.
+   Keyboard focus is a 2 px ring 2 px out; hover a quiet tint. A frame round answered blocks (an area, table rows) is
+   the same 1 px edge over its own see-through tint. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #6383f5; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5; --focus-w: 2px;
+  --focus-gap: 2px; }
 :focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
 /* } states */
 
@@ -125,7 +123,7 @@ h1 { font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif; font-size: 16p
   padding: 0 6px 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-ctl);
   cursor: text;
 }
-.search:focus-within { border-color: var(--sel-line); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
+.search:focus-within { border-color: var(--sel-line); }
 .search > svg { flex: none; color: var(--muted); }
 /* the search and, right of it, "+": a new session in a recent folder or one picked; one height */
 body:not(.top) #find { flex: none; display: flex; gap: 8px; margin: 2px var(--edge) 12px; }
@@ -145,7 +143,7 @@ body.top #find { display: contents; }
 .nf { width: 236px; padding: 4px 0 2px; animation: drop .16s var(--ease); }
 .nf .pbox { width: auto; height: 30px; padding: 0 4px 0 9px; border-radius: var(--r-ctl); }
 .nf .pbox input { font-size: inherit; }
-.nf .pbox.bad { border-color: var(--red); outline: var(--sel-w) solid var(--red); outline-offset: calc(-1 * var(--sel-w)); }
+.nf .pbox.bad { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }  /* invalid, not selected: 2 px of red inside, nothing moves */
 .nfe { padding: 4px 10px 0; font-size: 11px; line-height: 14px; color: var(--red); overflow-wrap: anywhere;
        animation: drop .16s var(--ease); }
 .nfe[hidden] { display: none; }
@@ -186,7 +184,7 @@ body.top #find { display: contents; }
 /* only a card that does something on a click reacts to the pointer */
 .card.here { cursor: pointer; }
 .card.here:hover { border-color: var(--blue); }
-.card.target { border-color: var(--sel-line); background: var(--sel-bg); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }  /* its menu is open */
+.card.target { border-color: var(--sel-line); background: var(--sel-bg); }  /* its menu is open */
 .card.here:active { transform: scale(.98); }
 .card:focus-visible { outline-offset: 1px; }
 .t { display: flex; align-items: center; gap: 6px; height: 18px; }
@@ -224,14 +222,12 @@ body.top #find { display: contents; }
 .card.busy { background: var(--green-tint); box-shadow: var(--card-shadow), 0 0 0 1.5px var(--green), 0 0 0 0 transparent;
              animation: breathe 1.8s ease-in-out infinite; }
 @keyframes breathe { 50% { background: var(--green-breath); box-shadow: var(--card-shadow), 0 0 0 3px var(--green), var(--glow-green); } }
-/* a session the "+" menu just started: its card comes in on top (glide()'s fade from above) with a still blue tint
-   and a thin blue ring for FRESH_MS, so it is not missed; the mark then fades away in 300 ms, ease-out (design.md:
+/* a session the "+" menu just started: its card comes in on top (glide()'s fade from above) with the selected
+   look (the states block's tint and 1 px edge) for FRESH_MS, so it is not missed; the mark then fades away in 300 ms, ease-out (design.md:
    no UI motion over 300 ms). Nothing pulses; under reduced motion the mark simply goes. A working or asking card's
    own colours win (their rules come later). */
-.card.marked:not(:focus-visible) { outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); outline-color: transparent; }
-.card.fresh { background: var(--hit); border-color: var(--sel-line); }
-.card.fresh:not(:focus-visible) { outline-color: var(--sel-line); }
-.card.marked { transition: transform .16s ease-out, background-color .3s var(--ease), border-color .3s var(--ease), outline-color .3s var(--ease); }
+.card.fresh { background: var(--sel-bg); border-color: var(--sel-line); }
+.card.marked { transition: transform .16s ease-out, background-color .3s var(--ease), border-color .3s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .card.marked { transition: none; } }
 .card.ask { animation: alarm 1.2s ease-in-out infinite; }
 @keyframes alarm { 50% { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); } }
@@ -380,7 +376,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
    line (.hold), and is not there with What's New open, while updating (the progress words are enough) or on a
    failure (red stays still). Under reduced motion: no pulse, a still 2 px blue border. */
 #upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--hit); box-shadow: inset 0 0 0 2px var(--sel-line); opacity: 0;
+  background: var(--hit); box-shadow: inset 0 0 0 2px var(--blue); opacity: 0;
   transition: opacity .2s var(--ease); }
 #upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
 @keyframes beckon { 50% { opacity: 1; } }
@@ -567,7 +563,7 @@ body.prefs #prefs {
   display: flex; align-items: center; width: 62px; height: 24px; padding: 0 2px 0 8px; background: var(--panel);
   border: 1px solid var(--line); border-radius: var(--r-small); cursor: text;
 }
-.pbox:focus-within { border-color: var(--sel-line); outline: var(--sel-w) solid var(--sel-line); outline-offset: calc(-1 * var(--sel-w)); }
+.pbox:focus-within { border-color: var(--sel-line); }
 .pbox input {
   flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; font: inherit; font-size: 12px;
   color: var(--text);

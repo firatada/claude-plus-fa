@@ -2870,17 +2870,18 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const box = k => document.querySelector(`.ansrow.area[data-for="${k}"]`);
   const o = {};
   await drag(left, B(1).top + 4, 400, B(4).top + 6);
-  const t = document.activeElement, row = t.closest(".ansrow"), pin = row.querySelector(".apin"), q = row.querySelector(".quick button");
-  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tr = t.getBoundingClientRect();
+const pinOf = k => document.querySelector(`#replies .apin[data-for="${k}"]`);  // Pin sits on its frame's corner
+  const t = document.activeElement, row = t.closest(".ansrow"), pin = pinOf(row.dataset.for), q = row.querySelector(".quick button");
+  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tr = t.getBoundingClientRect(), g = row.closest(".agroup").getBoundingClientRect();
   o.box = {key: row.dataset.for, pin: pin.textContent, on: pin.classList.contains("on"), tip: pin.dataset.tip,
-    sameRow: [Math.round(pr.top) === Math.round(qr.top), Math.round(pr.height) === Math.round(qr.height)],
-    order: qr.right <= pr.left - 3, inside: pr.right <= tr.right - 5,
+    corner: [Math.round(pr.top - (g.top - 4)), Math.round(pr.right - (g.right + 10))], host: pin.parentElement.classList.contains("agroup"),
+    offRow: !row.contains(pin) && pr.bottom <= tr.top, quickEnd: Math.round(tr.right - qr.right),
     clear: parseFloat(getComputedStyle(t).paddingRight) >= tr.right - qr.left,
-    look: ["height", "borderRadius", "fontSize", "fontWeight"].map(k => getComputedStyle(pin)[k]).join() === ["height", "borderRadius", "fontSize", "fontWeight"].map(k => getComputedStyle(document.querySelector(".rtop .rpin"))[k]).join()};
+    look: ["height", "fontSize", "fontWeight"].map(k => getComputedStyle(pin)[k]).join() === ["height", "fontSize", "fontWeight"].map(k => getComputedStyle(document.querySelector(".rtop .rpin"))[k]).join()};
   o.kept = !ev(pin, "mousedown", pr.left + 4, pr.top + 4);  // prevented: the box keeps the keyboard
   pin.click();
   await later(30);
-  o.pinned = {call: T.pinCalls[0], chips: chips(), on: row.querySelector(".apin").classList.contains("on"), focus: document.activeElement === t,
+  o.pinned = {call: T.pinCalls[0], chips: chips(), on: pinOf(row.dataset.for).classList.contains("on"), focus: document.activeElement === t,
     tip: document.querySelector("#chips .chip.area .go").dataset.tip};
   t.blur();  // left empty: a pinned part keeps its frame
   await later(30);
@@ -2893,7 +2894,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   // a 9th pin: asked in place, the swap naming the part
   T.max = 1;
   await drag(left, B(5).top + 4, 400, B(6).top + 6);
-  document.activeElement.closest(".ansrow").querySelector(".apin").click();
+  pinOf(document.activeElement.closest(".ansrow").dataset.for).click();
   await later(30);
   const ask = document.getElementById("ask");
   o.full = [!ask.hidden, ask.querySelector("[data-swap]").dataset.swap, ask.querySelector("[data-swap]").dataset.tip, PINS.length];
@@ -2905,7 +2906,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   showView("m1#1-4");
   await later(50);
   o.view = {drawn: drawn(), frame: frame(), answer: box("m1#1-4").firstChild.value, whole: document.getElementById("whole").hidden,
-    count: document.getElementById("count").textContent, on: box("m1#1-4").querySelector(".apin").classList.contains("on"),
+    count: document.getElementById("count").textContent, on: pinOf("m1#1-4").classList.contains("on"),
     chipOn: document.querySelector("#chips .chip.area").classList.contains("on")};
   document.getElementById("send").click();
   await later(30);
@@ -2953,13 +2954,16 @@ class AreaPinPage(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_the_areas_box_carries_pin_right_of_the_quick_answer_in_its_look(self):
+    def test_the_areas_pin_sits_on_its_frames_top_right_corner_in_its_look(self):
         b = self.o["box"]
         self.assertEqual((b["key"], b["pin"], b["on"]), ("m1#1-4", "Pin", False))
         self.assertEqual(b["tip"], "Keeps the framed part as a chip under the tabs, after newer prompts and restarts")
-        self.assertEqual(b["sameRow"], [True, True])  # one row, one height with the quick answer
-        self.assertTrue(b["order"] and b["inside"] and b["clear"])  # the placeholder runs under neither
-        self.assertTrue(b["look"])  # a reply's Pin: the same height, corners and type
+        # asked 2026-12-06: a tab flush with the frame's top-right corner, out of the answer row
+        self.assertEqual(b["corner"], [0, 0], b)
+        self.assertTrue(b["host"] and b["offRow"], b)
+        self.assertEqual(b["quickEnd"], 6, b)  # the quick answers alone at the box's right end
+        self.assertTrue(b["clear"])  # the placeholder runs under none of them
+        self.assertTrue(b["look"])  # a reply's Pin: the same height and type
 
     def test_pin_makes_a_chip_named_by_the_areas_first_line_and_keeps_the_keyboard(self):
         p = self.o["pinned"]
@@ -5426,7 +5430,13 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.after = {value: t.value, focus: document.activeElement === t, caret: [t.selectionStart, t.selectionEnd],
     chips: shown(row.querySelector(".quick")), boxes: document.querySelectorAll("#replies .ansrow").length,
     draft: (T.drafts || []).slice(-1)[0], count: document.getElementById("count").textContent,
-    pad: parseFloat(getComputedStyle(t).paddingRight), pin: t.parentElement.querySelector(".apin").offsetWidth};
+    pad: parseFloat(getComputedStyle(t).paddingRight), pin: !!t.parentElement.querySelector(".apin"),
+    own: (() => {  // the block and its box in one frame, Pin on its top-right corner, above the box
+      const w = t.closest(".bgroup"), b = w && w.querySelector(":scope > .apin.own");
+      if (!b) return null;
+      const g = w.getBoundingClientRect(), r = b.getBoundingClientRect();
+      return [Math.round(r.top - (g.top - 4)), Math.round(r.right - (g.right + 10)), r.bottom <= t.getBoundingClientRect().top];
+    })()};
   // emptied again: the chips come back
   t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true}));
   o.back = shown(row.querySelector(".quick"));
@@ -5473,7 +5483,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(30);
   press(document.querySelector('#replies .para[data-key="m1#0"]'));
   await later(30);
-  o.none = [document.activeElement.closest(".ansrow").querySelectorAll(".quick button").length, parseFloat(getComputedStyle(document.activeElement).paddingRight) - document.activeElement.parentElement.querySelector(".apin").offsetWidth];
+  o.none = [document.activeElement.closest(".ansrow").querySelectorAll(".quick button").length, parseFloat(getComputedStyle(document.activeElement).paddingRight)];
   document.activeElement.blur();
   // the four defaults: beside the placeholder in a wide box; on a row of their own under it, wrapping, in a narrow one
   const DEF = [{label: "Agreed", text: "Agreed.", tip: "Approves what the reply proposed."},
@@ -5539,7 +5549,8 @@ class QuickPage(unittest.TestCase):
         self.assertEqual(a["boxes"], 1)  # no other box opened, this one not closed
         self.assertEqual(a["draft"], ["s1", "m1#0", "Intro paragraph.", "Onaylıyorum"])  # saved as typing is
         self.assertEqual(a["count"], "1 answer")
-        self.assertEqual(a["pad"], a["pin"] + 16)  # the box's Pin stays while it holds text: its padding clears it
+        self.assertEqual((a["pad"], a["pin"]), (10, False))  # Pin is on the frame's corner, not in the box: no room kept
+        self.assertEqual(a["own"], [0, 0, True])  # asked 2026-12-06: the block's frame's top-right corner, out of the row
         self.assertTrue(self.o["back"])  # emptied: back
 
     def test_tab_never_lands_on_a_chip(self):
@@ -5560,7 +5571,7 @@ class QuickPage(unittest.TestCase):
         self.assertEqual((a["key"][1], a["key"][3]), ("m1#1-2", long))
 
     def test_an_empty_list_shows_no_chip(self):
-        self.assertEqual(self.o["none"], [0, 16])  # the box's usual padding, plus its Pin's room (quickFit(): pin + 4 + 12)
+        self.assertEqual(self.o["none"], [0, 10])  # the box's usual padding (Pin is on the frame's corner)
 
     def test_the_four_defaults_on_one_row_beside_the_placeholder_when_wide(self):
         w = self.o["wide"]
@@ -6744,7 +6755,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   });
   t = document.activeElement;
   const arow = t.closest(".ansrow");
-  o.rows = {key: arow.dataset.for, isArea: arow.classList.contains("area"), pin: !!arow.querySelector(".apin"),
+  o.rows = {key: arow.dataset.for, isArea: arow.classList.contains("area"), pin: !!document.querySelector(`#replies .apin[data-for="${arow.dataset.for}"]`),
     framed: [...table.querySelectorAll("tr[data-rf]")].map(e => e.dataset.key || (e.querySelector(".area") ? "box" : "own")),
     last: arow.closest(".boxtr").previousElementSibling === rows[2], copied: T.area.slice(n0), agroup: document.querySelectorAll(".agroup").length};
   typeIn(t, "Both need a test.");
@@ -6897,17 +6908,20 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   typeIn(document.activeElement, "Keep this one."); await later(400);
   document.activeElement.blur(); await later(20);
   await drag(Q(2).left + 30, Q(2).top + 4, Q(3).left + 200, Q(3).bottom - 4);
-  const t = document.activeElement, row = t.closest(".ansrow"), pin = row.querySelector(".apin"), q = row.querySelector(".quick button");
-  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tb = t.getBoundingClientRect();
+const pinOf = k => document.querySelector(`#replies .apin[data-for="${k}"]`);  // Pin sits on its frame's corner
+  const t = document.activeElement, row = t.closest(".ansrow"), pin = pinOf(row.dataset.for), q = row.querySelector(".quick button");
+  const pr = pin.getBoundingClientRect(), qr = q.getBoundingClientRect(), tb = t.getBoundingClientRect(), td = pin.parentElement;
+  const c = td.getBoundingClientRect(), cs = getComputedStyle(td);
   o.box = {key: row.dataset.for, pin: pin.textContent, on: pin.classList.contains("on"), tip: pin.dataset.tip,
-    below: row.classList.contains("qbelow"), top: Math.round(pr.top - row.getBoundingClientRect().top), height: Math.round(pr.height) === Math.round(qr.height),
-    sameRow: Math.round(pr.top) === Math.round(qr.top), order: qr.right <= pr.left - 3, under: qr.top >= pr.bottom,
-    inside: pr.right <= tb.right - 5, clearPin: parseFloat(getComputedStyle(t).paddingRight) >= tb.right - pr.left,
+    host: td.tagName === "TD" && td === td.parentElement.lastElementChild && td.parentElement.classList.contains("rf1"),
+    corner: [Math.round(pr.top - c.top - parseFloat(cs.borderTopWidth)), Math.round(c.right - parseFloat(cs.borderRightWidth) - pr.right)],
+    offRow: !row.contains(pin) && pr.bottom <= tb.top, height: Math.round(pr.height) === Math.round(qr.height),
+    below: row.classList.contains("qbelow"), quickEnd: Math.round(tb.right - qr.right),
     clear: parseFloat(getComputedStyle(t).paddingRight) >= tb.right - qr.left};
   o.kept = !ev(pin, "mousedown", pr.left + 4, pr.top + 4);
   pin.click();
   await later(30);
-  o.pinned = {call: T.pinCalls[0], chips: chips(), on: row.querySelector(".apin").classList.contains("on"), focus: document.activeElement === t,
+  o.pinned = {call: T.pinCalls[0], chips: chips(), on: pinOf(row.dataset.for).classList.contains("on"), focus: document.activeElement === t,
     tip: pin.dataset.tip};
   t.blur();  // left empty: pinned rows keep their frame
   await later(30);
@@ -6925,7 +6939,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     blocks: document.querySelectorAll("#replies [data-n]").length, framed: framed(), answer: box("m1#1.2-3").firstChild.value,
     own: (document.querySelector('.ansrow[data-for="m1#1.2"]') || {firstChild: {}}).firstChild.value,
     whole: document.getElementById("whole").hidden, count: document.getElementById("count").textContent,
-    on: box("m1#1.2-3").querySelector(".apin").classList.contains("on"), chipOn: document.querySelector("#chips .chip.area").classList.contains("on"),
+    on: pinOf("m1#1.2-3").classList.contains("on"), chipOn: document.querySelector("#chips .chip.area").classList.contains("on"),
     tableTip: table.dataset.tip || "", styled: getComputedStyle(table.querySelector("th")).fontWeight};
   table.querySelector("th").click();  // the header row: no box (the pin keeps the rows, not the table)
   await later(30);
@@ -6970,14 +6984,12 @@ class RowsPinPage(unittest.TestCase):
         b = self.o["box"]
         self.assertEqual((b["key"], b["pin"], b["on"]), ("m1#1.2-3", "Pin", False))
         self.assertEqual(b["tip"], "Keeps the framed part as a chip under the tabs, after newer prompts and restarts")
-        # the same placing as an area's box: Pin at the top right corner, the quick answers left of it while they fit
-        # beside the placeholder, else on a row of their own under it; the text runs under neither, one height
-        self.assertTrue(b["height"] and b["inside"] and b["clearPin"], b)
-        self.assertLessEqual(b["top"], 8, b)
-        if b["below"]:
-            self.assertTrue(b["under"], b)
-        else:
-            self.assertTrue(b["sameRow"] and b["order"] and b["clear"], b)
+        # as an area's: Pin a tab on the frame's top-right corner (the first framed row's last cell), out of the
+        # answer row, the quick answers alone at the box's right end while they fit beside the placeholder
+        self.assertTrue(b["host"] and b["offRow"] and b["height"], b)
+        self.assertEqual(b["corner"], [0, 0], b)
+        if not b["below"]:
+            self.assertTrue(b["clear"] and b["quickEnd"] == 6, b)
 
     def test_pin_keeps_the_header_and_those_rows_and_the_keyboard(self):
         p = self.o["pinned"]
