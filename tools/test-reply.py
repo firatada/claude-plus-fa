@@ -1677,6 +1677,29 @@ class Pins(unittest.TestCase):
         kept = ar.Pins(self.file).get("A")
         self.assertEqual([(x["id"], x["text"]) for x in kept], [("m1", "## Plan\nShip on **Thursday**.")])
 
+    def test_a_pins_name_is_kept_with_it_and_an_empty_one_removes_it(self):
+        p = ar.Pins(self.file)
+        p.add("A", "m1", 10, "First reply.", now=100)
+        p.add("A", "m1#1-2", 10, "First reply.", now=101, area="Part.")
+        self.assertTrue(p.rename("A", "m1", "  Release   plan\n"))
+        self.assertTrue(p.rename("A", "m1#1-2", "The part"))
+        again = ar.Pins(self.file)  # after a restart
+        self.assertEqual([x.get("name") for x in again.get("A")], ["Release plan", "The part"])
+        self.assertTrue(again.rename("A", "m1", "   "))  # empty: the chip shows its time again
+        self.assertNotIn("name", ar.Pins(self.file).get("A")[0])
+        self.assertFalse(again.rename("A", "m9", "x"))  # no such pin
+        self.assertFalse(again.rename("B", "m1", "x"))
+        again.rename("A", "m1", "x" * 200)
+        self.assertEqual(len(ar.Pins(self.file).get("A")[0]["name"]), ar.PIN_NAME_MAX)
+        again.move("A", "m1#1-2", "m1#1-3", "Part grown.")  # a framed part grown by a drag keeps its name
+        self.assertEqual(ar.Pins(self.file).get("A")[1]["name"], "The part")
+
+    def test_a_bad_name_in_the_file_is_dropped(self):
+        os.makedirs(os.path.dirname(self.file))
+        with open(self.file, "w") as f:
+            f.write('{"A": [{"id": "m1", "text": "ok", "name": 5}, {"id": "m2", "text": "ok", "name": " Two "}]}')
+        self.assertEqual([x.get("name") for x in ar.Pins(self.file).get("A")], [None, "Two"])
+
     def test_label(self):
         self.assertEqual(ar.pin_label("## Plan for the **yearly** plan release next week\nmore"), "Plan for the yearly plan…")
         self.assertEqual(ar.pin_label("\n\n- `cut` it"), "cut it")
@@ -2607,7 +2630,7 @@ class AreaPinPage(unittest.TestCase):
         # the chip shows its pin and time alone (asked 2026-12-06); the words are in its tooltip, below
         self.assertEqual(p["chips"], [[False, "Latest", ""], [True, "10:00", ""]])
         self.assertTrue(p["on"] and p["focus"])
-        self.assertEqual(p["tip"], "Shows this pinned part alone, in its frame: 2. Bunlara ne diyorduk? Planda karar şöyle:")
+        self.assertEqual(p["tip"], "Shows this pinned part alone, in its frame: 2. Bunlara ne diyorduk? Planda karar şöyle:\nDouble-click to rename it.")
 
     def test_a_pinned_part_left_empty_keeps_its_frame(self):
         self.assertEqual(self.o["leftEmpty"], [[[1, 2, 3, 4]], True])
@@ -2641,6 +2664,148 @@ class AreaPinPage(unittest.TestCase):
     def test_unpinned_from_its_chip_latest_shows_again(self):
         u = self.o["unpinned"]
         self.assertEqual((u["view"], u["chips"], u["call"]), (["m2"], [], ["m1#1-5", "unpin"]))
+
+
+# A pin's own name (asked 2026-12-06), in headless Edge: presses on the head as the real window gets them (pointerdown
+# and pointerup on #head, which takes every press for its drag), a double click on a pin's chip, typing, Enter, Esc,
+# leaving the field, an empty name, a slow second click, Latest, and a state pushed while the name is typed.
+PIN_NAME_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const PINS = [{id: "m0", label: "Old words", when: "09:15", text: "Old words here."},
+                {id: "m1", label: "Second", when: "09:30", text: "Second reply."}];
+  T.names = []; T.views = [];
+  T_API.pin_name = (sid, id, name) => {
+    T.names.push([sid, id, name]);
+    const p = PINS.find(p => p.id === id);
+    if (name) p.name = name; else delete p.name;
+    return Promise.resolve({pins: PINS.map(p => Object.assign({}, p))});
+  };
+  const sv = showView;
+  showView = id => { T.views.push(id); return sv(id); };
+  const st = () => ({sid: "s1", name: "x", replies: [{id: "m2", when: "10:00", text: "Newest."}], answers: {}, selections: [],
+    note: "", pins: PINS.map(p => Object.assign({}, p))});
+  reply.show(st());
+  await later(50);
+  const chip = id => document.querySelector(`#chips .go[data-view="${id}"]`);
+  const ev = (el, type) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(type, {bubbles: true,
+    cancelable: true, button: 0, buttons: type === "pointerdown" ? 1 : 0, pointerId: 1, pointerType: "mouse", isPrimary: true,
+    clientX: r.left + 5, clientY: r.top + 5})); };
+  // the release goes to the head when the press redrew the chip (the real window's head holds the pointer captured)
+  const press = async el => { ev(el, "pointerdown"); ev(el.isConnected ? el : document.getElementById("head"), "pointerup"); await later(20); };
+  const field = () => document.querySelector("#chips .ren input");
+  const key = (el, k) => el.dispatchEvent(new KeyboardEvent("keydown", {key: k, bubbles: true, cancelable: true}));
+  const type = (f, v) => { f.value = v; f.dispatchEvent(new Event("input", {bubbles: true})); };
+  const words = id => chip(id).querySelector(".w").textContent;
+  const o = {};
+  await press(chip("m0"));  // a single click shows the pin, no field
+  await later(700);
+  o.single = {views: T.views.slice(), view, field: !!field()};
+  T.views = [];
+  await press(chip("m1")); await press(chip("m1"));  // a double click: shown once, then the field
+  const f = field(), w0 = document.querySelector("#chips .chip .w");
+  o.dbl = {views: T.views.slice(), view, value: f.value, ph: f.placeholder, focus: document.activeElement === f,
+    unpinX: !!document.querySelector("#chips .editing .x"), clear: f.nextElementSibling.hidden,
+    font: getComputedStyle(f).fontSize === getComputedStyle(w0).fontSize && getComputedStyle(f).fontFamily === getComputedStyle(w0).fontFamily,
+    chipH: Math.round(document.querySelector("#chips .editing").getBoundingClientRect().height)};
+  type(f, "Release plan");
+  o.clearShown = !f.nextElementSibling.hidden;
+  key(f, "Enter");
+  await later(30);
+  o.named = {words: words("m1"), named: chip("m1").closest(".chip").classList.contains("named"), names: T.names.slice(),
+    tip: chip("m1").dataset.tip, aria: chip("m1").getAttribute("aria-label"), field: !!field(), on: chip("m1").closest(".chip").classList.contains("on")};
+  await press(chip("m1")); await press(chip("m1"));
+  o.prefill = field().value;
+  const LONG = "A much longer name for this pinned reply than any chip can show";
+  type(field(), LONG);
+  field().blur();  // leaving the field keeps it
+  await later(30);
+  const w = chip("m1").querySelector(".w");
+  o.long = {cut: w.scrollWidth > w.clientWidth, ellipsis: getComputedStyle(w).textOverflow,
+    width: Math.round(chip("m1").closest(".chip").getBoundingClientRect().width), first: chip("m1").dataset.tip.split("\n")[0],
+    name: T.names[T.names.length - 1]};
+  await press(chip("m1")); await press(chip("m1"));
+  type(field(), "Thrown away");
+  key(field(), "Escape");  // Esc puts back the name it had
+  await later(30);
+  o.esc = [words("m1"), T.names.length, !!field()];
+  await press(chip("m1")); await press(chip("m1"));
+  type(field(), "  ");
+  key(field(), "Enter");  // empty: the name goes, the chip shows its time again
+  await later(30);
+  o.empty = [words("m1"), T.names[T.names.length - 1], chip("m1").closest(".chip").classList.contains("named")];
+  await press(chip("m0")); await later(700); await press(chip("m0"));  // a slow second click is a single click
+  o.slow = !!field();
+  await press(document.querySelector('#chips .go[data-view=""]')); await press(document.querySelector('#chips .go[data-view=""]'));
+  o.latest = [!!field(), view];  // Latest is never renamed
+  await press(chip("m0")); await press(chip("m0"));
+  type(field(), "Half typed");
+  reply.show(st());  // the panel's next pass while typing: the field stays as typed
+  await later(30);
+  o.kept = [!!field(), field() && field().value, document.activeElement === field()];
+  await press(chip("m1"));  // a press elsewhere on the head leaves the field, keeping what it holds
+  await later(30);
+  o.left = [!!field(), T.names[T.names.length - 1], words("m0"), view];
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class PinNamePage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(PIN_NAME_TEST, budget=8000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_a_single_click_still_shows_the_pin(self):
+        self.assertEqual(self.o["single"], {"views": ["m0"], "view": "m0", "field": False})
+
+    def test_a_double_click_shows_it_once_then_its_field(self):
+        d = self.o["dbl"]
+        self.assertEqual((d["views"], d["view"]), (["m1"], "m1"))  # the second click does not show it again
+        self.assertEqual((d["value"], d["ph"], d["focus"]), ("", "09:30", True))  # no name yet: empty, its time as placeholder
+        self.assertFalse(d["unpinX"])  # the unpin x is away while the name is typed
+        self.assertTrue(d["clear"])  # nothing to clear yet
+        self.assertTrue(d["font"])
+        self.assertEqual(d["chipH"], 28)  # the chip keeps its height
+        self.assertTrue(self.o["clearShown"])
+
+    def test_enter_keeps_the_name_on_the_chip_and_in_its_tooltip(self):
+        n = self.o["named"]
+        self.assertEqual((n["words"], n["named"], n["field"], n["on"]), ("Release plan", True, False, True))
+        self.assertEqual(n["names"], [["s1", "m1", "Release plan"]])
+        self.assertEqual(n["tip"], "Release plan\nShows this pinned reply of 09:30: Second reply.\nDouble-click to rename it.")
+        self.assertTrue(n["aria"].startswith("Release plan, Pinned reply of 09:30"))
+        self.assertEqual(self.o["prefill"], "Release plan")  # renamed again: the field holds its name
+
+    def test_a_long_name_is_cut_and_shown_whole_in_the_tooltip(self):
+        g = self.o["long"]
+        self.assertTrue(g["cut"])
+        self.assertEqual(g["ellipsis"], "ellipsis")
+        self.assertLess(g["width"], 200)  # the chip stays narrow
+        self.assertEqual(g["first"], "A much longer name for this pinned reply than any chip can show")
+        self.assertEqual(g["name"][2], g["first"])  # leaving the field kept it
+
+    def test_esc_puts_back_the_name_it_had(self):
+        self.assertEqual(self.o["esc"][0], "A much longer name for this pinned reply than any chip can show")
+        self.assertEqual(self.o["esc"][1:], [2, False])  # nothing sent
+
+    def test_an_empty_name_shows_the_time_again(self):
+        self.assertEqual(self.o["empty"], ["09:30", ["s1", "m1", ""], False])
+
+    def test_a_slow_second_click_and_latest_open_no_field(self):
+        self.assertFalse(self.o["slow"])
+        self.assertEqual(self.o["latest"], [False, None])
+
+    def test_a_pass_while_typing_keeps_the_field_and_a_press_elsewhere_keeps_the_name(self):
+        self.assertEqual(self.o["kept"], [True, "Half typed", True])
+        self.assertEqual(self.o["left"], [False, ["s1", "m0", "Half typed"], "Half typed", "m1"])
 
 
 class AreaPins(unittest.TestCase):
@@ -2732,6 +2897,19 @@ class AreaPins(unittest.TestCase):
         p.tabs = [{"s": {"id": "A"}, "t": type("E", (), {"replies": lambda self: []})()}]
         p.reply_pin("A", "m1#1-4", "", "unpin")
         self.assertEqual((p.pins_of("A"), p.drafts.get("A")), ([], {}))  # unpinned, not under Latest: its answer goes
+
+    def test_the_panel_renames_a_pin_and_sends_its_name(self):
+        import queue
+        P = panel_methods("pins_of", "reply_pin_name")
+        P.pins_of.__globals__.update(time=time, err=lambda t: {"t": t, "err": True})
+        p = P()
+        p.reply_mod, p.events, p.reply_key = ar, queue.Queue(), "x"
+        p.pinned = ar.Pins(self.file)
+        p.pinned.add("A", "m1", time.time(), "A reply.")
+        self.assertEqual(p.reply_pin_name("A", "m1", "Release plan")["pins"][0]["name"], "Release plan")
+        self.assertEqual((p.reply_key, p.events.get_nowait()), (None, "reply-state"))
+        self.assertNotIn("name", p.reply_pin_name("A", "m1", "")["pins"][0])
+        self.assertTrue(p.reply_pin_name("A", "gone", "x")["err"])
 
 
 # A second drag while the first area's empty box has the keyboard (headless Edge): the press on blank space leaves
@@ -3993,8 +4171,8 @@ class HistoryPage(unittest.TestCase):
     def test_a_pins_chip_shows_its_time_alone_and_its_words_in_its_tooltip(self):
         c = self.o["chips"]
         self.assertEqual(c[0][0], "Latest")
-        self.assertEqual(c[1], ["25 Nov 15:33", "Shows this pinned reply: Old words here and more.", "Pinned reply of 25 Nov 15:33: Old words here"])
-        self.assertEqual(c[2][:2], ["09:15", "Shows this pinned reply: Today words."])
+        self.assertEqual(c[1], ["25 Nov 15:33", "Shows this pinned reply: Old words here and more.\nDouble-click to rename it.", "Pinned reply of 25 Nov 15:33: Old words here"])
+        self.assertEqual(c[2][:2], ["09:15", "Shows this pinned reply: Today words.\nDouble-click to rename it."])
         self.assertLess(self.o["chipW"], 130)
 
 

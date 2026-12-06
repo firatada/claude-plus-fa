@@ -212,6 +212,19 @@ body[class*="sizing-"] { user-select: none; }
 .chip .x { flex: none; width: 24px; margin-left: -6px; justify-content: center; color: var(--faint); border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
 .chip .x:hover { color: var(--red-deep); }
 .chip .x svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* a pin's own name (a double click on its chip, asked 2026-12-06): the chip stays narrow, a long name cut with "…" and
+   whole in its tooltip. Renamed, the chip's words become a field (inline-editing.md: quiet chrome, a tint and one
+   underline, the chip's own type; the clear x inside it while it holds text; the unpin x away meanwhile) */
+.chip.named .w { max-width: 140px; }
+.chip .ren { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 10px; }
+.chip .ren svg { width: 11px; height: 11px; fill: var(--blue); flex: none; }
+.chip .ren input { width: 140px; height: 20px; padding: 0 3px; border: 0; border-bottom: 1px solid var(--blue); border-radius: 0;
+  background: #f5f8ff; color: var(--text); font: inherit; outline: none; }
+.chip .ren input::placeholder { color: var(--faint); }
+.chip .ren .clr { width: 20px; height: 20px; padding: 0; justify-content: center; color: var(--faint); }
+.chip .ren .clr:hover { color: var(--text); }
+.chip .ren .clr[hidden] { display: none; }
+.chip .ren .clr svg { width: 8px; height: 8px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 /* "8 pins is the most": asked in place, under the head */
 #ask { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 16px 8px var(--edge); background: #fffbeb;
   border-bottom: 1px solid #fde68a; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; color: var(--text);
@@ -2423,17 +2436,78 @@ function areaPinsSync() {  // the framed parts' Pin follows the pins at once, al
     b.dataset.tip = areaPinTip(on);
   }
 }
+// A pin's own name (asked 2026-12-06): a double click on a pin's chip (never Latest) turns its words into a field
+// holding the name (empty when it has none; its placeholder the time, which an empty name shows again). Enter or
+// leaving the field keeps what it holds, Esc puts back the name it had, an empty one removes the name. The first click
+// of the double click has already shown the pin, as any single click; the second does nothing else.
+const DBL_MS = 500;  // Windows' default double-click time: a second release on the same chip within it renames
+const PIN_NAME_MAX = 80;  // = agent-reply.py PIN_NAME_MAX
+let ren = null, lastChip = null;  // ren: {sid, id, was, input} while a chip's name is typed
+function renameStart(id) {
+  const p = S && (S.pins || []).find(p => p.id === id);
+  if (!p) return;
+  if (ren) renameEnd(true, true);
+  tipHide();
+  ren = {sid: S.sid, id, was: p.name || "", input: null};
+  drawChips();
+  ren.input.focus();
+  ren.input.select();
+  size();
+}
+// keep: the field's text (an empty one removes the name), else the name it had; quiet: drawChips() is drawing already
+function renameEnd(keep, quiet) {
+  if (!ren) return;
+  const r = ren, i = r.input, name = keep && i ? i.value.replace(/\s+/g, " ").trim().slice(0, PIN_NAME_MAX) : r.was;
+  ren = null;
+  if (name !== r.was) {
+    const p = S && S.sid === r.sid && (S.pins || []).find(p => p.id === r.id);
+    if (p) { if (name) p.name = name; else delete p.name; }  // shown at once; the store's answer follows
+    Promise.resolve(api().pin_name(r.sid, r.id, name)).then(res => {
+      if (!res || !S || S.sid !== r.sid) return;
+      if (res.err) { say(res.t, true); return; }
+      if (res.pins) { S.pins = res.pins; drawChips(); size(); }
+    });
+  }
+  if (i && document.activeElement === i) i.blur();
+  if (!quiet) { drawChips(); size(); }
+}
+function renameWire(i) {
+  const clr = i.nextElementSibling;
+  i.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Enter") { e.preventDefault(); renameEnd(true); }
+    else if (e.key === "Escape") { e.preventDefault(); renameEnd(false); }
+  });
+  i.addEventListener("input", () => { clr.hidden = !i.value; });
+  i.addEventListener("blur", () => { if (ren && ren.input === i) renameEnd(true); });
+  clr.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); });  // the field keeps the keyboard
+  clr.addEventListener("click", () => { i.value = ""; clr.hidden = true; i.focus(); });
+}
 function drawChips() {
+  if (ren) {
+    const same = S.sid === ren.sid && (S.pins || []).some(p => p.id === ren.id);
+    if (same && ren.input && ren.input.isConnected) return;  // the field stays as typed
+    if (!same) renameEnd(S.sid !== ren.sid, true);  // another session shown: kept as typed; the pin gone: nothing kept
+  }
   const pins = S.pins || [];
   const latest = !view && !xview;
   $("chips").innerHTML = !pins.length ? "" : `<span class="chip${latest ? " on" : ""}"><button type="button" class="go" tabindex="-1" data-view="" aria-pressed="${latest}" data-tip="Shows the replies since your last prompt"><span class="w">Latest</span></button></span>` +
-    // a pin's chip: its pin, its time and its x, so a row of them fits (asked 2026-12-06); its words are in its tooltip
+    // a pin's chip: its pin, its name or else its time, and its x, so a row of them fits (asked 2026-12-06); its
+    // words are in its tooltip, under the name in full (tooltip.md: a cut-off label shows in full)
     pins.map(p => {
-      const on = view === p.id, first = p.text.trim().split("\n")[0];
+      const on = view === p.id, first = p.text.trim().split("\n")[0], name = p.name || "";
       const words = p.area ? p.label : (first.length > 120 ? first.slice(0, 120) + "…" : first);
-      const tip = (p.area ? "Shows this pinned part alone, in its frame: " : "Shows this pinned reply: ") + words;
-      return `<span class="chip${on ? " on" : ""}${p.area ? " area" : ""}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${p.when ? `<span class="w">${esc(p.when)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(p.label)}" data-tip="${p.area ? "Unpins this part. Its chip and the text kept with it go" : "Unpins this reply. Its chip and the text kept with it go"}">${X}</button></span>`;
+      const of = name && p.when ? " of " + p.when : "";
+      const tip = (name ? name + "\n" : "") + (p.area ? `Shows this pinned part${of} alone, in its frame: ` : `Shows this pinned reply${of}: `) +
+        words + "\nDouble-click to rename it.";
+      const cls = `chip${on ? " on" : ""}${p.area ? " area" : ""}${name ? " named" : ""}`;
+      if (ren && ren.id === p.id)
+        return `<span class="${cls} editing"><span class="ren">${PIN}<input type="text" maxlength="${PIN_NAME_MAX}" spellcheck="false" autocomplete="off" aria-label="Name of this pin" placeholder="${esc(p.when || "")}" value="${esc(name)}" data-tip="Enter keeps the name, Esc cancels. Left empty, the chip shows its time."><button type="button" class="clr" tabindex="-1" aria-label="Clear the name" data-tip="Clears the name"${name ? "" : " hidden"}>${X}</button></span></span>`;
+      const label = name || p.when;
+      return `<span class="${cls}"><button type="button" class="go" tabindex="-1" data-view="${esc(p.id)}" aria-pressed="${on}" aria-label="${esc((name ? name + ", " : "") + (p.area ? "Pinned part" : "Pinned reply") + (p.when ? " of " + p.when : "") + ": " + p.label)}" data-tip="${esc(tip)}">${PIN}${label ? `<span class="w">${esc(label)}</span>` : ""}</button><button type="button" class="x" tabindex="-1" data-unpin="${esc(p.id)}" aria-label="Unpin ${esc(name || p.label)}" data-tip="${p.area ? "Unpins this part. Its chip and the text kept with it go" : "Unpins this reply. Its chip and the text kept with it go"}">${X}</button></span>`;
     }).join("");
+  if (ren) { ren.input = $("chips").querySelector(".ren input"); if (ren.input) renameWire(ren.input); else ren = null; }
 }
 function showView(id) {
   if (view === (id || null) && !xview) return;
@@ -3143,6 +3217,8 @@ new ResizeObserver(size).observe($("head"));  // pins or a wrapped tab row chang
 let pressed = null;
 $("head").addEventListener("pointerdown", e => {
   if (e.button !== 0) return;
+  if (e.target.closest(".ren")) return;  // in a pin's name field: the caret goes where pressed, nothing moves
+  if (ren) renameEnd(true);  // a press elsewhere on the head leaves the field (the press keeps it from blurring)
   e.preventDefault();
   try { $("head").setPointerCapture(e.pointerId); } catch (_) {}
   pressed = {b: e.target.closest("button, a.lnk"), x: e.screenX, y: e.screenY, n: api().press()};
@@ -3154,8 +3230,13 @@ $("head").addEventListener("pointerup", e => {
   if (!pressed || e.button !== 0) return;
   const {b, n} = pressed;
   pressed = null;
+  // a pin's chip released twice on the same chip within DBL_MS: the second renames it (the first showed it)
+  const pin = b && b.classList.contains("go") && b.dataset.view ? b.dataset.view : "";
+  const dbl = !!pin && !!lastChip && lastChip.id === pin && e.timeStamp - lastChip.t <= DBL_MS;
+  lastChip = pin && !dbl ? {id: pin, t: e.timeStamp} : null;
   n.then(id => api().release(id)).then(moved => {
     document.body.classList.remove("moving");
+    if (moved) lastChip = null;
     if (moved || !b) return;
     if (b.matches("a.lnk")) { openLink(b); return; }  // the folder: the window, its tab and any answer box stay as they are
     // the head's press is cancelled, so the keyboard stays in an answer box being typed in: it is left first, so
@@ -3167,7 +3248,7 @@ $("head").addEventListener("pointerup", e => {
     }
     else if (b.id === "fold") api().fold();
     else if (b.id === "close") api().close();  // the reply window alone; the panel's Reply window button opens it again
-    else if (b.classList.contains("go")) showView(b.dataset.view || null);
+    else if (b.classList.contains("go")) { if (dbl) renameStart(pin); else showView(b.dataset.view || null); }
     else if (b.classList.contains("x")) pinDo("unpin", b.dataset.unpin);
   });
 });

@@ -5637,6 +5637,13 @@ class ReplyApi:
         except Exception as e:
             return err("Could not pin it: %s." % e)
 
+    def pin_name(self, sid, rid, name):
+        # a pin's own name, typed in its chip after a double click ("" removes it: the chip shows its time again)
+        try:
+            return self._p.reply_pin_name(str(sid), str(rid), name if isinstance(name, str) else "")
+        except Exception as e:
+            return err("Could not rename it: %s." % e)
+
     def copy(self, sid, answers):
         # Copy: the same text Send to Session pastes (Panel.reply_text)
         try:
@@ -8796,7 +8803,7 @@ class Panel:
     def pins_of(self, sid):
         """The session's pinned replies for its chips, in the order they were pinned: id, the chip's words, the
         reply's time (with the day when it is not today) and its text; a pinned area also "area" true, its chip's
-        words its first line (area_label())."""
+        words its first line (area_label()); a pin the user named also "name"."""
         mod, out = self.reply_mod, []
         today = time.strftime("%Y-%m-%d")
         for p in (self.pinned.get(sid) if self.pinned else []):
@@ -8806,10 +8813,24 @@ class Panel:
                 lt = time.localtime(at)
                 when = time.strftime("%H:%M" if time.strftime("%Y-%m-%d", lt) == today else "%d %b %H:%M", lt)
             if "area" in p:
-                out.append({"id": p["id"], "label": mod.area_label(p["area"]), "when": when, "text": p["text"], "area": True})
+                q = {"id": p["id"], "label": mod.area_label(p["area"]), "when": when, "text": p["text"], "area": True}
             else:
-                out.append({"id": p["id"], "label": mod.pin_label(p["text"]), "when": when, "text": p["text"]})
+                q = {"id": p["id"], "label": mod.pin_label(p["text"]), "when": when, "text": p["text"]}
+            if p.get("name"):
+                q["name"] = p["name"]
+            out.append(q)
         return out
+
+    def reply_pin_name(self, sid, rid, name):
+        """A pin's own name, from its chip's field (agent-reply.py Pins.rename()); "" removes it. Returns the
+        session's pins."""
+        if not self.pinned:
+            return err("Pins are not available (the reply rules did not load).")
+        if not self.pinned.rename(sid, rid, name):
+            return err("That pin is gone.")
+        self.reply_key = None
+        self.events.put("reply-state")
+        return {"pins": self.pins_of(sid)}
 
     def reply_pin(self, sid, rid, text, mode, area="", old=""):
         """Pin, unpin, or unpin the oldest and pin (the page's answer to the limit); "move": a pinned area (old) grown

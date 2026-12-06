@@ -29,6 +29,7 @@ IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")  # what Claude Code attac
 TOKEN = re.compile("\ue000([^\ue000\ue001]+)\ue001")
 PIECE = re.compile("\ue002([^\ue002\ue003]+)\ue003")
 PIN_MAX = 8            # pinned replies per session
+PIN_NAME_MAX = 80      # characters of a pin's own name (its chip shows it cut with "…", its tooltip whole)
 MARKER = re.compile(r"(?<!\S):(\d+)(?!\S)")  # a ":N" as quote-reply.py reads it
 # HEAD asks Claude to act (asked 2026-11-29: a heading that only explained the format sometimes drew a reply close
 # to its own quoted one), and says that what was left without a comment stands as written while an unanswered question
@@ -639,7 +640,8 @@ class Pins:
     whatever the transcript does afterwards (newer prompts, compaction). A pinned area (asked 2026-12-04: part of a
     reply, framed by a drag) is a pin like any: its id is the area's key ("<message id>#<a>-<b>"), text the whole
     reply's, and "area" the area's own markdown (its chip's words). At most PIN_MAX per session, areas counted: a pin
-    past it is refused ("full") until one goes; swap() unpins the oldest and pins the new one in one step. The page's
+    past it is refused ("full") until one goes; swap() unpins the oldest and pins the new one in one step. A pin the
+    user named (a double click on its chip, asked 2026-12-06) also holds "name", kept with it as the pin is. The page's
     API thread changes it while the poll loop reads it: a lock."""
 
     def __init__(self, path=None):
@@ -653,6 +655,9 @@ class Pins:
                     q = {"id": str(p["id"]), "at": p.get("at"), "text": str(p["text"]), "pinned": p.get("pinned") or 0}
                     if area_of(q["id"]):
                         q["area"] = str(p.get("area") or "")
+                    name = pin_name(p.get("name"))
+                    if name:
+                        q["name"] = name
                     keep.append(q)
             if keep:
                 self.data[str(sid)] = keep[-PIN_MAX:]
@@ -702,6 +707,22 @@ class Pins:
             self.save()
         return True
 
+    def rename(self, sid, rid, name):
+        """The pin's own name (pin_name()); an empty one removes it, so its chip shows its time again. True when the
+        pin is there (whether or not the name changed)."""
+        name = pin_name(name)
+        with self.lock:
+            p = next((p for p in self.data.get(sid) or [] if p["id"] == rid), None)
+            if p is None:
+                return False
+            if (p.get("name") or "") != name:
+                if name:
+                    p["name"] = name
+                else:
+                    p.pop("name", None)
+                self.save()
+        return True
+
     def remove(self, sid, rid):
         with self.lock:
             lst = self.data.get(sid) or []
@@ -717,6 +738,11 @@ class Pins:
 
     def save(self):
         save_json(self.path, self.data)
+
+
+def pin_name(name):
+    """A pin's name as kept: text only, whitespace runs as one space, at most PIN_NAME_MAX characters; "" for none."""
+    return " ".join(str(name).split())[:PIN_NAME_MAX].rstrip() if isinstance(name, str) else ""
 
 
 def pin_label(text, words=5, cap=32):
