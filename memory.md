@@ -127,8 +127,8 @@ This file is an index: before changing or answering anything about a topic that 
 
 ## Field Agents: alert
 - `agent-alert.html` in a second pywebview window, made hidden (`on_top`, `focus=False`, frameless, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), shown top centre of the monitor holding the foreground window with `ShowWindow(SW_SHOWNOACTIVATE)`, its four corners rounded by a region at the panel's radius ([`memory/windows.md`](./memory/windows.md) § Rounded corners and the soft shadow), its 3 px red frame drawn at `--r-card`, sized 93 + 36 a row, 4 rows then "and n more".
-- `check_alerts()` after every live pass and scan: a session that waits joins once per wait; while its own window is in front (`in_front()`: a terminal counts only when its title shows the session's name) it is held back and announced once that window leaves; a session no longer waiting leaves; the alert hides when none is left. Nothing is marked announced before the page says `ready()`; the window is looked up in `alert_up()`.
-- Each new row plays `mascot/knock.wav` (three deep knocks, 1.3 s, made by `tools/knock-sound.py`) through `winsound` asynchronously.
+- `check_alerts()` after every live pass and scan: a session that waits joins and knocks once per question (known by `waitingFor` and `statusUpdatedAt`, kept in `alerted.json`; forgotten only when the session is read open and not waiting, so a missed read or a panel restart knocks nothing, and the alert comes back silently); while its own window is in front (`in_front()`: a terminal counts only when its title shows the session's name) it is held back and announced once that window leaves; a session no longer waiting leaves; the alert hides when none is left. Nothing is marked announced before the page says `ready()`; the window is looked up in `alert_up()`.
+- Each new question plays `mascot/knock.wav` (three deep knocks, 1.3 s, made by `tools/knock-sound.py`) through `winsound` asynchronously.
 - A click on a row brings that window forward and drops the row; the cross clears the alert. Tray menu: Alerts and Alert Sound, kept in `options.json`.
 - Rows: the name keeps up to 60 % of the row, the folder the rest, losing its start (CSS in `agent-alert.html`); the row's tooltip is the full folder, after the full name when cut.
 
@@ -149,7 +149,7 @@ This file is an index: before changing or answering anything about a topic that 
 - `links.log`: one line per flash of a visible window while a session window is in front (`brought forward: <exe> <s> after the Ctrl+click`, `could not bring forward: ...`, `left flashing: <exe> (...)` once per window per 30 s). WSLg's invisible `msrdc.exe` RemoteApp window is never logged or raised.
 
 ## Cache warning
-- A red ! on an open idle session's card 15 and 5 minutes before its prompt cache expires (blinking, a sound each), a grey ring once expired, tooltip with minutes left and context tokens, switch in the settings view: [`memory/cache-warning.md`](./memory/cache-warning.md).
+- A red ! on an open idle session's card 15 and 5 minutes before its prompt cache expires (blinking, one sound per idle stretch), a grey ring once expired, tooltip with minutes left and context tokens, switch in the settings view: [`memory/cache-warning.md`](./memory/cache-warning.md).
 
 ## Keep-alive
 - Off by default: an open idle session over 100k tokens gets a headless forked resume (`claude -p --resume --fork-session`, hooks off, nothing saved) 10 minutes before its cache expires, 3 at most per idle stretch, which reads and so refreshes the session's cache without touching its window or transcript and can run no tool; a green ↻ on the card says when, and which sessions it skips: [`memory/keepalive.md`](./memory/keepalive.md).

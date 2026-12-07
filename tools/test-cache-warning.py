@@ -1,11 +1,12 @@
 # Unit tests for Field Agents' cache warning (agent-panel.pyw): an open session left idle gets a mark on its card
-# 15 and 5 minutes before its prompt cache expires, with one sound each, and a quieter mark once it has expired.
+# 15 and 5 minutes before its prompt cache expires, with one sound for the mark, and a quieter mark once it has expired.
 #   - cache_of(): the cache's lifetime and the context size read from made-up transcripts (1 h, 5 min, a GLM session,
 #     a subagent's line, a newest reply that wrote nothing);
 #   - cache_stage(): the thresholds at 45, 55 and 60 minutes, by fake clock; closed and working sessions never warn, a
 #     session waiting for an answer does; a 5-minute cache is never warned;
 #   - the reset: a prompt (a newer last activity, last_at()) clears the mark and arms the sounds again;
-#   - the one-sound rule (cache_rings(), check_cache()): one sound per stage per idle stretch, one sound for several
+#   - the one-sound rule (cache_rings(), check_cache()): one sound per idle stretch (a second at stage 2 only when
+#     asked for), silent when the mark goes and comes back for the same stretch, one sound for several
 #     sessions crossing together (the more urgent), none at expiry, none on the first pass after start, none with the
 #     tray's Alert Sound off or the setting off;
 #   - cache_view(): what the page gets.
@@ -153,18 +154,30 @@ class CacheWarning(unittest.TestCase):
         self.assertEqual(s["at"], t1)
         self.assertEqual(self.p["cache_stage"](s, t1 + 1), 0)
         loud, rung = self.p["cache_rings"](rung, [s], t1 + 1, True)
-        self.assertEqual((loud, rung), (0, {}))
+        self.assertEqual((loud, rung), (0, {"a": (T0, 1)}))
         # and 45 minutes after that the first sound comes again
         loud, rung = self.p["cache_rings"](rung, [s], t1 + 45 * MIN, True)
         self.assertEqual(loud, 1)
 
     # ----- the one-sound rule -----
-    def test_one_sound_per_stage_never_repeated(self):
-        s, rung, heard = self.session(), {}, []
-        for minute in range(40, 70):
-            loud, rung = self.p["cache_rings"](rung, [s], T0 + minute * MIN, True)
-            heard += [(minute, loud)] if loud else []
-        self.assertEqual(heard, [(45, 1), (55, 2)])
+    def test_one_sound_per_idle_stretch_a_second_only_when_asked(self):
+        for again, want in ((False, [(45, 1)]), (True, [(45, 1), (55, 2)])):
+            s, rung, heard = self.session(), {}, []
+            for minute in range(40, 70):
+                loud, rung = self.p["cache_rings"](rung, [s], T0 + minute * MIN, True, again=again)
+                heard += [(minute, loud)] if loud else []
+            self.assertEqual(heard, want, again)
+
+    def test_a_mark_that_goes_and_comes_back_for_the_same_stretch_is_silent(self):
+        s = self.session()
+        loud, rung = self.p["cache_rings"]({}, [s], T0 + 46 * MIN, True)
+        self.assertEqual(loud, 1)
+        # working for a moment, missed by one read, gone from the list
+        for sessions in ([dict(s, status="busy")], [dict(s, status=None)], []):
+            loud, rung = self.p["cache_rings"](rung, sessions, T0 + 47 * MIN, True)
+            self.assertEqual(loud, 0)
+            loud, rung = self.p["cache_rings"](rung, [s], T0 + 48 * MIN, True)
+            self.assertEqual(loud, 0)
 
     def test_sessions_crossing_together_make_one_sound_the_more_urgent(self):
         a, b, c = self.session("a"), self.session("b"), self.session("c")
@@ -200,12 +213,12 @@ class CacheWarning(unittest.TestCase):
         self.p["check_cache"](panel)
         clock["now"] = T0 + 61 * MIN
         self.p["check_cache"](panel)
-        self.assertEqual(self.played, ["cache-last.wav"])
+        self.assertEqual(self.played, [], "already marked at the restart: no second sound at stage 2")
         # a prompt, then 45 idle minutes: the soft sound
         s["at"] = T0 + 62 * MIN
         clock["now"] = s["at"] + 45 * MIN
         self.p["check_cache"](panel)
-        self.assertEqual(self.played, ["cache-last.wav", "cache-soon.wav"])
+        self.assertEqual(self.played, ["cache-soon.wav"])
         self.p["time"] = real_time
 
     def test_check_cache_is_silent_with_alert_sound_off_or_the_setting_off(self):

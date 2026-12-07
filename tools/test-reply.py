@@ -1717,7 +1717,7 @@ class Markdown(unittest.TestCase):
     def test_a_code_block_is_drawn_open_short_or_long(self):
         short, long = self.md["codes"]
         for h in (short, long):  # a block like any other: its key and its hint; the head keeps its own tooltip
-            self.assertTrue(h.startswith('<div class="para code open" data-key="k" data-tip="Click to answer this code block">'
+            self.assertTrue(h.startswith('<div class="para code open" data-key="k" data-tip="Click to answer this item">'
                                          '<button type="button" data-tip="Hides the code">'), h[:140])
         self.assertIn("<span>1 line</span>", short)
         self.assertIn("<span>60 lines</span>", long)
@@ -1771,7 +1771,7 @@ class Markdown(unittest.TestCase):
         self.assertEqual(self.md["lists"], [["li", "1.", 0, "one"], ["li", "2.", 0, "two more"], ["li", "•", 0, "dot"],
                                             ["li", "•", 2, "nested"]])
         self.assertEqual(self.md["quote"]["text"], "a\nb")
-        tip = 'data-tip="Click to answer this paragraph"'
+        tip = 'data-tip="Click to answer this item"'
         self.assertEqual(self.md["heads"], [f'<div class="para h h1" data-key="k" {tip}>H1</div>',
                                             f'<div class="para h h2" data-key="k" {tip}>H2</div>',
                                             f'<div class="para h" data-key="k" {tip}>H3</div>'])
@@ -1786,8 +1786,7 @@ class Markdown(unittest.TestCase):
             self.assertEqual(c[k], "", k)  # selected: text selected in a code block opens and closes nothing
 
     def test_the_hint_says_what_a_click_does(self):
-        self.assertEqual(self.md["tips"], ["Click to answer this paragraph", "Click to answer this item",
-                                           "Click to answer this table", "Click to answer this code block"])
+        self.assertEqual(self.md["tips"], ["Click to answer this item"] * 4)
 
     def test_a_code_blocks_source_is_its_fence_and_lines(self):
         self.assertEqual(self.md["codeSrc"], [[["p", "Intro.", 0], ["code", "```py\nx = 1\n```", 4], ["p", "After.", 6]],
@@ -4023,7 +4022,7 @@ class CodeAnswerPage(unittest.TestCase):
         self.assertEqual(self.o["errs"], [])
 
     def test_its_hint_says_a_click_answers_it(self):
-        self.assertEqual((self.o["tip"], self.o["key"]), ("Click to answer this code block", "m1#1"))
+        self.assertEqual((self.o["tip"], self.o["key"]), ("Click to answer this item", "m1#1"))
 
     def test_a_click_on_its_code_opens_its_box_under_it_and_a_second_closes_it_empty(self):
         self.assertEqual(self.o["opened"], [["m1#1"], True, True])  # under it, caret in it; no hint while open
@@ -7720,13 +7719,13 @@ class TableRowsPage(unittest.TestCase):
 
     def test_every_body_row_is_a_block_with_its_own_hint(self):
         self.assertEqual(self.o["keys"], ["m1#1.1", "m1#1.2", "m1#1.3"])
-        self.assertEqual(self.o["tips"], ["Click to answer this table"] + ["Click to answer this row"] * 3)
+        self.assertEqual(self.o["tips"], ["Click to answer this item"] * 4)
 
     def test_a_row_click_opens_its_box_under_it_as_wide_as_the_table(self):
         r = self.o["row2"]
         self.assertEqual((r["key"], r["under"], r["cells"], r["span"], r["tipGone"]), ("m1#1.2", True, 1, 4, True))
         self.assertTrue(r["wide"], r)
-        self.assertEqual(r["label"], "Your answer to this row. Hold Space to speak it.")
+        self.assertEqual(r["label"], "Your answer to this item. Hold Space to speak it.")
         self.assertEqual(self.o["tableWidthAfter"], r["tableKept"])  # the box adds no width to the table
 
     def test_the_header_row_answers_the_table_as_a_whole(self):

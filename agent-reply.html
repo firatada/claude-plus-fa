@@ -765,7 +765,7 @@ function inline(t) {
 }
 
 function blockHtml(b, key) {
-  const k = `data-key="${esc(key)}" data-tip="${paraTip(b.kind)}"`;
+  const k = `data-key="${esc(key)}" data-tip="${paraTip()}"`;
   if (b.kind === "code") {
     const first = b.lines.find(l => l.trim()) || "";
     const n = b.lines.length;
@@ -778,7 +778,7 @@ function blockHtml(b, key) {
     const row = (cs, tag) => b.head.map((_, j) => `<${tag}${al(j)}>${inline(cs[j] || "")}</${tag}>`).join("") + "</tr>";
     // a body row is a block: its key "<message id>#<table>.<row>" (rows from 1); the header row answers the table
     return `<div class="para table" ${k}><table><thead><tr>${row(b.head, "th")}</thead><tbody>${b.rows.map((r, j) =>
-      `<tr class="para row" data-key="${esc(key)}.${j + 1}" data-tip="${paraTip("row")}">` + row(r, "td")).join("")}</tbody></table></div>`;
+      `<tr class="para row" data-key="${esc(key)}.${j + 1}" data-tip="${paraTip()}">` + row(r, "td")).join("")}</tbody></table></div>`;
   }
   if (b.kind === "pre") return `<div class="para pre" ${k}>${esc(b.src)}</div>`;
   if (b.kind === "quote") return `<div class="para quote" ${k}>${inline(b.text).replace(/\n/g, "<br>")}</div>`;
@@ -826,11 +826,11 @@ function histTip(when, words) {
   const w = String(words || "").replace(/\s+/g, " ").trim();
   return (when ? when + "\n" : "") + (w.length > HIST_TIP_WORDS ? w.slice(0, HIST_TIP_WORDS - 1).trimEnd() + "…" : w);
 }
-function kindWord(kind) {  // what the screen calls a block: in its hint, its box's Pin and its pin's chip
+function kindWord(kind) {  // what the screen calls a block: in its box's Pin and its pin's chip
   return kind === "table" ? "table" : kind === "row" ? "row" : kind === "li" ? "item" : kind === "code" ? "code block" : "paragraph";
 }
-function paraTip(kind) {  // the hint of a block whose box is shut (an open box's block has none)
-  return `Click to answer this ${kindWord(kind)}`;
+function paraTip() {  // the hint of a block whose box is shut (an open box's block has none): one wording for all kinds
+  return "Click to answer this item";
 }
 // A table row's own key "<message id>#<table>.<row>", or rows a to b of it answered as a whole (an area of rows)
 // "<message id>#<table>.<a>-<b>"; rows count from 1. {rid, n, a, b, many} or null (pure, node-tested)
@@ -1542,7 +1542,6 @@ function grow(t) {  // the box grows with its text by itself; while dictated wor
   t.style.minHeight = g ? g.offsetHeight + "px" : "";
   size();
 }
-function kindOf(p) { return ["table", "row", "li", "code"].find(k => p.classList.contains(k)) || "para"; }
 // a block's own box, right after it (an area's box after the area's last block is not that block's); a table row's
 // stands in a row of its own under it (.boxtr), one cell as wide as the table
 function ownRow(p) {
@@ -1619,7 +1618,7 @@ function openBox(p, text, animate, files) {
     row = document.createElement("div");
     row.className = "ansrow" + (animate ? " new" : "");
     row.dataset.for = p.dataset.key;
-    row.innerHTML = boxHtml(`Your answer to this ${p.tagName === "TR" ? "row" : "paragraph"}. Hold Space to speak it.`);
+    row.innerHTML = boxHtml("Your answer to this item. Hold Space to speak it.");
     boxify(row.firstChild);
     if (p.tagName === "TR") {
       const b = boxTr(p, row);
@@ -1801,7 +1800,7 @@ function unframe(row) {  // an area's box goes, and its frame: the blocks stand 
 }
 function tipFor(p) {  // the paragraph's tooltip says what a click does; none while its box is open
   if (ownRow(p)) delete p.dataset.tip;
-  else p.dataset.tip = paraTip(kindOf(p));
+  else p.dataset.tip = paraTip();
 }
 // ---------- pictures and files in a box: what the terminal takes on a paste, the box takes too (asked 2026-11-26),
 // in at the caret, inside the sentence (asked 2026-11-27: "Kelimeyi yazdım, sonra yapıştırdım. Kelimeyi yazmaya devam

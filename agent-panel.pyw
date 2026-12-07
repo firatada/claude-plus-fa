@@ -5,7 +5,7 @@
 # figure in its level colour (the hero's head until there is one); click it to show or hide; Ctrl+Alt+C does the same. The look is agent-panel.html, shown in a WebView2 window by pywebview.
 # When a session starts waiting for an answer, agent-alert.html shows over every window and a knock
 # sounds (tray menu: Alerts, Alert Sound). An open session left idle gets a red ! on its card 15 and 5 minutes
-# before its prompt cache expires, with a sound each time (check_cache()). A card counts what its session runs in the background (child
+# before its prompt cache expires, with one sound (check_cache()). A card counts what its session runs in the background (child
 # `claude` runs and subagents) while any run. The Status button under the list opens status.claude.com; its dot
 # follows that page's public API. Screenshots the user takes are kept in Desktop\screenshots and move into a
 # session's folder when pasted there (agent-panel-shots.py); the last three, and any the user pinned, stay on
@@ -30,6 +30,8 @@ HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel.htm
 MASCOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-mascot")
 ALERT_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-alert.html")
 KNOCK = os.path.join(MASCOT, "knock.wav")
+ALERTED_FILE = os.path.join(os.path.expanduser("~"), ".claude", "state", "agent-panel", "alerted.json")
+ALERTED_MAX = 200      # questions remembered as announced, the newest kept
 CACHE_SOUNDS = {1: os.path.join(MASCOT, "cache-soon.wav"), 2: os.path.join(MASCOT, "cache-last.wav")}
 SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-shots.py")
 SHOTS_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-shots.html")
@@ -1542,12 +1544,14 @@ def cache_view(s, now, rec=None, keep=False, warn=True, away=False):
             "kept": kept}
 
 
-def cache_rings(rung, sessions, now, on, recs=None, keep=False, away=()):
+def cache_rings(rung, sessions, now, on, recs=None, keep=False, away=(), again=False):
     """check_cache()'s rule, kept apart for the tests: (the stage to sound now, 0 for none; the new record).
     `rung` maps a session id to (when its cache was last used, cache_base(); the highest stage already sounded or
-    seen since); a keep-alive moves that time as a prompt does, so a later warning sounds again. `recs`: the
-    keep-alive records by session id, `keep` the keep-alive setting, `away` the ids on GLM or Codex."""
-    out, loud, recs = {}, 0, recs or {}
+    seen since); a keep-alive moves that time as a prompt does, so a later warning sounds again. The record is kept
+    while the mark is away, so one that goes and comes back for the same idle stretch is silent. One sound per
+    stretch; `again`: a second one at stage 2. `recs`: the keep-alive records by session id, `keep` the keep-alive
+    setting, `away` the ids on GLM or Codex."""
+    out, loud, recs = dict(rung), 0, recs or {}
     for s in sessions if on else ():
         rec = recs.get(s["id"])
         stage = cache_stage(s, now, rec, keep and keepalive_fits(s, rec, s["id"] in away))
@@ -1556,7 +1560,7 @@ def cache_rings(rung, sessions, now, on, recs=None, keep=False, away=()):
         base = cache_base(s, rec)
         at, before = rung.get(s["id"], (None, 0))
         before = before if at == base else 0  # a newer base: a prompt, a reply or a keep-alive started a new stretch
-        if stage < 3 and stage > before:
+        if stage < 3 and stage > before and (again or not before):
             loud = max(loud, stage)
         out[s["id"]] = (base, max(stage, before))
     return loud, out
@@ -5085,6 +5089,26 @@ def load_opts():
     return opts
 
 
+def load_alerted():
+    """The questions already announced, {session id: [what it waits for, since when]}; kept so a restart of the
+    panel does not knock again for one still on screen."""
+    try:
+        with open(ALERTED_FILE, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_alerted(alerted):
+    try:
+        os.makedirs(os.path.dirname(ALERTED_FILE), exist_ok=True)
+        with open(ALERTED_FILE, "w", encoding="utf-8") as f:
+            json.dump(dict(list(alerted.items())[-ALERTED_MAX:]), f)
+    except OSError:
+        pass  # only a restart would knock once more
+
+
 def save_opts(opts):
     os.makedirs(STATE_DIR, exist_ok=True)
     json.dump(opts, open(OPTS_FILE, "w", encoding="utf-8"))
@@ -6267,7 +6291,8 @@ class Panel:
         self.window = webview.create_window(TITLE, html=html, js_api=Api(self), width=WIDTH, height=600,
                                             min_size=(0, 0), frameless=True, easy_drag=False, background_color=BG)
         # the alert: its own window, made now and kept hidden until a session waits for an answer
-        self.alert_hwnd, self.alert_ready, self.alert_ids, self.alerted = None, False, [], set()
+        self.alert_hwnd, self.alert_ready, self.alert_ids, self.alerted = None, False, [], load_alerted()
+        self.alert_away = set(self.alerted)  # announced before: back in the alert without a knock if still asked
         with open(ALERT_HTML, encoding="utf-8") as f:
             ahtml = f.read().replace("/*MASCOT*/", mascot_js(("hero-ask", "hero-ask@2x")), 1)
         self.alert = webview.create_window(ALERT_TITLE, html=ahtml, js_api=AlertApi(self), width=ALERT_W, height=130,
@@ -8462,34 +8487,53 @@ class Panel:
 
     # ----- the alert: a session waiting for an answer shows over every window, with a knock -----
     def check_alerts(self):
-        """A session that has just started waiting joins the alert, which shows and knocks; one that
-        no longer waits leaves it, and the alert goes once none is left. A session whose own window is
-        already in front is not announced: its question is on screen."""
+        """A question not announced before joins the alert, which shows and knocks, once: it is known by what the
+        session waits for and since when, kept across restarts. It is forgotten only when the session is read open
+        and not asking, so a read that misses a session for a moment knocks nothing again. A session that no longer
+        waits leaves the alert, which goes once none is left. A session whose own window is already in front is not
+        announced: its question is on screen."""
         waiting = [s for s in self.sessions if s["status"] and s.get("waiting")]
         ids = {s["id"] for s in waiting}
-        self.alerted &= ids  # a session that stops waiting and asks again is announced again
+        before_known = dict(self.alerted)
+        for s in self.sessions:
+            if s["status"] and not s.get("waiting"):
+                self.alerted.pop(s["id"], None)  # it asked and no longer does: its next question is announced
+                self.alert_away.discard(s["id"])
         if not self.alert_ready:
             return  # nothing counts as announced before the alert can show it (a session waiting at start)
         # one whose window is in front is not marked announced, so it is announced once that window
         # is no longer in front, if it still waits
-        fresh = [s for s in waiting if s["id"] not in self.alerted and not self.in_front(s)]
-        self.alerted |= {s["id"] for s in fresh}
+        item = {s["id"]: [str(s["waiting"]), s.get("since")] for s in waiting}
+        fresh = [s for s in waiting if self.alerted.get(s["id"]) != item[s["id"]] and not self.in_front(s)]
+        for s in fresh:
+            self.alerted.pop(s["id"], None)  # to the end: the newest are the ones kept
+            self.alerted[s["id"]] = item[s["id"]]
+        if self.alerted != before_known:
+            save_alerted(self.alerted)
         before = list(self.alert_ids)
+        self.alert_away |= {i for i in self.alert_ids if i not in ids}  # unread for a moment, or closed
         self.alert_ids = [i for i in self.alert_ids if i in ids]
+        back = [s["id"] for s in waiting if s["id"] in self.alert_away and self.alerted.get(s["id"]) == item[s["id"]]
+                and not self.in_front(s)]
+        self.alert_away -= ids
         if self.opts["alerts"]:
-            self.alert_ids += [s["id"] for s in fresh if s["id"] not in self.alert_ids]
+            for i in back + [s["id"] for s in fresh]:
+                if i not in self.alert_ids:
+                    self.alert_ids.append(i)
         if self.alert_ids != before or fresh:
             self.show_alert(knock=bool(fresh) and self.opts["alerts"])
 
     # ----- the cache warning: a card warns before its open session's prompt cache expires, with a sound -----
     def check_cache(self):
-        """One sound per stage per idle stretch of each session: cache-soon.wav when a session reaches stage 1,
-        cache-last.wav at stage 2, never again for the same stretch (a prompt starts a new one); several sessions
+        """One sound per idle stretch of each session, when its mark first shows: cache-soon.wav at stage 1,
+        cache-last.wav when stage 2 is the first seen, never again for the same stretch (a prompt starts a new one);
+        "cache_second_sound": true in claude-plus.local.json adds cache-last.wav at stage 2. Several sessions
         crossing in the same pass make one sound, the more urgent. The first pass after start only notes where
         each session stands, so a restart (a reinstall) sounds nothing. Off with the setting; silent with the tray's
         Alert Sound off."""
         sound = cache_rings(self.cache_rung if self.cache_rung is not None else {}, self.sessions, time.time(),
-                            cache_warning_on(), self.kept, keepalive_on(), set(self.returns))
+                            cache_warning_on(), self.kept, keepalive_on(), set(self.returns),
+                            local("cache_second_sound") is True)
         first, self.cache_rung = self.cache_rung is None, sound[1]
         if sound[0] and not first and self.opts["sound"] and os.path.exists(CACHE_SOUNDS[sound[0]]):
             import winsound
@@ -8623,12 +8667,14 @@ class Panel:
         """A session clicked in the alert: its window comes forward, and it leaves the alert."""
         s = self.find(sid)
         self.alert_ids = [i for i in self.alert_ids if i != sid]
+        self.alert_away.discard(sid)
         self.show_alert()
         if s and s["status"]:
             focus_session(s, self.other_names(s))
 
     def alert_dismiss(self):
         self.alert_ids = []
+        self.alert_away = set()
         if self.alert_hwnd:
             self.alert.hide()
 

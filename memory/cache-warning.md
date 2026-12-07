@@ -28,8 +28,8 @@ Owns: `cache_of()`, `cache_stage()`, `cache_view()`, `cache_rings()`, `cache_war
 - The mark is the one element inside a card with its own tooltip: the pointer on it closes or never opens the opened card (one thing at a time over a card).
 
 ## Sounds (`check_cache()` after every live pass, rule in `cache_rings()`)
-- `cache-soon.wav` (soft falling chime, 0.7 s) when a session reaches stage 1, `cache-last.wav` (three quick beeps, 0.6 s) at stage 2; `winsound` async, no window, no focus taken.
-- Once per stage per idle stretch (`self.cache_rung`: id -> (`cache_base()`, highest stage)); several sessions crossing in one pass make one sound, the more urgent; none at expiry; a session first seen at stage 2 sounds only the second.
+- One sound when the mark first shows: `cache-soon.wav` (soft falling chime, 0.7 s) at stage 1, `cache-last.wav` (three quick beeps, 0.6 s) when stage 2 is the first stage seen; `winsound` async, no window, no focus taken. A second `cache-last.wav` at stage 2 only with `"cache_second_sound": true` in `claude-plus.local.json` (off by default).
+- Once per idle stretch (`self.cache_rung`: id -> (`cache_base()`, highest stage), kept while the mark is away, so one that goes and comes back for the same stretch is silent); several sessions crossing in one pass make one sound, the more urgent; none at expiry.
 - The first pass after the panel starts only records, so a restart or reinstall sounds nothing.
 - Silent when the tray's **Alert Sound** is off; nothing at all when `cache_warning` is false.
 
