@@ -5,8 +5,8 @@
 <title>Field Agents Reply</title>
 <!-- The reply window (the maintainer, 2026-11-23): a window of its own at the screen's left edge, its top on the
      screenshot strip's, rounded and edged by its halo as the strip and the panel are, so it reads as its own surface. Its head holds a
-     tab per open session (its whole name, fitted on one or two lines, and under it the panel's state dot and the time
-     of its last reply in very small type; the one shown outlined; equal columns, wrapping into more rows), a
+     tab per open session (its whole name, fitted on one or two lines, with the panel's state dot on its top right corner
+     while it asks or works; the one shown outlined; equal columns, wrapping into more rows), a
      button that folds the window to its head or opens it again, and right under the tabs a line naming the session
      shown, its folder (a link: a click opens it in File Explorer) and the times of its last reply and of the prompt
      it answers (agent-panel.pyw sends it with reply.head()). A tab press released in place shows that session; a
@@ -184,13 +184,13 @@ body.folded .grip:not([data-edge="r"]):not([data-edge="l"]) { display: none; }
 body.sizing, body.sizing * { cursor: var(--sizing) !important; }
 body.sizing { user-select: none; }
 /* the tabs: a grid of equal columns (tabFit()), more rows when they do not fit in one; a tab holds the session's name
-   whole on one or two lines (nameFit() sets its size, 12 px down to 10) and under it the state dot, on a line as high as
-   the widest dot so the name never moves; name and dot centred as one in the tab; every tab and the fold button share
-   --tabh */
+   whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred; a session asking or working also has
+   its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold button
+   share --tabh */
 .tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
-  min-width: 0; min-height: var(--tabh); padding: 2px 6px; display: grid; grid-template-rows: auto 10px; align-content: center;
+  position: relative; min-width: 0; min-height: var(--tabh); padding: 2px 6px; display: grid; align-content: center;
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
   text-align: left; transition: transform .16s ease-out;
 }
@@ -202,11 +202,9 @@ body.sizing { user-select: none; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
 .tab .nm.cut { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
   -webkit-line-clamp: 2; }
-.tab .dot { align-self: center; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--violet); }
-.dot.ask { background: var(--red); box-shadow: none; }
-.dot.work { width: 10px; height: 10px; box-shadow: none; border: 1.5px solid var(--green); border-right-color: transparent;
-  animation: turn 1s linear infinite; }
+.tab .dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; }
+.dot.ask { background: var(--red); }
+.dot.work { border: 1.5px solid var(--green); border-right-color: transparent; animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
 #fold, #close { flex: none; width: 34px; min-height: var(--tabh); border: 0; border-radius: var(--r-ctl); background: none;
   color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out; }
@@ -3827,7 +3825,7 @@ window.reply = {
   updating(on) { noTakes = !!on; },
 };
 function drawHead(h) {
-  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span><span class="dot ${t.dot}" aria-hidden="true"></span></button>`).join("");
+  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" || t.dot === "work" ? `<span class="dot ${t.dot}" aria-hidden="true"></span>` : ""}</button>`).join("");
   tabFit();
   const f = $("fold");
   f.classList.toggle("shut", !h.open);
