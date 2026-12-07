@@ -6000,7 +6000,7 @@ class Tabs(unittest.TestCase):
 
     def test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab(self):
         for p in self.o["picked"]:
-            self.assertEqual((p["left"], p["colour"]), (0, "rgb(232, 232, 232)"))
+            self.assertEqual((p["left"], p["colour"]), (0, "rgb(189, 189, 189)"))
             mine = p["tabs"][p["on"]]
             for y in sorted({t[2] for t in p["tabs"]}):  # one line a row, on the tabs' bottom, one screen pixel
                 parts = [l[:2] for l in p["lines"] if l[2] == y]
@@ -6019,7 +6019,7 @@ class Tabs(unittest.TestCase):
                 for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
                     self.assertEqual(arc, [x, bottom - .5 - r, r, r, 0, 0, sweep, x + side * r, bottom - .5])
                 self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)" if g["on"] else "rgb(255, 255, 255)",
-                                                            "rgb(189, 189, 189)" if g["on"] else "rgb(232, 232, 232)"))
+                                                            "rgb(189, 189, 189)"))
         first = self.o["picked"][0]
         for p in self.o["picked"][1:]:
             self.assertEqual(p["boxes"], first["boxes"])  # selecting moves nothing

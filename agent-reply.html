@@ -190,19 +190,18 @@ body.sizing { user-select: none; }
    the ink, cap top of the first line to the foot of the last (nameCentre()), not the line boxes; a session asking also
    has its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold
    button share --tabh.
-   Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --line base line from the window's left edge to its
+   Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --tab-line-on base line from the window's left edge to its
    right edge, under the fold and close buttons too. A tab has a top and sides and rounded top corners and no bottom
    border: the line is its bottom, and its sides flare out into it (a concave quarter circle, 6 px on the one shown,
    3 px on the others, in the 6 px gap and the head's padding, so nothing moves). The line stops at the shown one's
    feet, so it opens into what is under it. drawBases() draws line and feet in #bases, in screen pixels */
 .tabrow { position: relative; display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 #bases { position: absolute; left: calc(-1 * var(--edge)); top: 0; z-index: 1; pointer-events: none; }
-#bases rect { fill: var(--line); }
+#bases rect { fill: var(--tab-line-on); }
 #bases .f { fill: var(--panel); }
 #bases .hov .f { fill: var(--hover-bg); }
 #bases .on .f { fill: var(--bg); }
-#bases .s { fill: none; stroke: var(--line); }
-#bases .on .s { stroke: var(--tab-line-on); }
+#bases .s { fill: none; stroke: var(--tab-line-on); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
   position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
@@ -210,7 +209,7 @@ body.sizing { user-select: none; }
   text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: an edge a step darker than --line (its feet too), the head's grey, and a soft lift on its top and sides alone
+/* the one shown: an edge a step darker than --line (the base line's and every foot's grey), the head's grey, and a soft lift on its top and sides alone
    (clipped at its foot, so nothing is drawn under it or over the base line's joints) */
 .tab.on { background: var(--bg); border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: inset(-4px -4px 0 -4px); }
 /* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
