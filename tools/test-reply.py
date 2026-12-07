@@ -5970,7 +5970,7 @@ class Tabs(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.o = page_run(TABS_TEST, "836,300")
+        cls.o = page_run(TABS_TEST, "836,300", flags=("--force-prefers-reduced-motion",))  # no glide while measured
 
     def test_nine_tabs_share_one_row_with_every_name_whole_and_readable(self):
         self.assertNotIn("error", self.o)

@@ -9,7 +9,7 @@
      while it asks; folder tabs on a base line, the one shown open into what is under it; equal columns, wrapping into more rows), a
      button that folds the window to its head or opens it again, and right under the tabs a line naming the session
      shown, its folder (a link: a click opens it in File Explorer) and the times of its last reply and of the prompt
-     it answers (agent-panel.pyw sends it with reply.head()). A tab press released in place shows that session; a
+     it answers (agent-panel.pyw sends it with reply.head()). A tab press released in place shows that session, a tab dragged moves in the order (kept by agent-panel.pyw; a new session enters at the left); a
      press on the head may drag the window and the strip together. Under the head it shows every reply Claude gave in that session since the prompt the user
      last typed there, one under the other (agent-reply.py reads them from the transcript; agent-panel.pyw sends them with
      reply.show()), its markdown drawn as Claude Code draws it: headings, bold, italics, strikethrough, inline code,
@@ -215,6 +215,10 @@ body.sizing { user-select: none; }
 .tab.on { background: var(--bg); border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: inset(-4px -4px 0 -4px); }
 /* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
 .tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
+/* a tab being dragged (dragStart()): lifted off the row with the shown one's edge and lift, a little see-through, over
+   the base line; the others slide to make room */
+.tab.drag { z-index: 2; border: 1px solid var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: none; opacity: .85; }
+.tabs.dragging .tab:not(.drag) { transition: transform .12s var(--snap); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
 .tab .nm.two { white-space: normal; overflow-wrap: normal; }
@@ -3623,6 +3627,7 @@ let tip = null, tipTarget = null, tipJob = null, tipEnd = null, tipDone = null, 
 function typing() { return !!document.activeElement && document.activeElement.classList.contains("ans"); }
 function tipShow(el) {
   tipJob = null;
+  if (tabHeld) return;
   if (!document.body.contains(el) || !el.dataset.tip) return;
   if (liveOn() && el.classList.contains("para")) return;  // nothing answers a live reply
   if (typing() && el.classList.contains("para")) return;  // no "Click to answer" hint while an answer box has the keyboard
@@ -3893,6 +3898,7 @@ window.reply = {
     if ("hist" in h && h.hist !== histSaved) { histSaved = typeof h.hist === "boolean" ? h.hist : null; drawHist(); }
     return drawHead(h);
   },
+  cancelDrag: () => dragCancel(),  // Escape, taken by agent-panel.pyw while a tab is dragged
   snapshot: () => JSON.stringify(snapshot()),
   restore(snap) { pendingRestore = snap; if (S) restoreNow(); },
   // whether a dictation take is under way (Space held, or its words still being transcribed): an update waits for it
@@ -3901,8 +3907,18 @@ window.reply = {
   updating(on) { noTakes = !!on; },
 };
 function drawHead(h) {
+  // a press on a tab holds the head until the button is let go, so no tab arrives or moves under the pointer
+  if (tabHeld) { headWait = h; return natural(); }
+  // a head built before the panel saved a drop is drawn in the dropped order
+  if (wantOrder) {
+    const at = s => wantOrder.indexOf(s), have = h.tabs.map(t => at(t.sid)).filter(i => i >= 0);
+    if (have.every((v, i) => !i || have[i - 1] < v)) wantOrder = null;
+    else h = {...h, tabs: [...h.tabs].sort((a, b) => at(a.sid) - at(b.sid))};
+  }
+  const before = tabRects();
   $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
   tabFit();
+  glide(before);
   const f = $("fold");
   f.classList.toggle("shut", !h.open);
   f.dataset.tip = h.open ? "Folds the reply window to its tabs" : "Opens the reply window";
@@ -3940,12 +3956,12 @@ function tabFit() {
 // The base lines and the tabs' feet, drawn in screen pixels (the SVG's units), where the tabs' own borders land, so the
 // joints have no seam at any scale. The shown tab's feet go last: they cover what a neighbour's foot has in the gap.
 const FOOT_ON = 6, FOOT_OFF = 3;
-function drawBases() {
+function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as they were and the one the shown tab takes
   const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
   const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
   const rows = new Map(), plain = [], shown = [];
   [...$("tabs").children].forEach((t, i) => {
-    const r = t.getBoundingClientRect(), on = t.classList.contains("on");
+    const r = slots ? slots[i] : t.getBoundingClientRect(), on = slots ? i === onAt : t.classList.contains("on");
     const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
     const R = px(on ? FOOT_ON : FOOT_OFF), cy = y - m, top = cy - R;
     const feet = [-1, 1].map(side => {
@@ -3965,13 +3981,13 @@ function drawBases() {
   const line = (y, a, b) => `<rect x="${a}" y="${y - lw}" width="${b - a}" height="${lw}"/>`;
   svg.innerHTML = [...rows].map(([y, gap]) => gap ? line(y, 0, gap[0]) + line(y, gap[1], W) : line(y, 0, W)).join("")
     + plain.join("") + shown.join("");
-  hoverFeet(document.querySelector("#tabs .tab:hover"));
+  if (!slots) hoverFeet(document.querySelector("#tabs .tab:hover"));
 }
 function hoverFeet(tab) {  // a hovered tab's feet take its tint
   const i = [...$("tabs").children].indexOf(tab);
   for (const g of $("bases").querySelectorAll("g")) g.classList.toggle("hov", +g.dataset.i === i);
 }
-$("tabs").addEventListener("pointerover", e => hoverFeet(e.target.closest(".tab")));
+$("tabs").addEventListener("pointerover", e => { if (!tabHeld) hoverFeet(e.target.closest(".tab")); });
 $("tabs").addEventListener("pointerleave", () => hoverFeet(null));
 function nameFit(nm) {
   const tries = NAME_SIZES.flatMap(px => [["", 1, px], ["two", 2, px]]).concat(NAME_SIZES.map(px => ["any", 2, px]));
@@ -4027,6 +4043,98 @@ function nameCentre(nm, px) {  // in screen pixels, which the text snaps to
 new ResizeObserver(() => { tabFit(); size(); }).observe($("tabs"));
 new ResizeObserver(size).observe($("head"));  // pins or a wrapped tab row change the head's height
 
+// Dragging a tab reorders the tabs (it selects nothing); the panel keeps the order. A press moved DRAG_FROM px or
+// less is a click.
+//   on a move past DRAG_FROM: lift the tab, remember every tab's place
+//   on each move: the tab follows the pointer inside the rows; its new place is the one nearest the pointer (the row
+//     first, then across); the others slide into the places that leaves (under reduced motion they stay until the drop)
+//   on release: the tabs take that order, and the panel is told when it changed
+//   on Escape or a lost press: every tab goes back; the release then does nothing
+// The shown tab's opening in the base line follows it when another tab moves it; while it is itself dragged the
+// opening stays where it was until the drop.
+const DRAG_FROM = 5, GLIDE_MS = 120;
+let tabHeld = null, headWait = null, wantOrder = null, wantTimer = 0;
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const tabRects = () => new Map([...$("tabs").children].map(t => [t.dataset.sid, t.getBoundingClientRect()]));
+function glide(before) {  // each tab from where it was drawn to where it is now; a new one comes in from the left
+  if (!before.size || still()) return;
+  const how = {duration: GLIDE_MS, easing: "cubic-bezier(0.23, 1, 0.32, 1)"};
+  for (const t of $("tabs").children) {
+    const b = before.get(t.dataset.sid), r = t.getBoundingClientRect();
+    if (!b) t.animate([{transform: "translateX(-12px)", opacity: 0}, {transform: "none", opacity: 1}], how);
+    else if (Math.abs(b.left - r.left) > .5 || Math.abs(b.top - r.top) > .5)
+      t.animate([{transform: `translate(${b.left - r.left}px, ${b.top - r.top}px)`}, {transform: "none"}], how);
+  }
+}
+function dragStart(d) {
+  const tabs = [...$("tabs").children], from = tabs.findIndex(t => t.dataset.sid === d.sid);
+  if (from < 0) return;
+  tipHide();
+  Object.assign(d, {on: true, tabs, from, to: from, box: $("tabs").getBoundingClientRect(),
+    slots: tabs.map(t => t.getBoundingClientRect()), shown: tabs.findIndex(t => t.classList.contains("on"))});
+  tabs[from].classList.add("drag");
+  $("tabs").classList.add("dragging");
+  document.body.classList.add("moving");
+  hoverFeet(null);
+  api().dragging(true);  // agent-panel.pyw takes Escape meanwhile: this window has no keyboard after a press on a tab
+}
+const placesAt = (n, from, to) => {  // which tab (by its index before the drag) stands in each place
+  const order = [...Array(n).keys()].filter(i => i !== from);
+  order.splice(to, 0, from);
+  return order;
+};
+function dragMove(d, x, y) {
+  const s = d.slots[d.from], clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  d.tabs[d.from].style.transform = `translate(${clamp(x - d.x, d.box.left - s.left, d.box.right - s.right)}px, ${clamp(y - d.y, d.box.top - s.top, d.box.bottom - s.bottom)}px)`;
+  const off = r => [Math.abs((r.top + r.bottom) / 2 - y), Math.abs((r.left + r.right) / 2 - x)];
+  const to = d.slots.map((r, i) => [...off(r), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0][2];
+  if (to === d.to) return;
+  d.to = to;
+  if (still()) return;
+  const order = placesAt(d.tabs.length, d.from, to);
+  order.forEach((i, at) => {
+    if (i !== d.from) d.tabs[i].style.transform = `translate(${d.slots[at].left - d.slots[i].left}px, ${d.slots[at].top - d.slots[i].top}px)`;
+  });
+  if (d.shown !== d.from) drawBases(d.slots, order.indexOf(d.shown));
+}
+function dragEnd(d, drop) {
+  const before = tabRects(), order = placesAt(d.tabs.length, d.from, drop ? d.to : d.from);
+  d.on = false;
+  $("tabs").classList.remove("dragging");
+  for (const t of d.tabs) { t.classList.remove("drag"); t.style.transform = ""; }
+  $("tabs").append(...order.map(i => d.tabs[i]));
+  tabFit();
+  glide(before);
+  document.body.classList.remove("moving");
+  api().dragging(false);
+  if (!drop || d.to === d.from) return;
+  wantOrder = order.map(i => d.tabs[i].dataset.sid);
+  clearTimeout(wantTimer);
+  wantTimer = setTimeout(() => { wantOrder = null; }, 3000);
+  api().order(wantOrder);
+}
+function dragCancel() {
+  if (!tabHeld || !tabHeld.on) return;
+  tabHeld.dead = true;
+  dragEnd(tabHeld, false);
+}
+function tabLetGo(released) {  // the press on a tab is over: dropped, clicked or lost
+  const d = tabHeld;
+  if (!d) return;
+  if (d.on) dragEnd(d, released);
+  tabHeld = null;
+  if (headWait) { const h = headWait; headWait = null; drawHead(h); }
+  if (!released || d.moved) return;
+  if (document.activeElement && document.activeElement.classList.contains("ans")) document.activeElement.blur();
+  api().tab(d.sid);  // agent-panel.pyw shows it and sends the head again
+}
+addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !tabHeld || !tabHeld.on) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  dragCancel();
+}, true);
+
 // The head's buttons work by pointer alone, so they are out of the keyboard's order (tabindex -1): Tab never lands on
 // a session tab, the fold button or a chip.
 // A press on the head: agent-panel.pyw follows the pointer and moves the window (and the strip) once it has gone a
@@ -4038,12 +4146,22 @@ $("head").addEventListener("pointerdown", e => {
   if (ren) renameEnd(true);  // a press elsewhere on the head leaves the field (the press keeps it from blurring)
   e.preventDefault();
   try { $("head").setPointerCapture(e.pointerId); } catch (_) {}
+  const tab = e.target.closest(".tab");  // a press on a tab never moves the window: it clicks or drags the tab
+  if (tab) { tabHeld = {sid: tab.dataset.sid, x: e.clientX, y: e.clientY, on: false, moved: false}; return; }
   pressed = {b: e.target.closest("button, a.lnk"), x: e.screenX, y: e.screenY, n: api().press()};
 });
 $("head").addEventListener("pointermove", e => {
+  const d = tabHeld;
+  if (d) {
+    if (!(e.buttons & 1)) return tabLetGo(false);  // the release never arrived
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG_FROM) { d.moved = true; dragStart(d); }
+    if (d.on) dragMove(d, e.clientX, e.clientY);
+    return;
+  }
   if (pressed && Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) >= 4) document.body.classList.add("moving");
 });
 $("head").addEventListener("pointerup", e => {
+  if (tabHeld && e.button === 0) return tabLetGo(true);
   if (!pressed || e.button !== 0) return;
   const {b, n} = pressed;
   pressed = null;
@@ -4059,14 +4177,13 @@ $("head").addEventListener("pointerup", e => {
     // the head's press is cancelled, so the keyboard stays in an answer box being typed in: it is left first, so
     // what the press shows is drawn now (its draft is kept)
     if (b.id !== "fold" && document.activeElement && document.activeElement.classList.contains("ans")) document.activeElement.blur();
-    if (b.classList.contains("tab")) api().tab(b.dataset.sid);  // agent-panel.pyw shows it and sends the head again
-    else if (b.id === "fold") api().fold();
+    if (b.id === "fold") api().fold();
     else if (b.id === "close") api().close();  // the reply window alone; the panel's Reply window button opens it again
     else if (b.classList.contains("go")) { if (dbl) renameStart(pin); else showView(b.dataset.view || null); }
     else if (b.classList.contains("x")) pinDo("unpin", b.dataset.unpin);
   });
 });
-$("head").addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
+$("head").addEventListener("lostpointercapture", () => { tabLetGo(false); pressed = null; document.body.classList.remove("moving"); });
 
 // A press on a tab brings that session's terminal forward, so while the pointer is on one this window takes no
 // activation from a click (as the panel on an open session's card): activated, Windows would raise it over that
@@ -4077,7 +4194,7 @@ function quietSet(on) {
   quietNow = on;
   api().quiet(on);
 }
-addEventListener("pointerover", e => quietSet(!!(e.target.closest && e.target.closest("#tabs .tab"))));
+addEventListener("pointerover", e => quietSet(!!tabHeld || !!(e.target.closest && e.target.closest("#tabs .tab"))));
 document.documentElement.addEventListener("pointerleave", () => quietSet(false));
 
 // The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes the

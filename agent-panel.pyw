@@ -205,6 +205,25 @@ def save_local(key, value):
     return True
 
 
+TAB_ORDER_MAX = 200  # session ids kept in "reply_tab_order": a session away comes back to its place
+DRAG_ESC = 0x7A9     # the hot key's id while a tab of the Reply window is dragged
+
+
+def tab_order(saved, ids):
+    """The Reply window's tab order, left to right: the saved one ("reply_tab_order"), with the open sessions it does
+    not hold (ids: the open ones, newest first) entering at the far left. Past TAB_ORDER_MAX the rightmost go."""
+    saved = [i for i in saved if isinstance(i, str)] if isinstance(saved, list) else []
+    return ([i for i in ids if i not in saved] + saved)[:TAB_ORDER_MAX]
+
+
+def tab_dropped(order, shown):
+    """order after a drag left the open tabs as shown: they take, in that order, the places they held between them; a
+    session not open keeps its own place."""
+    shown = [i for i in dict.fromkeys(shown) if i in order]
+    mine, it = set(shown), iter(shown)
+    return [next(it) if i in mine else i for i in order]
+
+
 # ----- the settings view (the gear right of Status): one row per setting, kept in claude-plus.local.json -----
 # Each row is {key, kind, label, hint, value, blocked}; the page draws it by its kind ("switch", "minutes"). A later
 # setting is one more row in settings_rows() and one more branch in set_setting(); a new kind also needs its drawing
@@ -5737,6 +5756,14 @@ class ReplyApi:
     def quiet(self, on):
         self._p.quiet(bool(on), self._p.reply_hwnd)
 
+    def dragging(self, on):
+        self._p.tab_drag(bool(on))
+
+    def order(self, sids):
+        # the tabs as a drag left them (saved on the poll loop's thread, in turn with the heads it sends)
+        if isinstance(sids, list):
+            self._p.events.put("order:" + json.dumps([str(s) for s in sids]))
+
     def exchange(self, sid, xid):
         # a row of the history list: that exchange's replies in place of the latest ({older}; xid "": Latest again)
         try:
@@ -6330,6 +6357,7 @@ class Panel:
             except Exception:
                 self.drafts = None
         self.reads, self.tabs, self.reply_sid, self.reply_pick = {}, [], None, None
+        self.tab_order, self.tab_dragging = [], False  # the tabs' order as last kept; a tab being dragged
         self.swept = 0.0  # when the pictures pasted into answer boxes were last swept (reply_tabs())
         self.front_key = None  # (window, shown name) in front at the last poll turn (follow_terminal)
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
@@ -6511,6 +6539,10 @@ class Panel:
                             self.set_reply_open(True)
                         else:
                             self.update_strip()
+                    elif ev.startswith("order:"):
+                        self.keep_tab_order(tab_dropped(self.arranged([x["s"]["id"] for x in self.tabs]),
+                                                        json.loads(ev[6:])))
+                        self.update_strip()
                     elif ev == "fold":
                         self.set_reply_open(not self.reply_open)
                     elif ev == "reply":
@@ -9014,13 +9046,54 @@ class Panel:
         """Whether the session's turn is still running (the card's red-to-green dot "work"): its replies are live."""
         return s["status"] == "busy" and not s.get("waiting")
 
+    def arranged(self, ids):
+        """The tabs' order for the open sessions ids (newest first): "reply_tab_order" as the file holds it now (what
+        was last kept when it holds none), written back only when a session enters it. Nothing else moves a tab but a
+        drag."""
+        saved = local("reply_tab_order")
+        if not isinstance(saved, list):
+            saved = self.tab_order
+        order = tab_order(saved, ids)
+        if order != saved:
+            self.keep_tab_order(order)
+        return order
+
+    def keep_tab_order(self, order):
+        self.tab_order = order
+        try:
+            save_local("reply_tab_order", order)
+        except OSError:
+            pass
+
+    def tab_drag(self, on):
+        self.tab_dragging = on
+        if on:
+            threading.Thread(target=self.drag_escape, daemon=True).start()
+
+    def drag_escape(self):
+        """Escape cancels a tab drag. A press on a tab leaves the keyboard in the window that had it (often a terminal,
+        where Escape stops Claude), so for as long as the drag lasts and the button is held Escape is a hot key of
+        ours: it reaches nothing else."""
+        if not user32.RegisterHotKey(None, DRAG_ESC, 0x4000, 0x1B):  # MOD_NOREPEAT, VK_ESCAPE
+            return
+        try:
+            msg, button = wt.MSG(), 2 if user32.GetSystemMetrics(23) else 1  # SM_SWAPBUTTON
+            while self.tab_dragging and user32.GetAsyncKeyState(button) & 0x8000:
+                if user32.PeekMessageW(ctypes.byref(msg), None, 0x0312, 0x0312, 1):  # WM_HOTKEY
+                    self.reply.evaluate_js("reply.cancelDrag()")
+                    break
+                time.sleep(.02)
+        finally:
+            user32.UnregisterHotKey(None, DRAG_ESC)
+
     def head_state(self):
         """The reply window's head: a tab per open session, the shown one marked, and its folder and state line; None when no
         session is open."""
         if not self.reply_mod or not self.tabs:
             return None
         tabs, meta = [], None
-        for x in self.tabs:
+        by = {x["s"]["id"]: x for x in self.tabs}
+        for x in [by[i] for i in self.arranged(list(by)) if i in by]:
             s = x["s"]
             reps = x["t"].replies(self.live_of(s))
             name = s.get("name") or s.get("title") or "Claude Code"

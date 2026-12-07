@@ -1582,3 +1582,7 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 ## 2026-12-07: each reply window view keeps its own scroll
 
 Asked: "Wherever I left it, it must stay." Kept by `scrollTop` in the page's memory (as the view since 4e3a70c), restored through a `ResizeObserver` until the first wheel, press or key; no element anchor was needed. `KeptScrollPage` and the other view tests passed; `tools/scroll-trial.py` in the hidden test instance: rows back at 600 and 120 also after a short row shrank the window (847 to 196 px), Latest following its end, a new reply showing Latest at 0. No screenshot taken (behaviour measured in JS).
+
+## 2026-12-07: the reply window's tabs dragged into a kept order
+
+Asked: drag to reorder, the order remembered, a new tab at the far left, the current order never disturbed. Escape is a hot key during the drag: a press on a tab leaves the keyboard in the terminal (`WS_EX_NOACTIVATE`), where Escape stops Claude. The order is also written when a session enters it, not only after a drop, or a restart would rank unsaved tabs by activity again. `test-tab-order.py` 17, `test-reply.py` 515 (its `Tabs` page now under reduced motion: a glide shifted what it measured); `tab-order-trial.py` at 100 %: fifth to second, kept, a session closed and opened back in place, a new one at the left, the same after a restart; mid-drag and after the drop looked at. The real Escape key and a real mouse drag were not pressed.

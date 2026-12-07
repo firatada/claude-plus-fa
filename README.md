@@ -95,6 +95,7 @@ When a new version is out, we say so in one line in Field Agents. Click **Update
 - Type `/opus-lead-fa` in a session to run it as Opus lead: Opus talks with you and decides, and heavy jobs go to Sonnet 5.5 workers. We remind Claude of this on every prompt, tag its card *Opus lead*, and show above Status which model did the work since (turns and tokens). `/opus-lead-fa off` ends it.
 - Before a manual `/compact`, type `/save-context-fa`: Claude writes what the session knows to your project's docs and commits it, so nothing is lost. Field Agents' Settings lists both commands. Changed either skill in `~/.claude/skills`? Installs and updates keep your copy.
 - Hold **Space** in an answer box to speak your answer, as in Claude Code.
+- Drag a session tab to put the tabs in your own order; it is kept, and a new session's tab enters at the left.
 - Drag over part of a reply to frame it, then press **Pin** in its answer box: that part stays as a chip under the session tabs, to come back to just it.
 - Double-click a pinned chip to give it a name; Enter keeps it, Esc cancels, and an empty name shows its time again.
 - The reply window lists your earlier prompts in that session at its left, newest first: click one to see Claude's replies to it and answer them as you would the latest ones; **Show Older** loads more. A dot marks a prompt whose answers you have not sent yet. Its arrow folds the list to a thin strip of numbered buttons, 1 the latest.
