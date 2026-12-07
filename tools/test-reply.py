@@ -4933,6 +4933,108 @@ class KeptViewPage(unittest.TestCase):
         self.assertEqual(self.o["goneHere"], ["m3"])
 
 
+# Each view keeps its own scroll (asked 2026-12-07): History rows, a pin, Latest and the sessions come back where they
+# were left; Latest left at its end follows it; a new reply that takes a view away brings Latest at its top.
+SCROLL_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const para = (n, w) => Array.from({length: n}, (_, i) => w + " " + i).join(String.fromCharCode(10, 10));
+  const OLD = {u1: [{id: "a", when: "09:00", text: para(80, "A")}], u2: [{id: "b", when: "10:00", text: para(80, "B")}]};
+  T_API.exchange = (sid, id) => Promise.resolve(id ? {older: {id, replies: OLD[id]}} : {older: null});
+  const rows = [{id: "u3", when: "10:29", text: "third", latest: true, replies: ["m3"]},
+                {id: "u2", when: "10:10", text: "second", latest: false, replies: ["b"]},
+                {id: "u1", when: "09:10", text: "first", latest: false, replies: ["a"]}];
+  const pins = [{id: "p1", label: "pinned", when: "09:00", text: para(80, "P")}];
+  const m3 = {id: "m3", when: "10:30", text: para(60, "L")}, more = {id: "m4", when: "10:40", text: para(20, "More")};
+  const A = (replies, extra) => Object.assign({sid: "s1", name: "loan", replies: replies || [m3], answers: {}, selections: [],
+    note: "", pins, history: {rows, more: false}, older: null}, extra || {});
+  const B = () => ({sid: "s2", name: "bills", replies: [{id: "n1", when: "10:00", text: para(60, "N")}], answers: {},
+    selections: [], note: "", pins: [], history: {rows: [], more: false}, older: null});
+  const body = document.getElementById("body");
+  const shown = () => [...document.querySelectorAll("#replies .reply")].map(r => r.dataset.id).join();
+  const at = () => [shown(), Math.round(body.scrollTop)];
+  const end = () => Math.round(body.scrollHeight - body.clientHeight - body.scrollTop);
+  const show = async s => { reply.show(s); await later(80); };
+  const row = async id => { document.querySelector(`#hrows .hx[data-x="${id}"]`).click(); await later(80); };
+  // the user's own scroll: his wheel first, then the place
+  const scroll = async y => { dispatchEvent(new WheelEvent("wheel")); body.scrollTop = y; await later(40); };
+  const o = {};
+  await show(A());
+  await scroll(300);
+  await row("u1"); o.fresh = at(); await scroll(600);
+  await row("u2"); await scroll(120);
+  await row("u1"); o.rowA = at();
+  await row("u2"); o.rowB = at();
+  showView("p1"); await later(80); await scroll(250);
+  showView(null); await later(80); o.latest = at();
+  showView("p1"); await later(80); o.pin = at();
+  await show(B()); await scroll(200);
+  await show(A()); o.back = at();
+  await show(B()); o.other = at();
+  await show(A());
+  // content above arrives late and the height changes: put again; after his wheel it is left alone
+  showView(null); await later(80);
+  await row("u1"); o.again = at();
+  // Latest at its end follows a live reply, also one that came while another view was shown
+  showView(null); await later(80);
+  await scroll(99999);
+  await show(A([m3, more])); o.follow = [shown(), end()];
+  await row("u1"); await show(A([m3, more])); showView(null); await later(80); o.followBack = end();
+  // not at the end: a live reply leaves it where it was
+  await scroll(300);
+  await show(A([m3, more, {id: "m5", when: "10:50", text: "And more."}])); o.stays = Math.round(body.scrollTop);
+  // a new reply of the session shown, a History row open: Latest at its top
+  await row("u1");
+  await show(A([m3, more, {id: "m5", when: "10:50", text: "And more."}, {id: "m6", when: "10:55", text: "Newest."}]));
+  o.newReply = at();
+  // folded and opened again: the same place
+  await scroll(210);
+  const head = open => reply.head({tabs: [{sid: "s1", name: "loan", dot: "open", on: true, full: "loan"}], meta: {}, open});
+  head(false); await later(60); head(true); await later(80);
+  o.folded = Math.round(body.scrollTop);
+  for (let i = 0; i < 260; i++) { drawnAt = "k" + i; keepScroll(); }
+  o.cap = [scrolls.size, scrolls.has("k0"), scrolls.has("k259")];
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class KeptScrollPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(SCROLL_TEST, "820,500", budget=12000, flags=("--force-prefers-reduced-motion",))
+
+    def near(self, got, want):
+        self.assertLessEqual(abs(got - want), 1, (got, want, self.o))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_each_view_comes_back_where_it_was(self):
+        self.assertEqual(self.o["fresh"], ["a", 0])
+        for key, ids, top in (("rowA", "a", 600), ("rowB", "b", 120), ("latest", "m3", 300), ("pin", "p1", 250),
+                              ("back", "p1", 250), ("other", "n1", 200), ("again", "a", 600)):
+            self.assertEqual(self.o[key][0], ids, key)
+            self.near(self.o[key][1], top)
+
+    def test_latest_at_its_end_follows_it(self):
+        self.assertEqual(self.o["follow"][0], "m3,m4")
+        self.near(self.o["follow"][1], 0)
+        self.near(self.o["followBack"], 0)
+        self.near(self.o["stays"], 300)
+
+    def test_a_new_reply_brings_latest_at_its_top(self):
+        self.assertEqual(self.o["newReply"], ["m3,m4,m5,m6", 0])
+
+    def test_folding_keeps_the_place_and_the_memory_is_capped(self):
+        self.near(self.o["folded"], 210)
+        self.assertEqual(self.o["cap"], [200, False, True])
+
+
 # The turn still runs (the state says live; asked 2026-12-07): the replies on Latest are text so far. No box opens on a
 # click, no area, no quick answers, Pin and Send to Session say why when pressed; "Still working…" and a ring sit left of
 # the first reply's Pin, out of the flow; a draft kept stays; when the turn ends the same replies (same ids) work as ever.

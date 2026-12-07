@@ -2919,7 +2919,6 @@ function showView(id) {
   leaveExchange();
   tipHide();
   apply();
-  $("body").scrollTop = 0;
 }
 // a history row: its exchange's replies in place of the latest, drawn as every reply is (answer boxes, frames, its
 // Send to Session, Pin, Copy and Send All to Session); agent-panel.pyw answers them at once and sends them with the
@@ -2944,7 +2943,6 @@ function showExchange(id) {
     view = null;
     askHide();
     apply();
-    $("body").scrollTop = 0;
   });
 }
 // ---------- an older exchange's prompt ----------
@@ -3556,7 +3554,7 @@ function areaSync(bs, rw) {
   if (!t) return null;
   for (const p of S.pins || []) if (p.area && p.id !== key && m.from.includes(p.id)) {  // the pin follows the grown area
     pinDo("move", key, p.id);  // after openAreaBox(): its markdown (sources) names the chip
-    if (view === p.id) view = key;
+    if (view === p.id) { view = key; drawnAt = viewAt(); }  // the same view under the grown pin's id: no scroll moves
     const old = p.id;
     p.id = key;  // at once, so nothing draws the old frame again before the panel answers
     if (own.has(old)) closeBox($("replies").querySelector(`.ansrow:not(.area)[data-for="${CSS.escape(old)}"]`));  // its box, now unpinned, closes when empty
@@ -3692,8 +3690,37 @@ function size() {
 // saved under the other session and were gone when this one was shown again.)
 let pending = false, held = null, heldHead = null;
 // Each session keeps its own view (asked 2026-12-07): left: what a session showed when another was drawn, {view,
-// xview, older, scroll}, put back when it is drawn again. latestOf: {sid, replies}, every reply id its Latest has held.
+// xview, older}, put back when it is drawn again. latestOf: {sid, replies}, every reply id its Latest has held.
 const left = new Map(), latestOf = new Map();
+// Each view keeps its own scroll (asked 2026-12-07), in the page's memory only, as the views are: scrolls: view key
+// (session + Latest of its exchange, a History row or a pin) -> {top, end}, written when the view is left or the
+// window folds, the oldest dropped past SCROLLS_MAX. end: it was within END_NEAR px of the end; only Latest follows
+// the end then. want: the place being restored, put again whenever the content or the window changes height, until
+// the user's first wheel, press or key.
+const SCROLLS_MAX = 200, END_NEAR = 8, scrolls = new Map();
+let want = null, drawnAt = null;
+function viewAt() {
+  const x = ((S.history || {}).rows || [])[0];  // a new prompt makes another Latest, which starts at its top
+  return S.sid + "|" + (view ? "p:" + view : xview ? "x:" + xview : "l:" + (x ? x.id : ""));
+}
+function atEnd() { const b = $("body"), max = b.scrollHeight - b.clientHeight; return max > 0 && max - b.scrollTop <= END_NEAR; }
+function keepScroll() {
+  const b = $("body");
+  if (!drawnAt || !b.clientHeight) return;  // folded: nothing to measure, what was kept stays
+  scrolls.delete(drawnAt);
+  scrolls.set(drawnAt, {top: b.scrollTop, end: drawnAt.includes("|l:") && atEnd()});
+  if (scrolls.size > SCROLLS_MAX) scrolls.delete(scrolls.keys().next().value);
+}
+function place() {
+  const b = $("body");
+  if (want && b.clientHeight) b.scrollTop = want.end ? b.scrollHeight : want.top;
+}
+function seek(w) { want = w; place(); }
+const placer = new ResizeObserver(place);  // after layout, before paint: nothing is seen to jump
+for (const id of ["body", "replies", "prompt"]) placer.observe($(id));
+for (const type of ["wheel", "pointerdown", "keydown"]) addEventListener(type, () => { want = null; }, {capture: true, passive: true});
+// a new reply brings Latest at its top, whatever was kept for it
+function forgetLatest(sid) { for (const k of [...scrolls.keys()]) if (k.startsWith(sid + "|l:")) scrolls.delete(k); }
 // A session's view (a pin's chip, a History row) goes back to Latest when that session gets a new reply: a reply id in
 // next's Latest that prev's did not have, the same session (asked 2026-12-06), also one that came while another
 // session was drawn. Not another session's reply, not a state that only pages the history or refreshes the head, not
@@ -3727,6 +3754,7 @@ function backToLatest(sid) {
   }
   view = null;
   if (xview) { xview = null; older = null; api().exchange(sid, ""); }
+  forgetLatest(sid);
 }
 function holding() { return holdsUpdates({box: typing(), focused: document.hasFocus(), dictating: !!rec || busy.size > 0}); }
 function release() { setTimeout(() => { if (pending && !holding()) { pending = false; flush(); } }, 0); }
@@ -3735,13 +3763,11 @@ function flush() {
   if (held) { S = held; held = null; }
   if (S) apply();
 }
-// another session drawn: the one left keeps its view, this one gets back its own (Latest at the top when it has none)
+// another session drawn: the one left keeps its view, this one gets back its own (Latest when it has none)
 function swapView() {
-  if (shownSid) left.set(shownSid, {view, xview, older, scroll: $("body").scrollTop});
-  const v = left.get(S.sid) || {view: null, xview: null, older: null, scroll: 0};
-  ({view, xview, older} = v);
+  if (shownSid) left.set(shownSid, {view, xview, older});
+  ({view, xview, older} = left.get(S.sid) || {view: null, xview: null, older: null});
   if (xview) reExchange(S.sid, xview);
-  return v.scroll;
 }
 // the panel holds one exchange at a time, so a History row coming back is asked for again; gone meanwhile: Latest
 function reExchange(sid, id) {
@@ -3754,18 +3780,21 @@ function reExchange(sid, id) {
 function apply() {
   if (holding()) { pending = true; return; }
   const same = S.sid === shownSid;
-  let top = 0;
-  if (!same) { top = swapView(); askHide(); histAsked = 0; }
-  if (view && !(S.pins || []).some(p => p.id === view)) { view = null; top = 0; }  // the pin shown was unpinned
+  if (!same) { swapView(); askHide(); histAsked = 0; }
+  if (view && !(S.pins || []).some(p => p.id === view)) view = null;  // the pin shown was unpinned
   if (S.older && S.older.id === xview) older = S.older;  // the exchange shown, as read now
   // the exchange shown has left the history (a rewind took it, or newer prompts pushed it out): Latest again
-  if (xview && S.history && !(S.history.rows || []).some(r => r.id === xview)) { xview = null; older = null; top = 0; api().exchange(S.sid, ""); }
+  if (xview && S.history && !(S.history.rows || []).some(r => r.id === xview)) { xview = null; older = null; api().exchange(S.sid, ""); }
+  // measured before anything is drawn again: where the view left stood, and where this one stands
+  const b = $("body"), at = viewAt(), moved = at !== drawnAt, before = b.scrollTop, follow = !view && !xview && atEnd();
+  if (moved) keepScroll();
   quickSync(S.quick);
   liveSync();
   drawChips();
   drawHist();
   const key = JSON.stringify([S.sid, view, shownReplies().map(r => [r.id, r.text]), (S.pins || []).map(p => p.id)]);
-  if (key !== shownKey) {
+  const redraw = key !== shownKey;
+  if (redraw) {
     shownKey = key;
     shownSid = S.sid;
     if (!same) { answers = {}; opened.clear(); tipHide(); say(""); }
@@ -3782,7 +3811,13 @@ function apply() {
     count();
   }
   promptSync();  // also between two exchanges with no reply, which draw nothing new
-  if (!same) $("body").scrollTop = top;
+  drawnAt = at;
+  if (moved) { seek(scrolls.get(at) || null); if (!want) b.scrollTop = 0; }
+  else if (redraw) {  // the same view drawn again: it stays where it was, or goes on following the end
+    if (want) place();
+    else if (follow) seek({top: before, end: true});
+    else if (b.scrollTop !== before) b.scrollTop = before;
+  }
   restoreNow();
 }
 
@@ -3822,7 +3857,7 @@ function restoreNow() {
   count();
   size();
   const top = +r.scroll || 0;
-  requestAnimationFrame(() => { $("body").scrollTop = top; });
+  requestAnimationFrame(() => seek({top, end: false}));
 }
 window.reply = {
   // state: {sid, name, replies: [{id, when, text}], answers: {key: {text, passage}}, selections: [{n, text}], note,
@@ -3834,7 +3869,9 @@ window.reply = {
     latestOf.set(sid, {sid, replies: [...new Set((had ? had.replies : []).concat(state.replies || []).map(r => r.id))].map(id => ({id}))});
     if (fresh && sid === shownSid) { if (view || xview) backToLatest(sid); }
     else if (fresh && left.has(sid)) {  // it came while another session was drawn
-      if (left.get(sid).xview) api().exchange(sid, "");
+      const v = left.get(sid);
+      if (v.xview) api().exchange(sid, "");
+      if (v.view || v.xview) forgetLatest(sid);  // left on Latest, it keeps its place there
       left.delete(sid);
     }
     if (holding() && S) { held = state; pending = true; return natural(); }
@@ -3872,8 +3909,11 @@ function drawHead(h) {
   const m = h.meta || {};
   const where = m.where ? `<a class="lnk" data-url="${esc(m.where)}" data-tip="Opens this folder in File Explorer">${esc(m.where)}</a>` : "";
   $("meta").innerHTML = [where, esc(m.line || "")].filter(Boolean).join(" · ");
+  const folded = document.body.classList.contains("folded");
+  if (!h.open && !folded) keepScroll();
   document.body.classList.toggle("folded", !h.open);
   if (h.open) document.querySelectorAll("#replies .ansrow, #whole.made").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
+  if (h.open && folded) seek(scrolls.get(drawnAt) || null);
   tipHide();
   size();
   return natural();

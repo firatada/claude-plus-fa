@@ -1578,3 +1578,7 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Asked ("evet ekle"): by default no stray console windows from Claude's own local commands. A PreToolUse hook reading the command text; a refusal capped at 2 a session; headless and bypass-permissions runs only advised, as the maintainer specified.
 - `test-hidden-windows.py` 10 (14 refused and 23 passed commands). First run: `$p = Start-Process ...` passed, the variable's `$` being stripped before the variable was recognised; fixed.
 - A copy of the account's settings.json: 19 hooks kept, 1 added. `test-settings.py` 28; the Settings row seen at 100 % in the hidden instance.
+
+## 2026-12-07: each reply window view keeps its own scroll
+
+Asked: "Wherever I left it, it must stay." Kept by `scrollTop` in the page's memory (as the view since 4e3a70c), restored through a `ResizeObserver` until the first wheel, press or key; no element anchor was needed. `KeptScrollPage` and the other view tests passed; `tools/scroll-trial.py` in the hidden test instance: rows back at 600 and 120 also after a short row shrank the window (847 to 196 px), Latest following its end, a new reply showing Latest at 0. No screenshot taken (behaviour measured in JS).
