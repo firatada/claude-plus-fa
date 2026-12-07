@@ -5713,12 +5713,20 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
         return lines(nm).some(l => l.left < a.right && l.right > a.left && nm.getBoundingClientRect().top + 3 < a.bottom - .5); }),
       box: [r.left, r.top, r.width, r.height, ...["left", "top", "width"].map(k => nm.getBoundingClientRect()[k])],
       dots: [...t.querySelectorAll(".dot")].map(d => d.className),
-      on: t.classList.contains("on"), bottom: r.bottom, under: getComputedStyle(t).borderBottomWidth, layer: getComputedStyle(t).zIndex,
+      under: getComputedStyle(t).borderBottomWidth,
       round: getComputedStyle(t).borderRadius};
   });
-  const bases = () => [...document.querySelectorAll("#bases i")].map(l => { const r = l.getBoundingClientRect(),
-    c = getComputedStyle(l); return [r.left, document.documentElement.clientWidth - r.right, r.bottom,
-    c.borderBottomWidth, c.borderBottomColor]; });
+  // the base lines and feet as drawn (screen pixels), and the tabs' boxes in the same units
+  const bases = () => { const svg = document.getElementById("bases"), d = devicePixelRatio, num = (e, k) => +e.getAttribute(k);
+    const at = svg.getBoundingClientRect(), c = getComputedStyle(svg.querySelector("rect"));
+    return {W: Math.round(document.documentElement.clientWidth * d), left: at.left, colour: c.fill,
+      lines: [...svg.querySelectorAll("rect")].map(l => [num(l, "x"), num(l, "x") + num(l, "width"), num(l, "y") + num(l, "height"), num(l, "height")]),
+      feet: [...svg.querySelectorAll("g")].map(g => ({i: +g.dataset.i, on: g.classList.contains("on"),
+        fill: getComputedStyle(g.querySelector(".f")).fill, stroke: getComputedStyle(g.querySelector(".s")).stroke,
+        arcs: [...g.querySelectorAll(".s")].map(p => p.getAttribute("d").match(/-?[\d.]+/g).map(Number))})),
+      tabs: [...document.querySelectorAll(".tab")].map(t => { const r = t.getBoundingClientRect();
+        return [Math.round(r.left * d), Math.round(r.right * d), Math.round((r.bottom - at.top) * d)]; })};
+  };
   reply.head(head(9));
   await new Promise(r => setTimeout(r, 50));
   const o = {nine: look(), fold: document.getElementById("fold").getBoundingClientRect().height};
@@ -5728,8 +5736,14 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
   reply.head(head(11));
   await new Promise(r => setTimeout(r, 50));
   o.eleven = look();
-  o.bases = bases();
-  o.layer = getComputedStyle(document.getElementById("bases")).zIndex;
+  o.picked = [];
+  for (const on of [0, 4, 8, 10]) {  // the first, a middle one, a row's end and the second row's last
+    const h = head(11);
+    h.tabs.forEach((t, i) => t.on = i === on);
+    reply.head(h);
+    await new Promise(r => setTimeout(r, 50));
+    o.picked.push({on, boxes: look().map(t => t.box), ...bases()});
+  }
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -5771,15 +5785,34 @@ class Tabs(unittest.TestCase):
         self.assertFalse([t for t in self.o["quiet"] if t["dots"]])
         self.assertEqual([t["box"] for t in self.o["nine"]], [t["box"] for t in self.o["quiet"]])
 
-    def test_every_row_of_tabs_sits_on_a_base_line_and_the_shown_one_opens_through_it(self):
-        tabs, bases = self.o["eleven"], self.o["bases"]
-        self.assertEqual([b[2] for b in bases], sorted({t["bottom"] for t in tabs}))  # one a row, on the tabs' bottom
-        for left, right, _, width, colour in bases:  # from the content's left edge to the window's right edge
-            self.assertEqual((left, right, width, colour), (20, 0, "1px", "rgb(232, 232, 232)"))
-        self.assertEqual({t["under"] for t in tabs}, {"0px"})  # a tab's bottom is the line, drawn over it
-        self.assertEqual({(t["on"], t["layer"]) for t in tabs}, {(True, "2"), (False, "auto")})  # the shown one over it
-        self.assertEqual(self.o["layer"], "1")
-        self.assertEqual({t["round"] for t in tabs}, {"10px 10px 0px 0px"})
+    def test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab(self):
+        for p in self.o["picked"]:
+            self.assertEqual((p["left"], p["colour"]), (0, "rgb(232, 232, 232)"))
+            mine = p["tabs"][p["on"]]
+            for y in sorted({t[2] for t in p["tabs"]}):  # one line a row, on the tabs' bottom, one screen pixel
+                parts = [l[:2] for l in p["lines"] if l[2] == y]
+                want = [[0, mine[0] - 5], [mine[1] + 5, p["W"]]] if y == mine[2] else [[0, p["W"]]]
+                self.assertEqual(parts, want, (p["on"], y))
+            self.assertEqual({l[3] for l in p["lines"]}, {1})
+
+    def test_every_tab_flares_into_the_line_the_shown_one_wider_and_open(self):
+        for p in self.o["picked"]:
+            self.assertEqual(sorted(g["i"] for g in p["feet"]), list(range(11)))
+            self.assertEqual((p["feet"][-1]["i"], p["feet"][-1]["on"]), (p["on"], True))  # drawn over its neighbours'
+            for g in p["feet"]:
+                left, right, bottom = p["tabs"][g["i"]]
+                r = 6 if g["on"] else 3
+                # [x, y, rx, ry, turn, large, sweep, to x, to y]: from the side's own pixel out onto the line's row
+                for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
+                    self.assertEqual(arc, [x, bottom - .5 - r, r, r, 0, 0, sweep, x + side * r, bottom - .5])
+                self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)" if g["on"] else "rgb(255, 255, 255)",
+                                                            "rgb(232, 232, 232)"))
+        first = self.o["picked"][0]
+        for p in self.o["picked"][1:]:
+            self.assertEqual(p["boxes"], first["boxes"])  # selecting moves nothing
+
+    def test_a_tab_has_no_bottom_border_and_rounded_top_corners(self):
+        self.assertEqual({(t["under"], t["round"]) for t in self.o["eleven"]}, {("0px", "10px 10px 0px 0px")})
 
     def test_more_tabs_wrap_into_a_second_row_and_only_a_name_too_long_for_two_lines_is_cut(self):
         tabs = self.o["eleven"]

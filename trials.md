@@ -1557,3 +1557,8 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - First try: unselected tabs with their own bottom border, the shown one with none and 1 px of padding in its place. `test-states.py` at 1.5 saw the name move (a 1 px border snaps to one screen pixel, 1 px of padding to 1.5). Kept instead: no tab has a bottom border, the line is drawn over them and the shown one stands over the line.
 - Wrapping: a base line under every row (one rule), not one under the last row with a second mode.
 - Seen in the hidden test instance at 100, 125 and 150 %: fourth, first and last of 7 shown, two and three rows; joints zoomed, clean.
+
+## 2026-12-07: the tabs' feet flare into the base line
+- Asked: no line left of the first tab when it is shown (the line began at the content's left edge, where that tab stands); soft joints instead of right angles.
+- Done: the line from the window's edge; lines and quarter-circle feet in one SVG in screen pixels (a CSS radial-gradient was not tried: hard stops are not antialiased). Seen in the hidden test instance at 100, 125 and 150 %: first, middle, last, two rows.
+- The feet are `--line` as asked, so the shown tab's blue sides turn grey 6 px above the line.

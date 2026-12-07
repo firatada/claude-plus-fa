@@ -190,23 +190,29 @@ body.sizing { user-select: none; }
    the ink, cap top of the first line to the foot of the last (nameCentre()), not the line boxes; a session asking also
    has its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold
    button share --tabh.
-   Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --line base line (#bases, drawn by tabFit()) from the
-   content's left edge to the window's right edge, under the fold and close buttons too. A tab has a top and sides and
-   rounded top corners and no bottom border: the line, drawn over it, is its bottom. The one shown stands over the line,
-   whose part under it its grey (the head's) covers, so it opens into what is under it. A line's box is its row's tabs' box, so both bottoms land on the same screen pixel at any scale */
+   Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --line base line from the window's left edge to its
+   right edge, under the fold and close buttons too. A tab has a top and sides and rounded top corners and no bottom
+   border: the line is its bottom, and its sides flare out into it (a concave quarter circle, 6 px on the one shown,
+   3 px on the others, in the 6 px gap and the head's padding, so nothing moves). The line stops at the shown one's
+   feet, so it opens into what is under it. drawBases() draws line and feet in #bases, in screen pixels */
 .tabrow { position: relative; display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
-#bases { position: absolute; inset: 0 -8px 0 0; z-index: 1; pointer-events: none; }  /* -8px: #head's right padding */
-#bases i { position: absolute; left: 0; right: 0; height: var(--tabh); border-bottom: 1px solid var(--line); }
+#bases { position: absolute; left: calc(-1 * var(--edge)); top: 0; z-index: 1; pointer-events: none; }
+#bases rect { fill: var(--line); }
+#bases .f { fill: var(--panel); }
+#bases .hov .f { fill: var(--hover-bg); }
+#bases .on .f { fill: var(--bg); }
+#bases .s { fill: none; stroke: var(--line); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
   position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
   border: 1px solid var(--line); border-bottom: 0; border-radius: var(--r-ctl) var(--r-ctl) 0 0; background: var(--panel); color: var(--text);
-  text-align: center; transition: transform .16s ease-out; transform-origin: 50% 100%;  /* pressed, it stays on its line */
+  text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: the selected edge on its top and sides, the head's own grey, over the base line */
-.tab.on { z-index: 2; border-color: var(--sel-line); background: var(--bg); }
-.tab:active, #fold:active, #close:active { transform: scale(.97); }
+/* the one shown: the selected edge on its top and sides, the head's own grey */
+.tab.on { border-color: var(--sel-line); background: var(--bg); }
+/* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
+.tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
 .tab .nm.two { white-space: normal; overflow-wrap: normal; }
@@ -592,7 +598,7 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 </style>
 </head>
 <body>
-<div id="head"><div class="tabrow"><div id="bases" aria-hidden="true"></div><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
+<div id="head"><div class="tabrow"><svg id="bases" width="0" height="0" aria-hidden="true"></svg><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
 <div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="working" role="status" hidden><span class="wt">Still working…</span><span class="spin" aria-hidden="true"></span></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
@@ -3873,10 +3879,45 @@ function tabFit() {
   if (!tabs.length || !w) return;
   const cols = Math.max(1, Math.min(tabs.length, Math.floor((w + TAB_GAP) / (TAB_MIN + TAB_GAP))));
   box.style.gridTemplateColumns = `repeat(${cols}, ${Math.min(TAB_MAX, Math.floor((w - TAB_GAP * (cols - 1)) / cols))}px)`;
-  $("bases").innerHTML = Array.from({length: Math.ceil(tabs.length / cols)},
-    (_, i) => `<i style="top:calc(${i} * (var(--tabh) + ${TAB_GAP}px))"></i>`).join("");
   for (const t of tabs) nameFit(t.querySelector(".nm"));
+  drawBases();
 }
+// The base lines and the tabs' feet, drawn in screen pixels (the SVG's units), where the tabs' own borders land, so the
+// joints have no seam at any scale. The shown tab's feet go last: they cover what a neighbour's foot has in the gap.
+const FOOT_ON = 6, FOOT_OFF = 3;
+function drawBases() {
+  const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
+  const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
+  const rows = new Map(), plain = [], shown = [];
+  [...$("tabs").children].forEach((t, i) => {
+    const r = t.getBoundingClientRect(), on = t.classList.contains("on");
+    const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
+    const R = px(on ? FOOT_ON : FOOT_OFF), cy = y - m, top = cy - R;
+    const feet = [-1, 1].map(side => {
+      const c = side < 0 ? x0 + m : x1 - m, e = c + side * R, inner = side < 0 ? x0 + lw : x1 - lw;
+      const arc = `M${c} ${top}A${R} ${R} 0 0 ${side < 0 ? 1 : 0} ${e} ${cy}`;
+      // the tab's fill under the curve, over its straight side; the shown one's down over the line too
+      return `<path class="f" d="${arc}V${on ? y : y - lw}H${inner}V${top}Z"/><path class="s" stroke-width="${lw}" d="${arc}"/>`;
+    });
+    (on ? shown : plain).push(`<g data-i="${i}"${on ? ' class="on"' : ""}>${feet.join("")}</g>`);
+    if (!rows.has(y)) rows.set(y, null);
+    if (on) rows.set(y, [Math.ceil(x0 + m - R), Math.floor(x1 - m + R)]);  // the line stops where the feet end
+  });
+  const H = Math.max(0, ...rows.keys());
+  svg.setAttribute("width", W / d);
+  svg.setAttribute("height", H / d);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const line = (y, a, b) => `<rect x="${a}" y="${y - lw}" width="${b - a}" height="${lw}"/>`;
+  svg.innerHTML = [...rows].map(([y, gap]) => gap ? line(y, 0, gap[0]) + line(y, gap[1], W) : line(y, 0, W)).join("")
+    + plain.join("") + shown.join("");
+  hoverFeet(document.querySelector("#tabs .tab:hover"));
+}
+function hoverFeet(tab) {  // a hovered tab's feet take its tint
+  const i = [...$("tabs").children].indexOf(tab);
+  for (const g of $("bases").querySelectorAll("g")) g.classList.toggle("hov", +g.dataset.i === i);
+}
+$("tabs").addEventListener("pointerover", e => hoverFeet(e.target.closest(".tab")));
+$("tabs").addEventListener("pointerleave", () => hoverFeet(null));
 function nameFit(nm) {
   const tries = NAME_SIZES.flatMap(px => [["", 1, px], ["two", 2, px]]).concat(NAME_SIZES.map(px => ["any", 2, px]));
   for (const [way, lines, px] of tries) {
