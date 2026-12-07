@@ -3956,12 +3956,19 @@ function tabFit() {
 // The base lines and the tabs' feet, drawn in screen pixels (the SVG's units), where the tabs' own borders land, so the
 // joints have no seam at any scale. The shown tab's feet go last: they cover what a neighbour's foot has in the gap.
 const FOOT_ON = 6, FOOT_OFF = 3;
+// where a tab stands once at rest: a redraw can come while it is gliding, and its feet must not be left mid-way
+function restRect(t) {
+  const r = t.getBoundingClientRect(), s = getComputedStyle(t).transform;
+  if (s === "none") return r;
+  const m = new DOMMatrix(s);
+  return {left: r.left - m.e, right: r.right - m.e, bottom: r.bottom - m.f};
+}
 function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as they were and the one the shown tab takes
   const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
   const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
   const rows = new Map(), plain = [], shown = [];
   [...$("tabs").children].forEach((t, i) => {
-    const r = slots ? slots[i] : t.getBoundingClientRect(), on = slots ? i === onAt : t.classList.contains("on");
+    const r = slots ? slots[i] : restRect(t), on = slots ? i === onAt : t.classList.contains("on");
     const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
     const R = px(on ? FOOT_ON : FOOT_OFF), cy = y - m, top = cy - R;
     const feet = [-1, 1].map(side => {
