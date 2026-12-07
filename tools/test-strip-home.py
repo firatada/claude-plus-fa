@@ -696,7 +696,9 @@ class Pages(unittest.TestCase):
         self.assertNotIn("error", o)
         self.assertEqual(o["tip"], "Close the Reply window")
         self.assertEqual(o["label"], "Close the Reply window")
-        self.assertEqual(o["box"][2:], [34, 46])  # the fold button's twin
+        with open(os.path.join(ROOT, "agent-reply.html"), encoding="utf-8") as f:
+            tabh = int(re.search(r"--tabh:\s*(\d+)px", f.read()).group(1))
+        self.assertEqual(o["box"][2:], [34, tabh])  # the fold button's twin, as tall as a tab
         self.assertEqual((o["afterDrag"], o["afterClick"]), (0, 1))
 
     ALL = ["b", "l", "lb", "lt", "r", "rb", "rt", "t"]
