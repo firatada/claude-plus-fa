@@ -255,7 +255,7 @@ class Windows(unittest.TestCase):
 
     def ns(self, extra=()):
         return take(("band_layout", "band_fit", "reply_height", "put"),
-                    ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_N", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
+                    ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_VPAD", "SHOT_N", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
                      "REPLY_MIN_W", "REPLY_BELOW", "ALERT_W", "ALERT_ROWS", "STRIP", "BAND_MAX", "PAGE_EXTRA", "SHAPERS"),
                     ("strip_rect", "band_home", "reply_box_at", "scale", "reply_place") + tuple(extra),
                     MonitorFromRect=lambda ref, flag: 2 if ref._obj.left >= 1920 else 1,
@@ -402,7 +402,7 @@ class Fit(unittest.TestCase):
         self.assertEqual(fz(3.0, (300, None), (1000, 10)), 1.0)  # a side that follows its room is never measured
 
     def band(self):
-        return take(("band_layout", "band_fit"), ("SHOT_W", "SHOT_PAD", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
+        return take(("band_layout", "band_fit"), ("SHOT_W", "SHOT_PAD", "SHOT_VPAD", "SHOT_GAP", "SHOT_X", "REPLY_W", "REPLY_MIN",
                                                   "REPLY_MIN_W", "BAND_MAX"))
 
     def test_the_maintainers_band_is_untouched(self):

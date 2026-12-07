@@ -359,7 +359,7 @@ class Independent(unittest.TestCase):
                 ref._obj.x, ref._obj.y = path[min(at[0], len(path) - 1)][:2]
             def IsWindowVisible(self, h): return True
         ns = take(("sized", "strip_at", "reply_at", "strip_sized", "reply_wanted"),
-                  ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_X", "REPLY_MIN_W", "REPLY_MIN_H", "EDGES"),
+                  ("SHOT_W", "SHOT_H", "SHOT_PAD", "SHOT_VPAD", "SHOT_X", "REPLY_MIN_W", "REPLY_MIN_H", "EDGES"),
                   ("band_resize", "band_sizing_follow", "band_sized_state", "band_low", "band_size_save",
                    "band_save", "band_unsize", "band_shown"),
                   user32=U(), wt=wt, ctypes=ctypes, threading=threading,
@@ -682,7 +682,7 @@ def edge(name, test, size):
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class Pages(unittest.TestCase):
     def test_the_strips_x_closes_it_on_a_click_not_after_a_drag(self):
-        o = edge("agent-shots.html", PRESS.replace("INIT", 'shotStrip.update([{at: 1, name: "a.png", pin: false, num: 1, title: "a", when: "10:00"}], 1, 73);'), "560,140")
+        o = edge("agent-shots.html", PRESS.replace("INIT", 'shotStrip.update([{at: 1, name: "a.png", pin: false, num: 1, title: "a", when: "10:00"}], 1, 64);'), "560,140")
         self.assertNotIn("error", o)
         self.assertEqual(o["tip"], "Close the screenshot strip")
         self.assertEqual(o["label"], "Close the screenshot strip")
@@ -702,7 +702,7 @@ class Pages(unittest.TestCase):
     ALL = ["b", "l", "lb", "lt", "r", "rb", "rt", "t"]
 
     def test_the_strip_sizes_from_every_edge_and_corner(self):
-        o = edge("agent-shots.html", GRIPS.replace("INIT", 'shotStrip.update([{at: 1, name: "a.png", pin: false, num: 1, title: "a", when: "10:00"}], 1, 73);'), "560,140")
+        o = edge("agent-shots.html", GRIPS.replace("INIT", 'shotStrip.update([{at: 1, name: "a.png", pin: false, num: 1, title: "a", when: "10:00"}], 1, 64);'), "560,140")
         self.assertNotIn("error", o)
         self.assertEqual(o["edges"], self.ALL)
         self.assertEqual(o["calls"], ["resize:" + e for e in ("l", "r", "t", "b", "lt", "rt", "lb", "rb")])  # no drag

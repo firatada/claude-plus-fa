@@ -146,7 +146,7 @@ def strip_sized():
     side never sized (the width then holds its screenshots, the height their rows)."""
     v = local("shot_strip_size")
     out = []
-    for i, low in ((0, SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD), (1, SHOT_PAD + SHOT_H + SHOT_PAD)):
+    for i, low in ((0, SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD), (1, SHOT_VPAD + SHOT_H + SHOT_VPAD)):
         try:
             x = v[i]
         except (TypeError, IndexError, KeyError):
@@ -1037,9 +1037,8 @@ ALERT_TITLE = "Field Agents Alert"
 ALERT_W = 420          # logical pixels; the height follows the rows, as agent-alert.html lays them out
 ALERT_ROWS = 4         # sessions listed in the alert; the rest are counted
 SHOTS_TITLE = "Field Agents Screenshots"
-SHOT_W, SHOT_H, SHOT_PAD = 150, 73, 6  # logical pixels: a strip card (text only, no picture) and the space around
-                       # and between them, as agent-shots.html lays them out; one row (85) is as tall as the reply
-                       # window's head with one row of tabs, so the two first places line up, but neither follows the other
+SHOT_W, SHOT_H, SHOT_PAD = 150, 64, 6  # logical pixels: a strip card (text only, no picture) and the space left and
+SHOT_VPAD = 4          # right of the cards and between columns; above, below and between rows (agent-shots.html)
 SHOT_N = 3             # unpinned screenshots in the strip (the pinned ones come on top of these)
 SHOT_GAP = 8           # logical pixels between the strip and the screen's edge or the panel
 SHOT_MOVE = 4          # logical pixels a press must travel before it drags the strip instead of clicking
@@ -8693,8 +8692,8 @@ class Panel:
         if n:
             wb = self.work_area((right - 1, top, 1, 1))
             w = min(int(math.ceil(sw * s)), wb.right - wb.left)  # never a pixel short: the page would wrap early
-            own = self.strip_want[1] or SHOT_PAD + rows * (SHOT_H + SHOT_PAD)  # the user's height, else its rows
-            h = min(int(math.ceil(max(SHOT_PAD + SHOT_H + SHOT_PAD, own) * s)), wb.bottom - wb.top)
+            own = self.strip_want[1] or SHOT_VPAD + rows * (SHOT_H + SHOT_VPAD)  # the user's height, else its rows
+            h = min(int(math.ceil(max(SHOT_VPAD + SHOT_H + SHOT_VPAD, own) * s)), wb.bottom - wb.top)
             x = right - w
             rect = (max(wb.left, min(x, wb.right - w)), max(wb.top, min(top, wb.bottom - h)), w, h)
         self.reply_box = self.reply_box_at() if head else None
@@ -9187,7 +9186,7 @@ class Panel:
         s = self.scale(box) * self.zooms.get(who, 1.0)
         if who == "reply":
             return REPLY_MIN_W * s, REPLY_MIN_H * s
-        return (SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD) * s, (SHOT_PAD + SHOT_H + SHOT_PAD) * s
+        return (SHOT_PAD + SHOT_X + SHOT_W + SHOT_PAD) * s, (SHOT_VPAD + SHOT_H + SHOT_VPAD) * s
 
     def band_sizing_follow(self, who, edge, box):
         """While the button is held: the dragged sides of that window follow the pointer (sized(): its least size

@@ -1343,7 +1343,7 @@ def layout():
     the constants they read, taken out of agent-panel.pyw by ast."""
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
-    names = {"SHOT_W", "SHOT_H", "SHOT_N", "SHOT_PAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
+    names = {"SHOT_W", "SHOT_H", "SHOT_N", "SHOT_PAD", "SHOT_VPAD", "SHOT_X", "SHOT_GAP", "REPLY_W", "REPLY_MIN", "REPLY_MIN_W",
              "REPLY_MIN_H", "REPLY_BELOW", "BAND_MAX", "EDGES"}
     keep = [n for n in tree.body if isinstance(n, ast.Assign) and any(
         getattr(t, "id", "") in names or any(getattr(e, "id", "") in names for e in getattr(t, "elts", [])) for t in n.targets)]
@@ -1416,10 +1416,10 @@ class Layout(unittest.TestCase):
 
     def test_the_first_places_are_as_before(self):
         rect, box, place, zoom = self.panel(3)
-        self.assertEqual(rect, (1134, 0, 498, 85))  # left of the panel's column, one row
+        self.assertEqual(rect, (1134, 0, 498, 72))  # left of the panel's column, one row
         self.assertEqual((box, place), ((0, 0, 812, 1.0), (0, 0, 812, 300)))  # flush left, level with the strip
         rect, box, _, _ = self.panel(6)
-        self.assertEqual((rect, box[:3]), ((1632 - 812, 0, 812, 164), (0, 0, 812)))  # a full row as wide as it
+        self.assertEqual((rect, box[:3]), ((1632 - 812, 0, 812, 140), (0, 0, 812)))  # a full row as wide as it
         wa = type("R", (), {"left": -1920, "top": 0, "right": 0, "bottom": 1040})()  # a screen left of the main one
         for scale, n in ((1.0, 6), (1.25, 2), (1.5, 0)):
             rect, box, _, zoom = self.panel(n, scale, wa=wa, home=(-288, 0))
@@ -1429,7 +1429,7 @@ class Layout(unittest.TestCase):
                 self.assertGreaterEqual(rect[0] - (box[0] + box[2]), int(self.ns["SHOT_GAP"] * scale) - 1)
 
     def test_the_strip_is_as_tall_as_its_own_rows(self):
-        pad, card = self.ns["SHOT_PAD"], self.ns["SHOT_H"]
+        pad, card = self.ns["SHOT_VPAD"], self.ns["SHOT_H"]
         for n, rows in ((1, 1), (3, 1), (5, 1), (6, 2), (7, 2), (11, 3)):
             rect, *_ = self.panel(n, strip_at=(1632, 100))
             self.assertEqual(rect[3], pad + rows * (card + pad), n)
@@ -1445,7 +1445,7 @@ class Layout(unittest.TestCase):
                    {"head_h": 137}, {"head_h": 119, "at": (900, 600), "want": 600, "rh": 300}):
             self.assertEqual(self.panel(3, strip_at=(1500, 600), **kw)[0], base, kw)
         # nor of its first place
-        self.assertEqual(self.panel(3, want=1500, rh=900, at=(40, 40))[0], (1134, 0, 498, 85))
+        self.assertEqual(self.panel(3, want=1500, rh=900, at=(40, 40))[0], (1134, 0, 498, 72))
 
     def test_the_strip_changes_nothing_of_the_reply_window(self):
         _, base, place, _ = self.panel(3, at=(200, 100), want=900, rh=500)
@@ -1484,10 +1484,9 @@ class Layout(unittest.TestCase):
         rect, box, _, _ = self.panel(3, strip_at=(1632, -50), at=(0, -50))  # above the work area: down to its top
         self.assertEqual((rect[1], box[1]), (0, 0))
 
-    def test_a_row_of_the_strip_is_as_tall_as_the_reply_windows_usual_head(self):
-        # the first places line up: one row (SHOT_PAD + SHOT_H + SHOT_PAD) is the head's height with one row of tabs;
-        # a taller head (two rows of tabs, pins) leaves the strip as it is
-        self.assertEqual(self.ns["SHOT_H"] + 2 * self.ns["SHOT_PAD"], 85)
+    def test_a_row_of_the_strip_is_as_tall_as_its_cards_content(self):
+        # 8 + top row 20 + 3 + title 13 + time 12 + 8, and SHOT_VPAD above and below
+        self.assertEqual((self.ns["SHOT_H"], self.ns["SHOT_H"] + 2 * self.ns["SHOT_VPAD"]), (64, 72))
 
     def test_height_is_the_users_when_sized_else_the_contents(self):
         rh = self.ns["reply_height"]

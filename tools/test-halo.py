@@ -286,7 +286,7 @@ class Windows(unittest.TestCase):
         page = open(os.path.join(ROOT, "agent-shots.html"), encoding="utf-8").read()
         rule = re.search(r"\n#strip \{([^}]*)\}", page).group(1)
         self.assertNotIn("border", rule)
-        self.assertIn("padding: 6px", rule)  # SHOT_PAD: the cards keep their place
+        self.assertIn("padding: 4px 30px 4px 6px", rule)  # SHOT_VPAD, SHOT_X, SHOT_PAD: the cards keep their place
 
 
 class AlertAndPreview(unittest.TestCase):
