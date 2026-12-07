@@ -152,6 +152,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.stale = ids();
   reply.head(head([..."aebcd"], "a"));
   // the shown tab dragged: the opening stays until the drop
+  document.getAnimations().forEach(a => a.finish());  // a headless page may leave the glide standing
   at = down("a");
   const was = JSON.stringify(gap());
   move(mid(tab("c")));
@@ -232,6 +233,107 @@ class TabsPage(unittest.TestCase):
     def test_a_tab_of_the_second_row_goes_into_the_first(self):
         self.assertGreater(self.o["rows"], 1)
         self.assertEqual(self.o["across"], "AMBCDEFGHIJKLN")
+
+
+class PinOrder(unittest.TestCase):
+    """The pins' order as a drag leaves their chips, kept by their own store (a temp reply-pins.json)."""
+
+    def test_kept_across_a_restart_a_new_pin_last_the_oldest_by_when_pinned(self):
+        d = tempfile.mkdtemp(prefix="claude-plus-test-order-")
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "reply-pins.json")
+        p = tr.ar.Pins(path)
+        for k in range(tr.ar.PIN_MAX):
+            p.add("A", "m%d" % k, k, "Reply %d." % k, now=100 + k)
+        p.rename("A", "m3", "Plan")
+        p.reorder("A", ["m3", "m0", "m1", "m2"])  # those it does not name stay last
+        again = tr.ar.Pins(path)
+        self.assertEqual([x["id"] for x in again.get("A")], ["m3", "m0", "m1", "m2", "m4", "m5", "m6", "m7"])
+        self.assertEqual(again.get("A")[0], {"id": "m3", "at": 3, "text": "Reply 3.", "pinned": 103, "name": "Plan"})
+        self.assertEqual(again.oldest("A"), "m0")
+        again.swap("A", "m9", 9, "Ninth.", now=500)
+        self.assertEqual([x["id"] for x in again.get("A")], ["m3", "m1", "m2", "m4", "m5", "m6", "m7", "m9"])
+
+
+CHIPS = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.orders = []; T.presses = 0;
+  T_API.pin_order = (sid, ids) => { T.orders.push(ids.join("")); return Promise.resolve(null); };
+  T_API.press = () => { T.presses++; return Promise.resolve(1); };
+  const PINS = [..."abcde"].map(i => ({id: i, label: i, when: "09:00", text: "Reply " + i, name: "pin number " + i}));
+  const st = () => ({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: "Newest."}], answers: {}, selections: [],
+    note: "", pins: PINS.map(p => Object.assign({}, p))});
+  reply.show(st());
+  await later(50);
+  const chips = () => [...document.querySelectorAll("#chips .chip")];
+  const ids = () => chips().slice(1).map(c => c.querySelector(".go").dataset.view).join("");
+  const mid = n => { const r = chips()[n].querySelector(".go").getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; };
+  const ev = (el, type, [x, y], buttons) => el.dispatchEvent(new PointerEvent(type,
+    {bubbles: true, cancelable: true, button: 0, buttons, clientX: x, clientY: y, screenX: x, screenY: y, pointerId: 1}));
+  const head = document.getElementById("head");
+  const settle = () => document.getAnimations().forEach(a => a.finish());
+  const down = n => ev(chips()[n].querySelector(".go"), "pointerdown", mid(n), 1);
+  const move = at => ev(head, "pointermove", at, 1);
+  const up = async at => { ev(head, "pointerup", at, 0); await later(200); settle(); };
+  const o = {rows: new Set(chips().map(c => Math.round(c.getBoundingClientRect().top))).size};
+  // the fourth pin, from the second row or the first, to the first pin's place
+  let to = mid(1);
+  down(4); move(to); await later(200);
+  o.mid = [chips()[4].classList.contains("drag"), getComputedStyle(chips()[4]).opacity];
+  reply.show(Object.assign(st(), {note: "a pass"}));  // a pass while held redraws no chip
+  o.held = chips()[4].classList.contains("drag");
+  await up(to);
+  o.drop = [ids(), T.orders.slice(), view, T.presses];
+  // past Latest: no further than the first pin's place
+  down(3);
+  move([0, mid(0)[1]]); settle();
+  o.past = chips()[3].getBoundingClientRect().left >= chips()[0].getBoundingClientRect().right;
+  await up([0, mid(0)[1]]);
+  o.pastDrop = [ids(), chips()[0].textContent];
+  // Escape
+  down(3); move(mid(1));
+  dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+  await up(mid(1));
+  o.escape = [ids(), T.orders.length, view];
+  // Latest dragged: nothing moves, the note once; a click goes to Latest
+  down(1); await up(mid(1));
+  o.click = view;
+  const at = mid(0);
+  down(0);
+  move([at[0] + 40, at[1]]);
+  const note = document.getElementById("stays");
+  move([at[0] + 90, at[1]]);
+  o.latest = [document.querySelectorAll("#stays").length, note === document.getElementById("stays"), note.textContent,
+    chips().filter(c => c.style.transform).length];
+  await up([at[0] + 90, at[1]]);
+  o.latestAfter = [view, ids()];
+  await later(2100);
+  o.gone = !document.getElementById("stays");
+  down(0); await up(mid(0));
+  o.latestClick = view;
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(tr.EDGE, "Microsoft Edge is not installed")
+class ChipsPage(unittest.TestCase):
+    def test_the_pins_chips_dragged_latest_staying_first(self):
+        o = tr.page_run(CHIPS, "700,500", budget=20000)
+        self.assertNotIn("error", o)
+        self.assertGreater(o["rows"], 1)
+        self.assertEqual((o["mid"], o["held"]), ([True, "0.85"], True))
+        self.assertEqual(o["drop"], ["dabce", ["dabce"], None, 0])
+        self.assertTrue(o["past"])
+        self.assertEqual(o["pastDrop"], ["bdace", "Latest"])
+        self.assertEqual(o["escape"], ["bdace", 2, None])
+        self.assertEqual(o["click"], "b")
+        self.assertEqual(o["latest"], [1, True, "Latest always stays first.", 0])
+        self.assertEqual(o["latestAfter"], ["b", "bdace"])
+        self.assertTrue(o["gone"])
+        self.assertIsNone(o["latestClick"])
 
 
 if __name__ == "__main__":

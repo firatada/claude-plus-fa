@@ -206,7 +206,7 @@ def save_local(key, value):
 
 
 TAB_ORDER_MAX = 200  # session ids kept in "reply_tab_order": a session away comes back to its place
-DRAG_ESC = 0x7A9     # the hot key's id while a tab of the Reply window is dragged
+DRAG_ESC = 0x7A9     # the hot key's id while a tab or a pin's chip of the Reply window is dragged
 
 
 def tab_order(saved, ids):
@@ -5968,6 +5968,13 @@ class ReplyApi:
         except Exception as e:
             return err("Could not pin it: %s." % e)
 
+    def pin_order(self, sid, rids):
+        # the pins' chips as a drag left them, kept in that order by the pins' own store
+        try:
+            return self._p.reply_pin_order(str(sid), [str(r) for r in rids] if isinstance(rids, list) else [])
+        except Exception as e:
+            return err("Could not keep the order: %s." % e)
+
     def pin_name(self, sid, rid, name):
         # a pin's own name, typed in its chip after a double click ("" removes it: the chip shows its time again)
         try:
@@ -9071,7 +9078,7 @@ class Panel:
             threading.Thread(target=self.drag_escape, daemon=True).start()
 
     def drag_escape(self):
-        """Escape cancels a tab drag. A press on a tab leaves the keyboard in the window that had it (often a terminal,
+        """Escape cancels a tab's or a pin's chip's drag. A press on a tab leaves the keyboard in the window that had it (often a terminal,
         where Escape stops Claude), so for as long as the drag lasts and the button is held Escape is a hot key of
         ours: it reaches nothing else."""
         if not user32.RegisterHotKey(None, DRAG_ESC, 0x4000, 0x1B):  # MOD_NOREPEAT, VK_ESCAPE
@@ -9273,7 +9280,7 @@ class Panel:
         return {"older": older}
 
     def pins_of(self, sid):
-        """The session's pinned replies for its chips, in the order they were pinned: id, the chip's words, the
+        """The session's pinned replies for its chips, in their chips' order: id, the chip's words, the
         reply's time (with the day when it is not today) and its text; a pinned part (an area, rows, or one block
         or row pinned from its own box) also "area" true, its chip's words its first line (area_label()); a pin the
         user named also "name"."""
@@ -9293,6 +9300,15 @@ class Panel:
                 q["name"] = p["name"]
             out.append(q)
         return out
+
+    def reply_pin_order(self, sid, rids):
+        """The session's pins in the order a drag left their chips (agent-reply.py Pins.reorder()). Returns them."""
+        if not self.pinned:
+            return err("Pins are not available (the reply rules did not load).")
+        self.pinned.reorder(sid, rids)
+        self.reply_key = None
+        self.events.put("reply-state")
+        return {"pins": self.pins_of(sid)}
 
     def reply_pin_name(self, sid, rid, name):
         """A pin's own name, from its chip's field (agent-reply.py Pins.rename()); "" removes it. Returns the
@@ -9325,8 +9341,8 @@ class Panel:
             res = (self.pinned.swap if mode == "swap" else self.pinned.add)(sid, rid, at, text, None,
                                                                              area if base != rid else None)
             if res == "full":
-                pins = self.pins_of(sid)
-                return {"full": pins[0] if pins else None, "pins": pins}
+                pins, first = self.pins_of(sid), self.pinned.oldest(sid)
+                return {"full": next((p for p in pins if p["id"] == first), None), "pins": pins}
         if self.drafts and x:  # an unpinned reply's answers go with it (unpin, swap), unless it is still under Latest
             after = self.pinned.get(sid)
             shown = self.reply_mod.shown_ids(x["t"].replies(), after)

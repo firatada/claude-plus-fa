@@ -47,7 +47,7 @@
      size is kept, the height then the window's own (the replies scroll inside or leave room below). Spark tokens as in agent-panel.html.
      Pins (2026-11-23): every reply carries Pin at the right of its top line (the strip's Pin: blue when on).
      A session with pinned replies shows a row of chips under its tabs: Latest first (the replies since the last
-     prompt), then one chip per pin in the order pinned (its pin, its time, the time alone for today's, an x that
+     prompt), then one chip per pin, a new one last, dragged into another order with Latest staying first (its pin, its time, the time alone for today's, an x that
      unpins it; its words in its tooltip, 2026-12-06). A chip
      shows its reply in place of the latest ones, answer boxes and Send to Session as on them; Latest, a tab press or
      another session coming up shows the latest replies again. agent-panel.pyw keeps the pins with their text, 8 per
@@ -241,6 +241,14 @@ body.sizing { user-select: none; }
   font: 400 12px "Segoe UI", system-ui, sans-serif; transition: transform .16s ease-out; }
 .chip:hover { background: var(--hover-bg); }
 .chip:active { transform: scale(.97); }
+/* a pin's chip being dragged (dragStart()): lifted as a dragged tab is; the other pins slide to make room. Latest
+   never moves; a drag tried on it is refused in a short note under it (#stays: out of the flow, so nothing moves) */
+.chip.drag { position: relative; z-index: 2; border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+  opacity: .85; transition: none; }
+.chips.dragging .chip:not(.drag) { transition: transform .12s var(--snap); }
+#stays { position: fixed; z-index: 20; pointer-events: none; padding: 3px 8px; border: 1px solid #fde68a;
+  border-radius: var(--r-small); background: #fffbeb; color: #92400e; font: 400 12px/16px "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; animation: fade .12s ease-out; }
 /* the one shown: a chip (Latest or a pin), a History row or its number in the folded strip (a tab: above); the states block's
    accent edge and tint, after every hover so it holds under the pointer; --faint words on the tint read as --muted */
 :is(.chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); }
@@ -2891,6 +2899,18 @@ function renameWire(i) {
   clr.addEventListener("click", () => { i.value = ""; clr.hidden = true; i.focus(); });
 }
 function drawChips() {
+  // a press on a chip holds the row until the button is let go, so no chip arrives or moves under the pointer; another
+  // session shown meanwhile ends the drag, which keeps nothing
+  if (grab && grab.row === CHIPS) {
+    if (S.sid === grab.at) { chipsWait = true; return; }
+    dragCancel();
+    grab.dead = true;
+  }
+  // a state built before the panel saved a drop is drawn in the dropped order
+  if (wantPins && wantPins.sid === S.sid && S.pins) {
+    const at = p => { const i = wantPins.order.indexOf(p.id); return i < 0 ? wantPins.order.length : i; };
+    S.pins.sort((a, b) => at(a) - at(b));
+  }
   if (ren) {
     const same = S.sid === ren.sid && (S.pins || []).some(p => p.id === ren.id);
     if (same && ren.input && ren.input.isConnected) return;  // the field stays as typed
@@ -3624,7 +3644,7 @@ let tip = null, tipTarget = null, tipJob = null, tipEnd = null, tipDone = null, 
 function typing() { return !!document.activeElement && document.activeElement.classList.contains("ans"); }
 function tipShow(el) {
   tipJob = null;
-  if (tabHeld) return;
+  if (grab) return;
   if (!document.body.contains(el) || !el.dataset.tip) return;
   if (liveOn() && el.classList.contains("para")) return;  // nothing answers a live reply
   if (typing() && el.classList.contains("para")) return;  // no "Click to answer" hint while an answer box has the keyboard
@@ -3895,7 +3915,7 @@ window.reply = {
     if ("hist" in h && h.hist !== histSaved) { histSaved = typeof h.hist === "boolean" ? h.hist : null; drawHist(); }
     return drawHead(h);
   },
-  cancelDrag: () => dragCancel(),  // Escape, taken by agent-panel.pyw while a tab is dragged
+  cancelDrag: () => dragCancel(),  // Escape, taken by agent-panel.pyw while a tab or a pin's chip is dragged
   snapshot: () => JSON.stringify(snapshot()),
   restore(snap) { pendingRestore = snap; if (S) restoreNow(); },
   // whether a dictation take is under way (Space held, or its words still being transcribed): an update waits for it
@@ -3905,7 +3925,7 @@ window.reply = {
 };
 function drawHead(h) {
   // a press on a tab holds the head until the button is let go, so no tab arrives or moves under the pointer
-  if (tabHeld) { headWait = h; return natural(); }
+  if (grab && grab.row === TABS) { headWait = h; return natural(); }
   // a head built before the panel saved a drop is drawn in the dropped order
   if (wantOrder) {
     const at = s => wantOrder.indexOf(s), have = h.tabs.map(t => at(t.sid)).filter(i => i >= 0);
@@ -4041,92 +4061,152 @@ function nameCentre(nm, px) {  // in screen pixels, which the text snaps to
 new ResizeObserver(() => { tabFit(); size(); }).observe($("tabs"));
 new ResizeObserver(size).observe($("head"));  // pins or a wrapped tab row change the head's height
 
-// Dragging a tab reorders the tabs (it selects nothing); the panel keeps the order. A press moved DRAG_FROM px or
-// less is a click.
-//   on a move past DRAG_FROM: lift the tab, remember every tab's place
-//   on each move: the tab follows the pointer inside the rows; its new place is the one nearest the pointer (the row
+// Dragging a tab reorders the tabs, dragging a pin's chip the shown session's pins (a drag selects nothing); the panel
+// keeps the order. Latest is not one of the pins: it stays first, and a drag tried on it only says so (staysFirst()).
+// A press moved DRAG_FROM px or less is a click.
+//   on a move past DRAG_FROM: lift the item; for each place it can take, remember where every item would then stand
+//     (chips differ in width and wrap, so each order is laid out once and measured)
+//   on each move: the item follows the pointer inside the rows; its new place is the one nearest the pointer (the row
 //     first, then across); the others slide into the places that leaves (under reduced motion they stay until the drop)
-//   on release: the tabs take that order, and the panel is told when it changed
-//   on Escape or a lost press: every tab goes back; the release then does nothing
+//   on release: the items take that order, and the panel is told when it changed
+//   on Escape or a lost press: every item goes back; the release then does nothing
 // The shown tab's opening in the base line follows it when another tab moves it; while it is itself dragged the
 // opening stays where it was until the drop.
-const DRAG_FROM = 5, GLIDE_MS = 120;
-let tabHeld = null, headWait = null, wantOrder = null, wantTimer = 0;
+const DRAG_FROM = 5, GLIDE_MS = 120, STAYS_MS = 2000;
+// a row that is dragged in: its box, its items, an item's key, what keeps a new order. fixed: what stands before the
+// items in the box and the dragged one never passes (Latest)
+const TABS = {box: () => $("tabs"), items: () => [...$("tabs").children], key: t => t.dataset.sid, fixed: () => null,
+  drawn: () => tabFit(),
+  keep(order) {
+    wantOrder = order;
+    clearTimeout(wantTimer);
+    wantTimer = setTimeout(() => { wantOrder = null; }, 3000);
+    api().order(order);
+  }};
+const CHIPS = {box: () => $("chips"), items: () => [...$("chips").children].slice(1),
+  key: c => c.querySelector(".go").dataset.view, fixed: () => $("chips").firstElementChild, drawn: () => {},
+  keep(order) {
+    const sid = S.sid;
+    wantPins = {sid, order};
+    clearTimeout(pinsTimer);
+    pinsTimer = setTimeout(() => { wantPins = null; }, 3000);
+    S.pins.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    Promise.resolve(api().pin_order(sid, order)).then(res => { if (res && res.err) say(res.t, true); });
+  }};
+// grab: the press on a tab or a chip, from the button going down to its being let go
+let grab = null, headWait = null, wantOrder = null, wantTimer = 0, chipsWait = false, wantPins = null, pinsTimer = 0;
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const tabRects = () => new Map([...$("tabs").children].map(t => [t.dataset.sid, t.getBoundingClientRect()]));
-function glide(before) {  // each tab from where it was drawn to where it is now; a new one comes in from the left
+const tabRects = () => new Map(TABS.items().map(t => [t.dataset.sid, t.getBoundingClientRect()]));
+const rectsOf = row => new Map(row.items().map(t => [row.key(t), t.getBoundingClientRect()]));
+function glide(before, row = TABS) {  // each item from where it was drawn to where it is now; a new tab comes in from the left
   if (!before.size || still()) return;
   const how = {duration: GLIDE_MS, easing: "cubic-bezier(0.23, 1, 0.32, 1)"};
-  for (const t of $("tabs").children) {
-    const b = before.get(t.dataset.sid), r = t.getBoundingClientRect();
+  for (const t of row.items()) {
+    const b = before.get(row.key(t)), r = t.getBoundingClientRect();
     if (!b) t.animate([{transform: "translateX(-12px)", opacity: 0}, {transform: "none", opacity: 1}], how);
     else if (Math.abs(b.left - r.left) > .5 || Math.abs(b.top - r.top) > .5)
       t.animate([{transform: `translate(${b.left - r.left}px, ${b.top - r.top}px)`}, {transform: "none"}], how);
   }
 }
-function dragStart(d) {
-  const tabs = [...$("tabs").children], from = tabs.findIndex(t => t.dataset.sid === d.sid);
-  if (from < 0) return;
-  tipHide();
-  Object.assign(d, {on: true, tabs, from, to: from, box: $("tabs").getBoundingClientRect(),
-    slots: tabs.map(t => t.getBoundingClientRect()), shown: tabs.findIndex(t => t.classList.contains("on"))});
-  tabs[from].classList.add("drag");
-  $("tabs").classList.add("dragging");
-  document.body.classList.add("moving");
-  api().dragging(true);  // agent-panel.pyw takes Escape meanwhile: this window has no keyboard after a press on a tab
-}
-const placesAt = (n, from, to) => {  // which tab (by its index before the drag) stands in each place
+const placesAt = (n, from, to) => {  // which item (by its index before the drag) stands in each place
   const order = [...Array(n).keys()].filter(i => i !== from);
   order.splice(to, 0, from);
   return order;
 };
+function dragStart(d) {
+  const row = d.row, box = row.box(), items = row.items(), from = items.findIndex(t => row.key(t) === d.key);
+  if (from < 0) return;
+  tipHide();
+  for (const t of items) t.getAnimations().forEach(a => a.finish());  // a glide still running would be measured
+  // lays[to][i]: where item i (its index now) stands with the dragged one in place to
+  const lays = items.map((_, to) => {
+    box.append(...placesAt(items.length, from, to).map(i => items[i]));
+    return items.map(t => t.getBoundingClientRect());
+  });
+  box.append(...items);
+  Object.assign(d, {on: true, items, from, to: from, lays, box: box.getBoundingClientRect(),
+    fixed: row.fixed() && row.fixed().getBoundingClientRect(), shown: items.findIndex(t => t.classList.contains("on"))});
+  items[from].classList.add("drag");
+  box.classList.add("dragging");
+  document.body.classList.add("moving");
+  api().dragging(true);  // agent-panel.pyw takes Escape meanwhile: this window may have no keyboard after the press
+}
 function dragMove(d, x, y) {
-  const s = d.slots[d.from], clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  d.tabs[d.from].style.transform = `translate(${clamp(x - d.x, d.box.left - s.left, d.box.right - s.right)}px, ${clamp(y - d.y, d.box.top - s.top, d.box.bottom - s.bottom)}px)`;
+  const s = d.lays[d.from][d.from], clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const dy = clamp(y - d.y, d.box.top - s.top, d.box.bottom - s.bottom);
+  // in the fixed item's row, no further left than right after it
+  const f = d.fixed, left = f && s.top + dy < f.bottom - 1 ? f.right + TAB_GAP : d.box.left;
+  d.items[d.from].style.transform = `translate(${clamp(x - d.x, left - s.left, Math.max(left, d.box.right - s.width) - s.left)}px, ${dy}px)`;
   const off = r => [Math.abs((r.top + r.bottom) / 2 - y), Math.abs((r.left + r.right) / 2 - x)];
-  const to = d.slots.map((r, i) => [...off(r), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0][2];
+  const to = d.lays.map((lay, i) => [...off(lay[d.from]), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0][2];
   if (to === d.to) return;
   d.to = to;
   if (still()) return;
-  const order = placesAt(d.tabs.length, d.from, to);
-  order.forEach((i, at) => {
-    if (i !== d.from) d.tabs[i].style.transform = `translate(${d.slots[at].left - d.slots[i].left}px, ${d.slots[at].top - d.slots[i].top}px)`;
+  d.items.forEach((t, i) => {
+    const was = d.lays[d.from][i], now = d.lays[to][i];
+    if (i !== d.from) t.style.transform = `translate(${now.left - was.left}px, ${now.top - was.top}px)`;
   });
-  if (d.shown !== d.from) drawBases(d.slots, order.indexOf(d.shown));
+  if (d.row === TABS && d.shown !== d.from) drawBases(d.lays[d.from], placesAt(d.items.length, d.from, to).indexOf(d.shown));
 }
 function dragEnd(d, drop) {
-  const before = tabRects(), order = placesAt(d.tabs.length, d.from, drop ? d.to : d.from);
+  const row = d.row, before = rectsOf(row), order = placesAt(d.items.length, d.from, drop ? d.to : d.from);
   d.on = false;
-  $("tabs").classList.remove("dragging");
-  for (const t of d.tabs) { t.classList.remove("drag"); t.style.transform = ""; }
-  $("tabs").append(...order.map(i => d.tabs[i]));
-  tabFit();
-  glide(before);
+  row.box().classList.remove("dragging");
+  for (const t of d.items) {  // back to its own place at once: glide() alone moves it from where it was
+    t.style.transition = "none";
+    t.classList.remove("drag");
+    t.style.transform = "";
+  }
+  row.box().append(...order.map(i => d.items[i]));
+  row.drawn();
+  glide(before, row);
+  for (const t of d.items) t.style.transition = "";
   document.body.classList.remove("moving");
   api().dragging(false);
-  if (!drop || d.to === d.from) return;
-  wantOrder = order.map(i => d.tabs[i].dataset.sid);
-  clearTimeout(wantTimer);
-  wantTimer = setTimeout(() => { wantOrder = null; }, 3000);
-  api().order(wantOrder);
+  if (drop && d.to !== d.from) row.keep(order.map(i => row.key(d.items[i])));
 }
 function dragCancel() {
-  if (!tabHeld || !tabHeld.on) return;
-  tabHeld.dead = true;
-  dragEnd(tabHeld, false);
+  if (!grab || !grab.on) return;
+  grab.dead = true;
+  dragEnd(grab, false);
 }
-function tabLetGo(released) {  // the press on a tab is over: dropped, clicked or lost
-  const d = tabHeld;
-  if (!d) return;
+// a drag tried on Latest: said once, under the chip pressed, for STAYS_MS
+let staysJob = 0;
+function staysFirst(chip) {
+  tipHide();
+  let n = $("stays");
+  if (!n) {
+    n = document.createElement("div");
+    n.id = "stays";
+    n.setAttribute("role", "alert");
+    document.body.append(n);
+  }
+  n.textContent = "Latest always stays first.";
+  const r = chip.getBoundingClientRect();
+  n.style.left = r.left + "px";
+  n.style.top = r.bottom + 4 + "px";
+  clearTimeout(staysJob);
+  staysJob = setTimeout(() => n.remove(), STAYS_MS);
+}
+function grabMove(d, x, y) {
+  if (!d.moved && Math.hypot(x - d.x, y - d.y) > DRAG_FROM) {
+    d.moved = true;
+    if (d.row === CHIPS && !d.key) staysFirst(CHIPS.fixed());
+    else dragStart(d);
+  }
+  if (d.on) dragMove(d, x, y);
+}
+function letGo(released) {  // the press on a tab or a chip is over: dropped, clicked or lost
+  const d = grab;
+  if (!d) return null;
   if (d.on) dragEnd(d, released);
-  tabHeld = null;
+  grab = null;
   if (headWait) { const h = headWait; headWait = null; drawHead(h); }
-  if (!released || d.moved) return;
-  if (document.activeElement && document.activeElement.classList.contains("ans")) document.activeElement.blur();
-  api().tab(d.sid);  // agent-panel.pyw shows it and sends the head again
+  if (chipsWait) { chipsWait = false; drawChips(); size(); }
+  return released && !d.moved && !d.dead ? d : null;  // a click
 }
 addEventListener("keydown", e => {
-  if (e.key !== "Escape" || !tabHeld || !tabHeld.on) return;
+  if (e.key !== "Escape" || !grab || !grab.on) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   dragCancel();
@@ -4143,44 +4223,62 @@ $("head").addEventListener("pointerdown", e => {
   if (ren) renameEnd(true);  // a press elsewhere on the head leaves the field (the press keeps it from blurring)
   e.preventDefault();
   try { $("head").setPointerCapture(e.pointerId); } catch (_) {}
-  const tab = e.target.closest(".tab");  // a press on a tab never moves the window: it clicks or drags the tab
-  if (tab) { tabHeld = {sid: tab.dataset.sid, x: e.clientX, y: e.clientY, on: false, moved: false}; return; }
+  // a press on a tab or a chip never moves the window: it clicks or drags what was pressed
+  const tab = e.target.closest(".tab"), chip = e.target.closest(".chip");
+  const at = {x: e.clientX, y: e.clientY, on: false, moved: false};
+  if (tab) { grab = {...at, row: TABS, key: tab.dataset.sid}; return; }
+  if (chip) {
+    grab = {...at, row: CHIPS, key: chip.querySelector(".go").dataset.view, at: S.sid, b: e.target.closest("button")};
+    return;
+  }
   pressed = {b: e.target.closest("button, a.lnk"), x: e.screenX, y: e.screenY, n: api().press()};
 });
 $("head").addEventListener("pointermove", e => {
-  const d = tabHeld;
-  if (d) {
-    if (!(e.buttons & 1)) return tabLetGo(false);  // the release never arrived
-    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG_FROM) { d.moved = true; dragStart(d); }
-    if (d.on) dragMove(d, e.clientX, e.clientY);
-    return;
+  if (grab) {
+    if (!(e.buttons & 1)) return letGo(false);  // the release never arrived
+    return grabMove(grab, e.clientX, e.clientY);
   }
   if (pressed && Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) >= 4) document.body.classList.add("moving");
 });
+// the head's press is cancelled, so the keyboard stays in an answer box being typed in: it is left first, so what the
+// press shows is drawn now (its draft is kept)
+function leaveBox() {
+  if (document.activeElement && document.activeElement.classList.contains("ans")) document.activeElement.blur();
+}
+function chipClick(b, t) {  // a chip released in place: shows it, or renames it, or unpins it
+  // a pin's chip released twice on the same chip within DBL_MS: the second renames it (the first showed it)
+  const pin = b && b.classList.contains("go") && b.dataset.view ? b.dataset.view : "";
+  const dbl = !!pin && !!lastChip && lastChip.id === pin && t - lastChip.t <= DBL_MS;
+  lastChip = pin && !dbl ? {id: pin, t} : null;
+  if (!b) return;
+  leaveBox();
+  if (b.classList.contains("x")) pinDo("unpin", b.dataset.unpin);
+  else if (dbl) renameStart(pin);
+  else showView(b.dataset.view || null);
+}
 $("head").addEventListener("pointerup", e => {
-  if (tabHeld && e.button === 0) return tabLetGo(true);
+  if (grab && e.button === 0) {
+    const d = letGo(true);
+    if (!d) { lastChip = null; return; }
+    if (d.row === CHIPS) return chipClick(d.b, e.timeStamp);
+    leaveBox();
+    api().tab(d.key);  // agent-panel.pyw shows it and sends the head again
+    return;
+  }
   if (!pressed || e.button !== 0) return;
   const {b, n} = pressed;
   pressed = null;
-  // a pin's chip released twice on the same chip within DBL_MS: the second renames it (the first showed it)
-  const pin = b && b.classList.contains("go") && b.dataset.view ? b.dataset.view : "";
-  const dbl = !!pin && !!lastChip && lastChip.id === pin && e.timeStamp - lastChip.t <= DBL_MS;
-  lastChip = pin && !dbl ? {id: pin, t: e.timeStamp} : null;
+  lastChip = null;
   n.then(id => api().release(id)).then(moved => {
     document.body.classList.remove("moving");
-    if (moved) lastChip = null;
     if (moved || !b) return;
     if (b.matches("a.lnk")) { openLink(b); return; }  // the folder: the window, its tab and any answer box stay as they are
-    // the head's press is cancelled, so the keyboard stays in an answer box being typed in: it is left first, so
-    // what the press shows is drawn now (its draft is kept)
-    if (b.id !== "fold" && document.activeElement && document.activeElement.classList.contains("ans")) document.activeElement.blur();
+    if (b.id !== "fold") leaveBox();
     if (b.id === "fold") api().fold();
     else if (b.id === "close") api().close();  // the reply window alone; the panel's Reply window button opens it again
-    else if (b.classList.contains("go")) { if (dbl) renameStart(pin); else showView(b.dataset.view || null); }
-    else if (b.classList.contains("x")) pinDo("unpin", b.dataset.unpin);
   });
 });
-$("head").addEventListener("lostpointercapture", () => { tabLetGo(false); pressed = null; document.body.classList.remove("moving"); });
+$("head").addEventListener("lostpointercapture", () => { letGo(false); pressed = null; document.body.classList.remove("moving"); });
 
 // A press on a tab brings that session's terminal forward, so while the pointer is on one this window takes no
 // activation from a click (as the panel on an open session's card): activated, Windows would raise it over that
@@ -4191,7 +4289,7 @@ function quietSet(on) {
   quietNow = on;
   api().quiet(on);
 }
-addEventListener("pointerover", e => quietSet(!!tabHeld || !!(e.target.closest && e.target.closest("#tabs .tab"))));
+addEventListener("pointerover", e => quietSet(!!(grab && grab.row === TABS) || !!(e.target.closest && e.target.closest("#tabs .tab"))));
 document.documentElement.addEventListener("pointerleave", () => quietSet(false));
 
 // The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes the

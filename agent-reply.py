@@ -789,11 +789,12 @@ def save_json(path, data):
 # ---------- pinned replies ----------
 class Pins:
     """The replies pinned per session, kept in PINS across restarts and after the session closes: {session id:
-    [{"id", "at", "text", "pinned"}]}, in the order they were pinned. A pin holds the reply's own text, so it stays
+    [{"id", "at", "text", "pinned"}]}, in their chips' order (a new pin last; a drag reorders them: reorder()). A pin holds the reply's own text, so it stays
     whatever the transcript does afterwards (newer prompts, compaction). A pinned area (asked 2026-12-04: part of a
     reply, framed by a drag) is a pin like any: its id is the area's key ("<message id>#<a>-<b>"), text the whole
     reply's, and "area" the area's own markdown (its chip's words). At most PIN_MAX per session, areas counted: a pin
-    past it is refused ("full") until one goes; swap() unpins the oldest and pins the new one in one step. A pin the
+    past it is refused ("full") until one goes; swap() unpins the oldest (by "pinned", wherever its chip stands) and
+    pins the new one in one step. A pin the
     user named (a double click on its chip, asked 2026-12-06) also holds "name", kept with it as the pin is. The page's
     API thread changes it while the poll loop reads it: a lock."""
 
@@ -819,6 +820,22 @@ class Pins:
         with self.lock:
             return [dict(p) for p in self.data.get(sid) or []]
 
+    def oldest(self, sid):
+        """The id of the pin made first, wherever its chip stands; None with no pin."""
+        with self.lock:
+            p = min(self.data.get(sid) or [], key=lambda p: p["pinned"], default=None)
+        return p and p["id"]
+
+    def reorder(self, sid, ids):
+        """The pins in the order a drag left their chips (ids); one it does not name stays last, as a new pin is."""
+        with self.lock:
+            lst = self.data.get(sid) or []
+            rank = {i: n for n, i in enumerate(ids)}
+            new = sorted(lst, key=lambda p: rank.get(p["id"], len(rank)))
+            if new != lst:
+                self.data[sid] = new
+                self.save()
+
     def add(self, sid, rid, at, text, now=None, area=None):
         """"added", "already" (that reply or area is pinned), "full" (PIN_MAX pinned: nothing changed) or "empty"
         (no text). area: a pinned area's own markdown (rid is then the area's key)."""
@@ -830,7 +847,7 @@ class Pins:
                 return "already"
             if len(lst) >= PIN_MAX:
                 return "full"
-            p = {"id": rid, "at": at, "text": text, "pinned": now or time.time()}
+            p = {"id": rid, "at": at, "text": text, "pinned": time.time() if now is None else now}
             if area_of(rid):
                 p["area"] = area or ""
             lst.append(p)
@@ -842,7 +859,7 @@ class Pins:
         with self.lock:
             lst = self.data.get(sid) or []
             if lst and len(lst) >= PIN_MAX and not any(p["id"] == rid for p in lst):
-                lst.pop(0)
+                lst.remove(min(lst, key=lambda p: p["pinned"]))
         return self.add(sid, rid, at, text, now, area)
 
     def move(self, sid, old, new, area):
