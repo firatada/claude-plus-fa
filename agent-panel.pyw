@@ -558,6 +558,7 @@ def set_setting(key, value):
 # and writes back from CREDIT when it was removed or altered. A guard against accidental loss, not against anyone
 # who means to take it out: the license allows that, as long as LICENSE's notice stays with the copies. -----
 CREDIT = {"name": "claude-plus-fa", "author": "Fırat Ada", "email": "firatada@gmail.com", "year": 2026,
+          "linkedin": "https://www.linkedin.com/in/firatada/",
           "license": "MIT License", "license_url": "https://github.com/firatada/claude-plus-fa/blob/main/LICENSE"}
 ABOUT_START, ABOUT_END = "<!--about-->", "<!--/about-->"
 ABOUT_AFTER = re.compile(r'<div id="pmsg"[^>]*></div>')  # where a removed copy goes back: under the settings' line
@@ -569,6 +570,7 @@ def about_block():
     #aver from window.VERSION, this copy's installed VERSION, and #aupd and #anotes from the state's "about"
     (about_view())."""
     c = {k: str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") for k, v in CREDIT.items()}
+    c["linkedin_text"] = c["linkedin"].split("://www.", 1)[-1].rstrip("/")  # shown short
     return (ABOUT_START + '\n'
             '  <section id="about" aria-labelledby="about-h">\n'
             '    <h3 id="about-h">About</h3>\n'
@@ -576,6 +578,8 @@ def about_block():
             '    <div id="anotes" class="notes"><div><div class="nb"></div></div></div>\n'
             '    <p>Made by %(author)s · <button type="button" class="alink" data-a="mail" data-tip\n'
             '      data-full="Opens your mail app">%(email)s</button></p>\n'
+            '    <p><button type="button" class="alink" data-a="linkedin" data-tip\n'
+            '      data-full="Opens LinkedIn in your browser">%(linkedin_text)s</button></p>\n'
             '    <p>© %(year)s %(author)s. <button type="button" class="alink" data-a="license" data-tip\n'
             '      data-full="Opens the license on GitHub">%(license)s</button></p>\n'
             '    <div id="amsg" role="alert"></div>\n'
@@ -619,18 +623,21 @@ def keep_credit(path, log=None):
 
 
 def open_credit(which, startfile=None):
-    """A link in the About section: "mail" opens the user's mail app on a new message to the author, "license" the
-    repository's LICENSE on GitHub in the default browser. None when handed on, else err() for the line under it."""
+    """A link in the About section: "mail" opens the user's mail app on a new message to the author, "linkedin" the
+    author's LinkedIn page and "license" the repository's LICENSE on GitHub in the default browser. None when handed
+    on, else err() for the line under it."""
     startfile = startfile or os.startfile
-    url = {"mail": "mailto:" + CREDIT["email"], "license": CREDIT["license_url"]}.get(which)
+    url = {"mail": "mailto:" + CREDIT["email"], "linkedin": CREDIT["linkedin"],
+           "license": CREDIT["license_url"]}.get(which)
     if not url:
         return err("Only the About section's links open here.")
     try:
         ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)  # ASFW_ANY: the page was clicked, what opens comes up
         startfile(url)
     except OSError:
-        return err("No mail app is set up on this PC. The address is " + CREDIT["email"] + "." if which == "mail"
-                   else "Could not open the browser. The license is at " + CREDIT["license_url"])
+        if which == "mail":
+            return err("No mail app is set up on this PC. The address is " + CREDIT["email"] + ".")
+        return err("Could not open the browser. %s is at %s" % ("LinkedIn" if which == "linkedin" else "The license", url))
     return None
 
 
@@ -5577,7 +5584,7 @@ class Api:
             return err("Could not save this.")
 
     def about_link(self, which):
-        # a link in the settings view's About section: the mail app or the license on GitHub (open_credit())
+        # a link in the settings view's About section: the mail app, LinkedIn or the license on GitHub (open_credit())
         try:
             return open_credit(str(which))
         except Exception:

@@ -865,6 +865,8 @@ body.top #drop.open {
     <div id="anotes" class="notes"><div><div class="nb"></div></div></div>
     <p>Made by Fırat Ada · <button type="button" class="alink" data-a="mail" data-tip
       data-full="Opens your mail app">firatada@gmail.com</button></p>
+    <p><button type="button" class="alink" data-a="linkedin" data-tip
+      data-full="Opens LinkedIn in your browser">linkedin.com/in/firatada</button></p>
     <p>© 2026 Fırat Ada. <button type="button" class="alink" data-a="license" data-tip
       data-full="Opens the license on GitHub">MIT License</button></p>
     <div id="amsg" role="alert"></div>
@@ -2978,8 +2980,8 @@ list.addEventListener("click", e => { if (e.target.closest('[data-a="aside"]')) 
 $("hide").onclick = () => window.pywebview && api().hide();
 $("gear").onclick = () => prefsOpen() ? closePrefs(true) : openPrefs();
 $("pback").onclick = () => closePrefs(true);
-// About: this copy's version (window.VERSION, from its installed VERSION) and its two links, each opened by
-// agent-panel.pyw (open_credit(): the mail app, the license on GitHub), never inside the WebView; a refusal stays
+// About: this copy's version (window.VERSION, from its installed VERSION) and its three links, each opened by
+// agent-panel.pyw (open_credit(): the mail app, LinkedIn, the license on GitHub), never inside the WebView; a refusal stays
 // under them until the next click on one
 $("aver").textContent = window.VERSION ? " v" + window.VERSION : "";
 $("about").addEventListener("click", e => {

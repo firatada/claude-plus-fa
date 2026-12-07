@@ -4,8 +4,8 @@
 #   - keep_credit(): an intact page is left untouched (no write, no log line); a copy removed or altered is written
 #     back from CREDIT into the file, its line ends kept, with one line in the panel's log; a file that cannot be
 #     written still gives the restored text; a page with no place for it is logged and left as it was;
-#   - open_credit(): the mail link opens mailto: with the address, the license link the repo's LICENSE on GitHub,
-#     anything else nothing; a failure answers with the address in the words.
+#   - open_credit(): the mail link opens mailto: with the address, the LinkedIn link the author's page, the license
+#     link the repo's LICENSE on GitHub, anything else nothing; a failure answers with the address in the words.
 # Run: python -I tools/test-credit.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every page written is a copy on a temp folder; nothing is opened (startfile is a fake).
@@ -64,7 +64,10 @@ class Credit(unittest.TestCase):
         self.assertEqual((c["name"], c["author"], c["email"], c["year"], c["license"]),
                          ("claude-plus-fa", "Fırat Ada", "firatada@gmail.com", 2026, "MIT License"))
         self.assertEqual(c["license_url"], "https://github.com/firatada/claude-plus-fa/blob/main/LICENSE")
+        self.assertEqual(c["linkedin"], "https://www.linkedin.com/in/firatada/")
         b = P["about_block"]()
+        self.assertLess(b.find(">firatada@gmail.com</button>"), b.find(">linkedin.com/in/firatada</button>"))
+        self.assertLess(b.find(">linkedin.com/in/firatada</button>"), b.find("© 2026"))
         for words in ("<h3 id=\"about-h\">About</h3>", "claude-plus-fa<span id=\"aver\"></span>", "Made by Fırat Ada · ",
                       ">firatada@gmail.com</button>", "© 2026 Fırat Ada. ", ">MIT License</button>"):
             self.assertIn(words, b)
@@ -107,7 +110,8 @@ class Credit(unittest.TestCase):
 
     def test_altered_copy_is_written_back(self):
         for bad in (("Fırat Ada", "Someone Else"), ("firatada@gmail.com", "x@example.com"), ("© 2026", "© 2030"),
-                    ("MIT License", "Proprietary"), ('<p>Made by', '<p hidden>Made by')):
+                    ("MIT License", "Proprietary"), ('<p>Made by', '<p hidden>Made by'),
+                    ("linkedin.com/in/firatada", "linkedin.com/in/someone")):
             self.logged.clear()
             self.put(PAGE.replace(self.block(PAGE), self.block(PAGE).replace(*bad)))
             self.assertEqual(self.keep(), PAGE, bad)
@@ -161,6 +165,8 @@ class Credit(unittest.TestCase):
         r = P["open_credit"]("file:///C:/Windows/notepad.exe", startfile=opened.append)
         self.assertTrue(r["err"])
         self.assertEqual(len(opened), 2)
+        self.assertIsNone(P["open_credit"]("linkedin", startfile=opened.append))
+        self.assertEqual(opened[-1], "https://www.linkedin.com/in/firatada/")
 
     def test_a_failure_says_the_address(self):
         def fail(u):
@@ -170,6 +176,8 @@ class Credit(unittest.TestCase):
         self.assertIn("firatada@gmail.com", r["t"])
         r = P["open_credit"]("license", startfile=fail)
         self.assertIn("LICENSE", r["t"])
+        r = P["open_credit"]("linkedin", startfile=fail)
+        self.assertIn("https://www.linkedin.com/in/firatada/", r["t"])
 
 
 if __name__ == "__main__":
