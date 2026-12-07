@@ -594,7 +594,7 @@ def history_panel():
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     panel = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-    names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen")
+    names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen", "latest_prompt")
     keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
     ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t},
           "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")["prompt_text"]}
@@ -828,6 +828,20 @@ class HistoryPanel(Base):
         t.read()
         x["read"] = True
         self.assertEqual([r["text"] for r in p.history_rows(x)["rows"]], ["two", "one"])
+
+    def test_latests_prompt_is_the_one_its_replies_answer(self):
+        self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2))
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        p = history_panel()
+        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
+        p.history_rows(x)
+        self.assertEqual(p.latest_prompt(x), {"when": ar.when_of(ar.stamp(ts(1))), "text": "one"})
+        self.add(user("two", 3))  # not read yet: the finished exchange is still shown, with its own prompt
+        p.history_rows(x)
+        self.assertEqual((t.replies()[0]["id"], p.latest_prompt(x)["text"]), ("m1", "one"))
+        t.read()  # read: no reply to show, so push_reply() hands no prompt (reps empty)
+        self.assertEqual(t.replies(), [])
 
 
 
@@ -5368,9 +5382,9 @@ class HistoryPage(unittest.TestCase):
         self.assertLess(self.o["chipW"], 130)
 
 
-# An older exchange's own prompt over its replies (asked 2026-12-06): a quiet box, its first three lines, a click opens
-# it whole and another shuts it; a short one is no control; never an answer box, never in Copy or a send; not on
-# Latest or a pin's chip.
+# The shown exchange's own prompt (asked 2026-12-06): over an older exchange's replies, under Latest's at the page's
+# end; a quiet box, its first three lines, a click opens it whole and another shuts it; a short one is no control;
+# never an answer box, never in Copy or a send; not on a pin's chip, and none without a prompt or a reply.
 PROMPT_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -5405,7 +5419,29 @@ const later = ms => new Promise(r => setTimeout(r, ms));
       edge: [Math.round(r.left), Math.round(document.getElementById("replies").getBoundingClientRect().left)],
       boxes: $$("#replies .ansrow, #prompt .ans").length};
   };
-  const o = {latest: look()};
+  const B = document.getElementById("body"), R = document.getElementById("replies");
+  const end = () => Object.assign(look(), {under: P.getBoundingClientRect().top >= R.getBoundingClientRect().bottom,
+    top: B.scrollTop, seen: P.getBoundingClientRect().bottom <= B.getBoundingClientRect().bottom + 1});
+  const o = {bare: look()};  // no prompt known
+  const longReply = [{id: "m3", when: "10:30", text: Array.from({length: 40}, (_, i) => "Paragraph " + i + ".").join("\n\n")}];
+  const latest = {replies: longReply, prompt: {when: "10:29", text: LONG}};
+  reply.show(state(latest));
+  await later(80);
+  B.scrollTop = B.scrollHeight;
+  o.latest = end();
+  seek({top: B.scrollTop, end: true});  // following the end, as after a pass
+  const stood = B.scrollTop;
+  P.click();
+  await later(300);
+  o.latestOpen = Object.assign(end(), {stood});
+  reply.show(state(latest));
+  await later(80);
+  o.latestKept = end();
+  reply.show(state({replies: [], note: "Claude is working.", prompt: {when: "10:40", text: "newer"}}));
+  await later(80);
+  o.working = look();
+  reply.show(state());
+  await later(80);
   document.querySelector('#hrows .hx[data-x="x2"]').click();
   await later(80);
   o.long = look();
@@ -5449,9 +5485,10 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.querySelector('#hrows .hx[data-x="x2"]').click();
   await later(80);
   o.back = look();
-  document.querySelector('#hrows .hx[data-x=""]').click();  // Latest: none
+  reply.show(state(latest));
+  document.querySelector('#hrows .hx[data-x=""]').click();  // Latest: its own, at the end, shut
   await later(80);
-  o.latestAgain = look();
+  o.latestAgain = end();
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -5469,9 +5506,22 @@ class PromptPage(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_not_on_latest_nor_a_pins_chip(self):
-        for k in ("latest", "pin", "latestAgain"):
+    def test_none_on_a_pins_chip_without_a_prompt_or_without_a_reply(self):
+        for k in ("bare", "pin", "working"):
             self.assertTrue(self.o[k]["hidden"], k)
+
+    def test_latest_shows_it_after_the_replies_at_the_pages_end(self):
+        for k in ("latest", "latestAgain"):
+            l = self.o[k]
+            self.assertEqual((l["hidden"], l["label"], l["h"], l["cut"], l["open"], l["under"]),
+                             (False, "Your prompt of 10:29", 51, True, False, True), k)
+            self.assertEqual(l["edge"][0], l["edge"][1], k)
+        self.assertTrue(self.o["latest"]["seen"])
+
+    def test_opened_under_latest_it_grows_downward_and_the_page_stays(self):
+        o = self.o["latestOpen"]
+        self.assertEqual((o["open"], o["h"], o["top"]), (True, 102, o["stood"]))
+        self.assertEqual((self.o["latestKept"]["open"], self.o["latestKept"]["top"]), (True, o["stood"]))
 
     def test_a_long_prompt_shows_its_first_three_lines_over_the_replies(self):
         l = self.o["long"]

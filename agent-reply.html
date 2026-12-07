@@ -546,6 +546,7 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 #prompt { margin: 0 0 12px; padding: 6px 10px 7px; border: 1px solid var(--line); border-radius: var(--r-small);
   background: var(--bg); color: var(--muted); cursor: default; user-select: none;
   transition: border-color .16s ease-out, transform .16s ease-out; }
+#prompt.end { margin: 12px 0 0; }  /* Latest: after the replies */
 #prompt.new { animation: drop .16s var(--snap); }
 #prompt[hidden] { display: none; }
 #prompt .pl { display: flex; align-items: center; gap: 6px; color: var(--faint); font: 600 11px/16px "Segoe UI", system-ui, sans-serif; }
@@ -2968,34 +2969,40 @@ function showExchange(id) {
     apply();
   });
 }
-// ---------- an older exchange's prompt ----------
-// Over the replies of an exchange shown from the history list (asked 2026-12-06; never on Latest or a pin's chip):
-// the prompt typed, whole as agent-panel.pyw sends it (older.prompt), in a quiet box apart from the replies: no answer
+// ---------- the shown exchange's prompt ----------
+// Over the replies of an exchange shown from the history list (asked 2026-12-06), under Latest's replies at the page's
+// end, never on a pin's chip: the prompt typed, whole as agent-panel.pyw sends it (older.prompt, Latest's S.prompt),
+// in a quiet box apart from the replies: no answer
 // box, never in Copy or a send. Its first PROMPT_LINES lines, cut with an ellipsis; when cut, a click anywhere on it
-// opens the whole text and another shuts it (promptOpen: the exchange whose prompt is open, so a redraw keeps it).
+// opens the whole text and another shuts it (promptOpen: the view whose prompt is open, so a redraw keeps it).
 // A sent answer (sentView() read it back) opens as the reply it answers (asked 2026-12-06): the reply's blocks drawn
 // as #replies draws them, each answer in the blue answer box under the part it answers, an area's blocks in their
 // frame, a row's box under its row, the whole reply's answer after it. Read-only: no box to type in, no Pin, no Send
 // to Session, no hint or tint on a block; a click anywhere on it shuts it again (a link still opens).
 const PROMPT_LINES = 3;  // = the -webkit-line-clamp of #prompt .pt
-let promptKey = null, promptOpen = null, promptJob = null;
+let promptKey = null, promptOpen = null, promptShown = null, promptJob = null;
 function promptOf() {
-  return !view && xview && older && older.id === xview && older.prompt && older.prompt.text ? older.prompt : null;
+  if (view) return null;
+  const p = xview ? older && older.id === xview && older.prompt : (S.replies || []).length && S.prompt;
+  return p && p.text ? p : null;
 }
 function promptSync() {
-  const box = $("prompt"), p = promptOf(), key = p ? JSON.stringify([xview, p.when, p.text]) : null;
+  const box = $("prompt"), p = promptOf(), key = p ? JSON.stringify([viewAt(), p.when, p.text]) : null;
   if (key === promptKey) { promptFit(); return; }
   promptKey = key;
   clearTimeout(promptJob);
-  if (promptOpen !== xview) promptOpen = null;
+  promptShown = p ? viewAt() : null;
+  if (promptOpen !== promptShown) promptOpen = null;
   box.hidden = !p;
+  box.classList.toggle("end", !xview);
+  if (xview) $("body").prepend(box); else $("replies").after(box);
   box.classList.remove("new", "open", "cut", "rich");
   if (!p) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="pl"><span>Your prompt${p.when ? " of " + esc(p.when) : ""}</span>${CHEV}</div><div class="pc"><div class="pt"></div><div class="pv"></div></div>`;
   box.querySelector(".pt").textContent = p.text.replace(/[\ue004\ue005]/g, "");
   const sent = sentView(p.text);
   if (sent) { box.classList.add("rich"); sentDraw(box.querySelector(".pv"), sent); }
-  box.classList.toggle("open", promptOpen === xview);
+  box.classList.toggle("open", !!p && promptOpen === promptShown);
   void box.offsetWidth;
   box.classList.add("new");  // it fades in from above, as what appears does
   promptFit();
@@ -3071,8 +3078,8 @@ function promptFit() {
   if (box.hidden || !t || !box.offsetParent || c.style.height) return;  // hidden or folded: measured when shown
   const rich = box.classList.contains("rich");
   const cut = rich || t.scrollHeight > parseFloat(getComputedStyle(t).lineHeight) * PROMPT_LINES + 1;
-  if (!cut && promptOpen === xview) { promptOpen = null; box.classList.remove("open"); }
-  const open = promptOpen === xview;
+  if (!cut && promptOpen === promptShown) { promptOpen = null; box.classList.remove("open"); }
+  const open = promptOpen === promptShown;
   box.classList.toggle("cut", cut);
   if (cut) {
     box.setAttribute("role", "button");
@@ -3086,7 +3093,8 @@ function promptFit() {
   }
 }
 function promptToggle() {
-  const box = $("prompt"), c = box.querySelector(".pc"), opening = promptOpen !== xview;
+  const box = $("prompt"), c = box.querySelector(".pc"), opening = promptOpen !== promptShown;
+  want = null;  // it grows downward from where the page stands, also when Latest was following its end
   clearTimeout(promptJob);
   c.style.height = c.style.overflow = "";
   const from = c.offsetHeight;
@@ -3094,7 +3102,7 @@ function promptToggle() {
   const full = c.offsetHeight;
   box.classList.remove("open");
   const shut = c.offsetHeight;
-  promptOpen = opening ? xview : null;
+  promptOpen = opening ? promptShown : null;
   tipHide();
   const end = () => { c.style.height = c.style.transition = c.style.overflow = ""; box.classList.toggle("open", opening); promptFit(); size(); };
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { end(); return; }
@@ -3687,7 +3695,7 @@ function natural() {
   // the replies' own height, not #body's scrollHeight: that is never less than the window gives it, so a shorter
   // content (another session, a pinned reply) would leave the window as tall as before
   const cs = getComputedStyle($("body"));
-  const pr = $("prompt"), prompt = pr.hidden ? 0 : pr.offsetHeight + parseFloat(getComputedStyle(pr).marginBottom);
+  const pr = $("prompt"), prompt = pr.hidden ? 0 : pr.offsetHeight + parseFloat(getComputedStyle(pr).marginTop) + parseFloat(getComputedStyle(pr).marginBottom);
   const body = prompt + $("replies").offsetHeight + ($("empty").hidden ? 0 : $("empty").offsetHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   const main = ($("ask").hidden ? 0 : $("ask").offsetHeight) + body + ($("miss").hidden ? 0 : $("miss").offsetHeight) +
     $("foot").offsetHeight;
@@ -3885,7 +3893,7 @@ function restoreNow() {
 }
 window.reply = {
   // state: {sid, name, replies: [{id, when, text}], answers: {key: {text, passage}}, selections: [{n, text}], note,
-  // pins: [{id, label, when, text}] in the order pinned, quick: the quick answers in order, [{label, text, tip}]}
+  // prompt: {when, text} the replies answer (or null), pins: [{id, label, when, text}] in the order pinned, quick: the quick answers in order, [{label, text, tip}]}
   show(state) {
     // a new reply of the session shown sends a pin's or a History row's view back to Latest at once, a box being
     // typed in too (its draft saved first): the switch itself says a new answer came (asked 2026-12-06)

@@ -9155,7 +9155,8 @@ class Panel:
             note = "No reply since your prompt%s yet." % (" of " + pt if pt else "")
         state = {"sid": s["id"], "name": name, "replies": reps, "live": live, "selections": sels, "note": note,
                  "answers": self.drafts.get(s["id"]) if self.drafts else {}, "pins": self.pins_of(s["id"]),
-                 "quick": quick_answers(), "history": self.history_rows(x), "older": self.older_of(s["id"])}
+                 "quick": quick_answers(), "history": self.history_rows(x), "older": self.older_of(s["id"]),
+                 "prompt": self.latest_prompt(x) if reps else None}
         for r in now:
             self.seen(s["id"], r["id"], r["text"], r["at"])
         for p in (self.pinned.get(s["id"]) if self.pinned else []):  # an area's pin holds its whole reply
@@ -9197,6 +9198,14 @@ class Panel:
                 rows.append({"id": e["id"], "when": mod.when_of(e["at"]), "text": e["text"], "latest": i == 0,
                              "replies": [r["id"] for r in reps]})
             return {"rows": rows, "more": len(h.x) > n or not h.done}
+
+    def latest_prompt(self, x):
+        """{when, text} of the prompt the replies under Latest answer (the history's newest exchange, read with
+        history_rows()), for the box at the page's end; None when none is read."""
+        with self.hlock:
+            h = self.hists.get(x["s"]["path"])
+            e = h.x[0] if h and h.x else None
+            return {"when": self.reply_mod.when_of(e["at"]), "text": e.get("full") or e["text"]} if e else None
 
     def history_of(self, s, t):
         """The session's History, read on to t.pos (where the transcript was read up to: refresh() does nothing while
