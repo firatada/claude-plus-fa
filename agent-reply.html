@@ -184,25 +184,25 @@ body.folded .grip:not([data-edge="r"]):not([data-edge="l"]) { display: none; }
 body.sizing, body.sizing * { cursor: var(--sizing) !important; }
 body.sizing { user-select: none; }
 /* the tabs: a grid of equal columns (tabFit()), more rows when they do not fit in one; a tab holds the session's name
-   whole on one or two lines (nameFit() sets its size, 12 px down to 10) and under it the state dot and the time of
-   its last reply in very small type; every tab and the fold button share --tabh */
-.tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 46px; }
+   whole on one or two lines (nameFit() sets its size, 12 px down to 10) and under it the state dot, on a line as high as
+   the widest dot so the name never moves; name and dot centred as one in the tab; every tab and the fold button share
+   --tabh */
+.tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
-  min-width: 0; min-height: var(--tabh); padding: 3px 6px; display: grid; grid-template-rows: 1fr auto;
+  min-width: 0; min-height: var(--tabh); padding: 2px 6px; display: grid; grid-template-rows: auto 10px; align-content: center;
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
   text-align: left; transition: transform .16s ease-out;
 }
 .tab:hover { background: var(--hover-bg); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
-.tab .nm { align-self: center; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
+.tab .nm { min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
 .tab .nm.two { white-space: normal; overflow-wrap: normal; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
 .tab .nm.cut { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
   -webkit-line-clamp: 2; }
-.tab .sub { display: flex; align-items: center; gap: 4px; height: 12px; min-width: 0; }
-.tab .at { font: 400 9px/12px "Segoe UI", system-ui, sans-serif; color: var(--muted); }
+.tab .dot { align-self: center; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--violet); }
 .dot.ask { background: var(--red); box-shadow: none; }
 .dot.work { width: 10px; height: 10px; box-shadow: none; border: 1.5px solid var(--green); border-right-color: transparent;
@@ -3827,7 +3827,7 @@ window.reply = {
   updating(on) { noTakes = !!on; },
 };
 function drawHead(h) {
-  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span><span class="sub"><span class="dot ${t.dot}" aria-hidden="true"></span>${t.when ? `<span class="at">${esc(t.when)}</span>` : ""}</span></button>`).join("");
+  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span><span class="dot ${t.dot}" aria-hidden="true"></span></button>`).join("");
   tabFit();
   const f = $("fold");
   f.classList.toggle("shut", !h.open);

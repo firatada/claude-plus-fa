@@ -5685,11 +5685,12 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
   const names = ["order_processing", "audio_capture", "claude-plus", "warehouse-portal", "mindmap", "photoframe",
     "game club", "falcon", "beta"];
   const head = n => ({tabs: names.concat(["sales-forecasts", "one two three four five six seven eight"]).slice(0, n).map((x, i) => ({sid: "s" + i, name: x,
-    dot: i === 1 ? "work" : "open", when: "22:0" + i, on: i === 0, full: x})), meta: null, open: true});
+    dot: i === 1 ? "work" : "open", on: i === 0, full: x})), meta: null, open: true});
   const look = () => [...document.querySelectorAll(".tab")].map(t => {
     const nm = t.querySelector(".nm"), r = t.getBoundingClientRect();
     return {name: nm.textContent, cut: nm.classList.contains("cut") || nm.scrollWidth > nm.clientWidth,
-      size: parseFloat(getComputedStyle(nm).fontSize), h: r.height, top: Math.round(r.top), time: t.querySelector(".at").textContent};
+      size: parseFloat(getComputedStyle(nm).fontSize), h: r.height, top: Math.round(r.top), text: t.textContent,
+      off: Math.abs((nm.getBoundingClientRect().top - r.top) - (r.bottom - nm.getBoundingClientRect().bottom - 10))};  // 10: the dot's line
   });
   reply.head(head(9));
   await new Promise(r => setTimeout(r, 50));
@@ -5719,10 +5720,12 @@ class Tabs(unittest.TestCase):
         self.assertEqual(len({t["top"] for t in tabs}), 1)
         self.assertFalse([t["name"] for t in tabs if t["cut"]])
         self.assertTrue(all(t["size"] >= 10 for t in tabs))
-        self.assertEqual(tabs[0]["time"], "22:00")
+        self.assertEqual(tabs[0]["text"], "order_processing")  # the name and the dot, no time
 
     def test_tabs_and_the_fold_button_are_one_height(self):
         self.assertEqual({t["h"] for t in self.o["nine"] + self.o["eleven"]}, {self.o["fold"]})
+        self.assertEqual(self.o["fold"], 42)
+        self.assertLessEqual(max(t["off"] for t in self.o["nine"] + self.o["eleven"]), 0.5)  # name and dot centred as one
 
     def test_more_tabs_wrap_into_a_second_row_and_only_a_name_too_long_for_two_lines_is_cut(self):
         tabs = self.o["eleven"]
