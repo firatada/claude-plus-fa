@@ -5685,11 +5685,15 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
     "game club", "falcon", "beta"];
   const head = (n, quiet) => ({tabs: names.concat(["sales-forecasts", "one two three four five six seven eight"]).slice(0, n).map((x, i) => ({sid: "s" + i, name: x,
     dot: quiet ? "open" : i === 1 ? "work" : i === 2 ? "ask" : "open", on: i === 0, full: x})), meta: null, open: true});
+  const lines = nm => { const g = document.createRange(); g.selectNodeContents(nm); return [...g.getClientRects()].filter(l => l.width); };
   const look = () => [...document.querySelectorAll(".tab")].map(t => {
     const nm = t.querySelector(".nm"), r = t.getBoundingClientRect();
     return {name: nm.textContent, cut: nm.classList.contains("cut") || nm.scrollWidth > nm.clientWidth,
       size: parseFloat(getComputedStyle(nm).fontSize), h: r.height, top: Math.round(r.top), text: t.textContent,
-      off: Math.abs((nm.getBoundingClientRect().top - r.top) - (r.bottom - nm.getBoundingClientRect().bottom)),
+      down: nm.getBoundingClientRect().top - r.top,
+      off: Math.max(...lines(nm).map(l => Math.abs((l.left - r.left) - (r.right - l.right)))),
+      hit: [...t.querySelectorAll(".dot")].some(d => { const a = d.getBoundingClientRect();
+        return lines(nm).some(l => l.left < a.right && l.right > a.left && nm.getBoundingClientRect().top < a.bottom - .5); }),
       box: [r.left, r.top, r.width, r.height, ...["left", "top", "width"].map(k => nm.getBoundingClientRect()[k])],
       dots: [...t.querySelectorAll(".dot")].map(d => d.className)};
   });
@@ -5729,7 +5733,12 @@ class Tabs(unittest.TestCase):
     def test_tabs_and_the_fold_button_are_one_height(self):
         self.assertEqual({t["h"] for t in self.o["nine"] + self.o["eleven"]}, {self.o["fold"]})
         self.assertEqual(self.o["fold"], 42)
-        self.assertLessEqual(max(t["off"] for t in self.o["nine"] + self.o["eleven"]), 0.5)  # the name centred
+
+    def test_names_are_centred_across_start_at_one_height_and_clear_the_dot(self):
+        tabs = self.o["nine"] + self.o["eleven"]
+        self.assertEqual({t["down"] for t in tabs}, {10})  # one line or two: the first starts at the same height
+        self.assertLessEqual(max(t["off"] for t in tabs if not t["cut"]), 1.5)
+        self.assertFalse([t["name"] for t in tabs if t["hit"]])
 
     def test_only_asking_and_working_tabs_have_a_dot_and_it_moves_nothing(self):
         self.assertEqual([t["dots"] for t in self.o["nine"]][:4], [[], ["dot work"], ["dot ask"], []])

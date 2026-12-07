@@ -184,15 +184,15 @@ body.folded .grip:not([data-edge="r"]):not([data-edge="l"]) { display: none; }
 body.sizing, body.sizing * { cursor: var(--sizing) !important; }
 body.sizing { user-select: none; }
 /* the tabs: a grid of equal columns (tabFit()), more rows when they do not fit in one; a tab holds the session's name
-   whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred; a session asking or working also has
+   whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred across and top aligned, so every first line starts at one height; a session asking or working also has
    its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold button
    share --tabh */
 .tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
-  position: relative; min-width: 0; min-height: var(--tabh); padding: 2px 6px; display: grid; align-content: center;
+  position: relative; min-width: 0; min-height: var(--tabh); padding: 9px 6px 0; display: grid; align-content: start;
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
-  text-align: left; transition: transform .16s ease-out;
+  text-align: center; transition: transform .16s ease-out;
 }
 .tab:hover { background: var(--hover-bg); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
