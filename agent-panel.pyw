@@ -354,7 +354,7 @@ def setting_rows():
     default = getattr(mod, "IDLE_MINUTES", DRIVE_MINUTES)
     minutes = idle_minutes(default)
     warn, keep, trust, credit, sizes = cache_warning_on(), keepalive_on(), trust_on(), credit_on(), limits_on()
-    kids = children_on()
+    kids, hidden = children_on(), hidden_windows_on()
     return [
         autostart_row(),
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
@@ -414,6 +414,11 @@ def setting_rows():
          "value": kids, "blocked": None, "why": None,
          "tip": "Turns it off. Claude is not told about child files." if kids else
                 "Turns it on. Claude is told a doc's child files the first time it reads it in a session."},
+        {"key": "hidden_windows", "kind": "switch", "label": "Keep Claude's Local Commands From Opening Windows",
+         "hint": "Asks Claude to start servers and scripts hidden so no window piles up in the taskbar.",
+         "value": hidden, "blocked": None, "why": None,
+         "tip": "Turns it off. Claude's commands may open windows again." if hidden else
+                "Turns it on. Claude is asked to start servers and scripts hidden."},
     ]
 
 
@@ -547,6 +552,14 @@ def set_setting(key, value):
         else:
             out = ok("On. Claude is told a doc's child files the first time it reads it in a session." if value else
                      "Off. Claude is not told about child files.")
+    elif key == "hidden_windows":
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            out = ok("On. Claude is asked to start servers and scripts hidden." if value else
+                     "Off. Claude's commands may open windows again.")
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -888,6 +901,12 @@ def children_on():
     """md-children.py (the hook naming a doc's child files when Claude reads it): "child_files" in
     claude-plus.local.json, on unless set to false (the settings view's switch); the hook reads it at every Read."""
     return local("child_files") is not False
+
+
+def hidden_windows_on():
+    """hidden-windows.py (Claude asked to start servers and scripts hidden): "hidden_windows" in
+    claude-plus.local.json, on unless set to false (the settings view's switch); the hook reads it at every call."""
+    return local("hidden_windows") is not False
 
 
 def spend_on():

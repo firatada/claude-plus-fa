@@ -15,7 +15,9 @@
 #   - the size limits watch's switch: on by default, off saved and read back, its texts, turning it on wakes the watch
 #     (the watch itself: test-limits.py);
 #   - the child files switch: on by default, off saved and read back, its texts, and md-children.py reading the same
-#     key (the hook itself: test-md-children.py).
+#     key (the hook itself: test-md-children.py);
+#   - the hidden windows switch: on by default, off saved and read back, its texts, and hidden-windows.py reading the
+#     same key (the hook itself: test-hidden-windows.py).
 # Run: python -I tools/test-settings.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every path is on a temp folder; subprocess is a fake, so no scheduled task is made and Drive is never touched.
@@ -27,7 +29,7 @@ ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "setting_rows", "COMMANDS", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
          "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on",
-         "autostart_py", "autostart_row")
+         "autostart_py", "autostart_row", "hidden_windows_on")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -152,7 +154,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(list(r), ["cmd:/save-context-fa", "cmd:/opus-lead-fa",
                                   "autostart", "cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
                                   "trust_folders", "work_on_api_credit", "spend_section", "limits_watch",
-                                  "child_files"])
+                                  "child_files", "hidden_windows"])
         self.assertIs(r["drive_pause"]["value"], False)
         self.assertEqual(r["drive_pause"]["kind"], "switch")
         self.assertIsNone(r["drive_pause"]["blocked"])
@@ -423,6 +425,27 @@ class Settings(unittest.TestCase):
         self.assertIs(self.p["limits_on"](), True)
         for bad in (1, "off", None):
             self.assertTrue(self.p["set_setting"]("limits_watch", bad)["err"], bad)
+
+    def test_hidden_windows_switch(self):
+        r = self.rows()["hidden_windows"]
+        self.assertEqual((r["kind"], r["value"], r["label"]),
+                         ("switch", True, "Keep Claude's Local Commands From Opening Windows"))
+        self.assertEqual(r["hint"], "Asks Claude to start servers and scripts hidden so no window piles up in the taskbar.")
+        self.assertTrue(r["tip"].startswith("Turns it off."))
+        self.write_local({"rule": "keep"})
+        self.assertFalse(self.p["set_setting"]("hidden_windows", False)["err"])
+        self.assertEqual(self.read_local(), {"rule": "keep", "hidden_windows": False})
+        spec = importlib.util.spec_from_file_location("hidden_windows_real", os.path.join(ROOT, "hidden-windows.py"))
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        hook.CONFIG = self.local
+        self.assertFalse(hook.is_on())
+        r = {r["key"]: r for r in panel(self.tmp, self.proc)["settings_rows"]()}["hidden_windows"]
+        self.assertEqual((r["value"], r["tip"].startswith("Turns it on.")), (False, True))
+        self.assertFalse(self.p["set_setting"]("hidden_windows", True)["err"])
+        self.assertTrue(hook.is_on())
+        for bad in (1, "off", None):
+            self.assertTrue(self.p["set_setting"]("hidden_windows", bad)["err"], bad)
 
     def test_child_files_switch(self):
         r = self.rows()["child_files"]

@@ -1573,3 +1573,8 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Asked: only a Settings switch, default on. Built: `agent-panel-autostart.py` shared by `install.py` and the panel; `autostart` in `claude-plus.local.json`; the switch shows the registry's real state.
 - Checked: `test-settings.py` (throwaway HKCU key) and `test-updates.py` pass; hidden instance at 100 %, off, on and refused, on a throwaway key.
 - Found there: `#pmsg` sits under all the rows, so the refusal for the top row was out of view; an error now moves under the pressed row (every setting).
+
+## 2026-12-07 no stray windows from Claude's commands
+- Asked ("evet ekle"): by default no stray console windows from Claude's own local commands. A PreToolUse hook reading the command text; a refusal capped at 2 a session; headless and bypass-permissions runs only advised, as the maintainer specified.
+- `test-hidden-windows.py` 10 (14 refused and 23 passed commands). First run: `$p = Start-Process ...` passed, the variable's `$` being stripped before the variable was recognised; fixed.
+- A copy of the account's settings.json: 19 hooks kept, 1 added. `test-settings.py` 28; the Settings row seen at 100 % in the hidden instance.

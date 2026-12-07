@@ -16,6 +16,8 @@
 #                                            characters, with the clean-up order and the memory.md rules; never blocks)
 #   md-children.py   -> ~/.claude/hooks     (PostToolUse on Read: names a .md file's child files, those whose Parent
 #                                            line links to it, once per session; off with "child_files": false)
+#   hidden-windows.py -> ~/.claude/hooks    (PreToolUse on Bash and PowerShell: asks Claude to start shells, scripts and
+#                                            servers hidden, no window in the taskbar; off with "hidden_windows": false)
 #   statusline.py    -> ~/.claude           (bottom bar: context, 5-hour and weekly usage, last prompt)
 #   agent-panel.pyw  -> ~/.claude           (every session in a list on the right edge or a strip on the top edge; starts at sign-in unless turned off in Settings)
 #   agent-panel.html -> ~/.claude           (the panel's look, shown by pywebview in a WebView2 window)
@@ -214,6 +216,8 @@ def register_hook():
     put_hook(settings, "PostToolUse", "Edit|Write|MultiEdit|Bash|PowerShell", "memory-budget.py", timeout=10)
     # a doc's child files named when Claude reads it (md-children.py): does nothing when child_files is false
     put_hook(settings, "PostToolUse", "Read", "md-children.py", timeout=10)
+    # no stray console windows from Claude's own commands (hidden-windows.py): does nothing when hidden_windows is false
+    put_hook(settings, "PreToolUse", "Bash|PowerShell", "hidden-windows.py", timeout=10)
 
     # The status line is yours to change: set it only when there is none, or it is ours.
     current = (settings.get("statusLine") or {}).get("command", "")
@@ -228,7 +232,7 @@ def register_hook():
     nl = "\r\n" if "\r\n" in raw else "\n"
     with open(SETTINGS, "w", encoding="utf-8", newline="") as f:
         f.write(json.dumps(settings, indent=2, ensure_ascii=False).replace("\n", nl) + nl)
-    print("ok      hooks registered in %s: StopFailure, Stop, PreCompact, SessionStart(compact, startup|clear, resume), UserPromptSubmit, PostToolUse"
+    print("ok      hooks registered in %s: StopFailure, Stop, PreCompact, SessionStart(compact, startup|clear, resume), UserPromptSubmit, PreToolUse, PostToolUse"
           % SETTINGS)
     print(status_note)
 
