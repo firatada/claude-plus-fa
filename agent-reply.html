@@ -104,9 +104,11 @@ body { background: var(--panel); color: var(--text); font: 400 14px/22px "Segoe 
   overflow: hidden; display: flex; flex-direction: column; }
 button, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-/* the head: the tabs, the fold button at their right, and right under them the line naming the session shown; the
+/* the head: the tabs, the fold button at their right, and right under them the line saying where the session shown is
+   and what it last did; on the History list's grey (--bg); the
    head, the replies, the bottom bar and its text share one left edge (--edge) */
-#head { flex: none; padding: 8px 8px 8px var(--edge); border-bottom: 1px solid var(--line); user-select: none; cursor: default; }
+#head { flex: none; padding: 8px 8px 8px var(--edge); border-bottom: 1px solid var(--line); background: var(--bg); user-select: none;
+  cursor: default; }
 body.folded #head { border-bottom: 0; }
 body.folded #mid { display: none; }
 /* under the head: the history list at the left, the replies, the missing line and the bottom bar beside it */
@@ -191,7 +193,7 @@ body.sizing { user-select: none; }
    Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --line base line (#bases, drawn by tabFit()) from the
    content's left edge to the window's right edge, under the fold and close buttons too. A tab has a top and sides and
    rounded top corners and no bottom border: the line, drawn over it, is its bottom. The one shown stands over the line,
-   whose part under it its white covers, so it opens into what is under it. A line's box is its row's tabs' box, so both bottoms land on the same screen pixel at any scale */
+   whose part under it its grey (the head's) covers, so it opens into what is under it. A line's box is its row's tabs' box, so both bottoms land on the same screen pixel at any scale */
 .tabrow { position: relative; display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 #bases { position: absolute; inset: 0 -8px 0 0; z-index: 1; pointer-events: none; }  /* -8px: #head's right padding */
 #bases i { position: absolute; left: 0; right: 0; height: var(--tabh); border-bottom: 1px solid var(--line); }
@@ -202,8 +204,8 @@ body.sizing { user-select: none; }
   text-align: center; transition: transform .16s ease-out; transform-origin: 50% 100%;  /* pressed, it stays on its line */
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: the selected edge on its top and sides, the content's white, over the base line */
-.tab.on { z-index: 2; border-color: var(--sel-line); background: var(--panel); }
+/* the one shown: the selected edge on its top and sides, the head's own grey, over the base line */
+.tab.on { z-index: 2; border-color: var(--sel-line); background: var(--bg); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
@@ -270,7 +272,6 @@ body.sizing { user-select: none; }
 #ask .b { min-height: 28px; }
 .meta { margin-top: 6px; color: var(--muted); font: 400 12px/16px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.meta b { font-weight: 600; color: var(--text); }
 .meta:empty { display: none; }
 #body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 22px 10px var(--edge);
   margin-right: var(--grip);  /* the scroll bar stays clear of the right edge's grip; the text keeps its place */
@@ -3822,7 +3823,7 @@ window.reply = {
     apply();
     return natural();
   },
-  // h: {tabs: [{sid, name, dot: "ask"/"work"/"open", when, on, full}], meta: {name, where, line}, open}; null: no
+  // h: {tabs: [{sid, name, dot: "ask"/"work"/"open", when, on, full}], meta: {where, line}, open}; null: no
   // session is open (agent-panel.pyw hides the window then)
   head(h) {
     if (!h) return natural();
@@ -3848,9 +3849,10 @@ function drawHead(h) {
   f.classList.toggle("shut", !h.open);
   f.dataset.tip = h.open ? "Folds the reply window to its tabs" : "Opens the reply window";
   f.setAttribute("aria-label", h.open ? "Fold the reply window" : "Open the reply window");
-  // the folder is a link: a click opens it in File Explorer (as a folder link in a reply opens); the name stays text
-  const line = h.meta && h.meta.line ? " · " + esc(h.meta.line) : "";
-  $("meta").innerHTML = h.meta ? `<b>${esc(h.meta.name)}</b> · <a class="lnk" data-url="${esc(h.meta.where)}" data-tip="Opens this folder in File Explorer">${esc(h.meta.where)}</a>${line}` : "";
+  // the folder is a link: a click opens it in File Explorer (as a folder link in a reply opens); no folder: the line alone
+  const m = h.meta || {};
+  const where = m.where ? `<a class="lnk" data-url="${esc(m.where)}" data-tip="Opens this folder in File Explorer">${esc(m.where)}</a>` : "";
+  $("meta").innerHTML = [where, esc(m.line || "")].filter(Boolean).join(" · ");
   document.body.classList.toggle("folded", !h.open);
   if (h.open) document.querySelectorAll("#replies .ansrow, #whole.made").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
   tipHide();

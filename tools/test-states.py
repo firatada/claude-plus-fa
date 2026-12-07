@@ -190,8 +190,8 @@ class ReplyPage(unittest.TestCase):
         self.assertAlmostEqual(o["dpr"], dsf, places=2)
         for k in ("chip", "hx"):
             self.edge(o[k], dsf)
-        tab = o["tab"]  # a folder tab: the edge on its top and sides, none under it, the content's white
-        self.assertEqual((tab["os"], tab["sh"], tab["bs"], tab["bg"]), ("none", "none", "solid", "rgb(255, 255, 255)"))
+        tab = o["tab"]  # a folder tab: the edge on its top and sides, none under it, the head's grey
+        self.assertEqual((tab["os"], tab["sh"], tab["bs"], tab["bg"]), ("none", "none", "solid", "rgb(249, 249, 249)"))
         self.assertEqual((tab["bc"][:2], tab["bw"][2]), ([SEL] * 2, "0px"))
         for w in tab["bw"][:2]:
             self.assertTrue(1 <= round(float(w[:-2]) * dsf, 3) <= 1.5, tab["bw"])

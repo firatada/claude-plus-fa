@@ -4291,7 +4291,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   const head = where => ({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:01", on: true, full: "gameclub"},
     {sid: "s2", name: "other", dot: "open", when: "", on: false, full: "other"}],
-    meta: {name: "gameclub", where, line: "last reply 10:01, after your prompt of 10:00"}, open: true});
+    meta: {where, line: "last reply 10:01, after your prompt of 10:00"}, open: true});
   reply.show({sid: "s1", name: "gameclub", replies: [{id: "m1", when: "10:01", text: "A paragraph."}], answers: {},
     selections: [], note: "", pins: []});
   reply.head(head("C:\\Users\\x\\game club"));
@@ -4306,7 +4306,11 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     await later(50);
   };
   const o = {link: [a().textContent, a().dataset.url, a().dataset.tip, getComputedStyle(a()).color,
-    getComputedStyle(a()).textDecorationLine, getComputedStyle(a()).cursor], meta: document.getElementById("meta").textContent};
+    getComputedStyle(a()).textDecorationLine, getComputedStyle(a()).cursor], meta: document.getElementById("meta").textContent,
+    grounds: ["#head", "#hist", ".tab.on", ".tab:not(.on)"].map(q => getComputedStyle(document.querySelector(q)).backgroundColor)};
+  reply.head({...head(""), meta: {where: "", line: "working on your prompt of 10:00"}});
+  o.bare = document.getElementById("meta").textContent;
+  reply.head(head("C:\\Users\\x\\game club"));
   document.querySelector("#replies .para").click();
   await later(20);
   const box = document.querySelector("#replies .ans");
@@ -5674,7 +5678,10 @@ class HeadLink(unittest.TestCase):
         self.assertEqual((text, url), ("C:\\Users\\x\\game club",) * 2)
         self.assertEqual(tip, "Opens this folder in File Explorer")
         self.assertEqual((color, line, cursor), ("rgb(27, 77, 245)", "underline", "pointer"))
-        self.assertEqual(self.o["meta"], "gameclub · C:\\Users\\x\\game club · last reply 10:01, after your prompt of 10:00")
+        self.assertEqual(self.o["meta"], "C:\\Users\\x\\game club · last reply 10:01, after your prompt of 10:00")
+        self.assertEqual(self.o["bare"], "working on your prompt of 10:00")  # no folder: the line alone
+        # the head on the History list's grey, the shown tab with it, the others white
+        self.assertEqual(self.o["grounds"], ["rgb(249, 249, 249)"] * 3 + ["rgb(255, 255, 255)"])
 
     def test_a_click_opens_it_once_and_changes_nothing_else(self):
         self.assertEqual(self.o["opened"], ["C:\\Users\\x\\game club"])

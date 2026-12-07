@@ -8885,7 +8885,7 @@ class Panel:
         return s["status"] == "busy" and not s.get("waiting")
 
     def head_state(self):
-        """The reply window's head: a tab per open session, the shown one marked, and the line naming it; None when no
+        """The reply window's head: a tab per open session, the shown one marked, and its folder and state line; None when no
         session is open."""
         if not self.reply_mod or not self.tabs:
             return None
@@ -8908,7 +8908,7 @@ class Panel:
                     line = "last reply %s" % when + (", after your prompt of %s" % pt if pt else "")
                 else:
                     line = "no reply since your prompt of %s" % pt if pt else "no reply yet"
-                meta = {"name": name, "where": where_of(s), "line": line}
+                meta = {"where": where_of(s), "line": line}
         return {"tabs": tabs, "meta": meta, "open": self.reply_open, "hist": self.hist_open}
 
     def push_head(self, head):

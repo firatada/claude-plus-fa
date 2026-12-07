@@ -67,7 +67,7 @@ def act(out, home):
         shot("working")
         head = {"tabs": [{"sid": sid if i == 0 else "x%d" % i, "name": n, "dot": "ask" if i == 2 else "work" if i == 1 else "open",
                           "on": i == 0, "full": n} for i, n in enumerate(NAMES)],
-                "meta": {"name": "invoice check", "where": "C:\\Windows", "line": "working on your prompt"}, "open": True, "hist": False}
+                "meta": {"where": "C:\\Windows", "line": "working on your prompt"}, "open": True, "hist": False}
         panel.push_head = lambda *a, **k: None  # the made-up tabs stay
         time.sleep(1)
         panel.reply.evaluate_js("reply.head(%s)" % json.dumps(head))
