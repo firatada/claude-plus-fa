@@ -86,7 +86,7 @@
   --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189; --violet: #5c3bcd; --blue: #1b4df5; --green: #16a34a; --red: #e11d48; --red-deep: #be123c;
   --hit: #dbe4ff; --ans-bg: #f5f8ff; --r-ctl: 10px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88);
-  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
+  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --tab-line-on: #bdbdbd; --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 /* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
@@ -202,6 +202,7 @@ body.sizing { user-select: none; }
 #bases .hov .f { fill: var(--hover-bg); }
 #bases .on .f { fill: var(--bg); }
 #bases .s { fill: none; stroke: var(--line); }
+#bases .on .s { stroke: var(--tab-line-on); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
   position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
@@ -209,9 +210,9 @@ body.sizing { user-select: none; }
   text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: the others' own --line edge, the head's grey, and a very soft lift on its top and sides alone
+/* the one shown: an edge a step darker than --line (its feet too), the head's grey, and a soft lift on its top and sides alone
    (clipped at its foot, so nothing is drawn under it or over the base line's joints) */
-.tab.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); clip-path: inset(-4px -4px 0 -4px); }
+.tab.on { background: var(--bg); border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: inset(-4px -4px 0 -4px); }
 /* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
 .tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;

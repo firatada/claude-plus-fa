@@ -8,7 +8,7 @@
 #     ring in the accent or red round a control; the old --sel-w, --frame-line, --ring and --glow tokens are gone;
 #   - in the real Reply window page in headless Edge, at a page scale of 1 and 1.5: the shown chip and History
 #     row have their own 1 px border in --sel-line, no outline, no box-shadow, and the tint; the shown tab is a folder
-#     tab with the other tabs' --line edge, no bottom border and a soft grey lift cut off at its foot; the chip's and the row's
+#     tab with a grey edge a step darker than --line, no bottom border and a soft grey lift cut off at its foot; the chip's and the row's
 #     words are semibold; the box being typed in has the 1 px --sel-line edge on its border, no outline; nothing moves
 #     when a tab, chip or row is selected or the box is focused.
 # Run: python -I tools/test-states.py
@@ -190,15 +190,15 @@ class ReplyPage(unittest.TestCase):
         self.assertAlmostEqual(o["dpr"], dsf, places=2)
         for k in ("chip", "hx"):
             self.edge(o[k], dsf)
-        tab = o["tab"]  # a folder tab: the plain edge on its top and sides, none under it, the head's grey, a soft lift
+        tab = o["tab"]  # a folder tab: the darker grey edge on its top and sides, none under it, the head's grey, a soft lift
         self.assertEqual((tab["os"], tab["sh"], tab["bs"], tab["bg"]),
-                         ("none", "rgba(0, 0, 0, 0.08) 0px 1px 3px 0px", "solid", "rgb(249, 249, 249)"))
+                         ("none", "rgba(0, 0, 0, 0.12) 0px 1px 4px 0px", "solid", "rgb(249, 249, 249)"))
         self.assertEqual(tab["clip"], "inset(-4px -4px 0px)")
-        self.assertEqual((tab["bc"][:2], tab["bw"][2]), (["rgb(232, 232, 232)"] * 2, "0px"))
+        self.assertEqual((tab["bc"][:2], tab["bw"][2]), (["rgb(189, 189, 189)"] * 2, "0px"))
         for w in tab["bw"][:2]:
             self.assertTrue(1 <= round(float(w[:-2]) * dsf, 3) <= 1.5, tab["bw"])
         self.assertEqual(o["tabOff"]["os"], "none")
-        self.assertEqual((o["tabOff"]["bc"][0], o["tabOff"]["sh"]), (tab["bc"][0], "none"))
+        self.assertEqual((o["tabOff"]["bc"][0], o["tabOff"]["sh"]), ("rgb(232, 232, 232)", "none"))
         self.assertEqual((o["chipAt"], o["hxAt"]), (MUTED, MUTED))  # --faint would fall under 4.5:1 on the tint
         self.assertEqual(o["weights"], ["600", "600", "400", "400"])  # the shown chip's and row's words semibold
         self.assertEqual(o["semibold"], ["600", "600"])

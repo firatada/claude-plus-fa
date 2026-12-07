@@ -5813,7 +5813,7 @@ class Tabs(unittest.TestCase):
                 for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
                     self.assertEqual(arc, [x, bottom - .5 - r, r, r, 0, 0, sweep, x + side * r, bottom - .5])
                 self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)" if g["on"] else "rgb(255, 255, 255)",
-                                                            "rgb(232, 232, 232)"))
+                                                            "rgb(189, 189, 189)" if g["on"] else "rgb(232, 232, 232)"))
         first = self.o["picked"][0]
         for p in self.o["picked"][1:]:
             self.assertEqual(p["boxes"], first["boxes"])  # selecting moves nothing
