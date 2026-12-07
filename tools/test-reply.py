@@ -4587,7 +4587,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(80);
   const $$ = q => [...document.querySelectorAll(q)];
   const R = () => $$("#replies .reply");
-  const list = () => $$("#hrows .hx").map(b => [b.querySelector(".ht").textContent, b.querySelector(".hw").textContent, b.classList.contains("on"), !b.querySelector(".hd").hidden]);
+  const list = () => $$("#hrows .hx").map(b => [b.querySelector(".ht").textContent, b.querySelector(".hw").textContent, b.classList.contains("on"), b.classList.contains("unsent")]);
   const shown = () => R().map(r => r.dataset.id);
   const count = () => document.getElementById("count").textContent;
   const hr = document.getElementById("hist").getBoundingClientRect(), br = document.getElementById("replies").getBoundingClientRect();
@@ -4601,14 +4601,15 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.querySelector('#hrows .hx[data-x="u2"]').click();
   await later(60);
   o.row = {asked: T.exchanges.slice(), shown: shown(), list: list(), text: R()[0].textContent.includes("Shall I keep it?")};
-  // an answer typed in it: kept, counted, a dot on its row
+  // an answer typed in it: kept, counted, its row marked unsent
   R()[0].querySelectorAll(".para")[1].click();
   await later(20);
   document.execCommand("insertText", false, "Yes, keep it.");
   document.activeElement.blur();
   await later(400);
-  o.typed = {drafts: (T.drafts || []).slice(-1), list: list(), count: count()};
-  // Latest again (its row): the answer stays, counted as in another exchange, the dot stays
+  o.typed = {drafts: (T.drafts || []).slice(-1), list: list(), count: count(),
+    still: (s => [s.animationName, s.backgroundColor])(getComputedStyle(document.querySelector('#hrows .hx[data-x="u2"]')))};
+  // Latest again (its row): the answer stays, counted as in another exchange, the mark stays
   document.querySelector('#hrows .hx[data-x=""]').click();
   await later(60);
   o.latest = {shown: shown(), list: list(), count: count(), asked: T.exchanges.slice(-1)[0]};
@@ -4652,10 +4653,10 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.fold = {shut: document.body.classList.contains("histshut"), width: Math.round(document.getElementById("hist").getBoundingClientRect().width),
     saved: T.hist.slice(), tip: histw.dataset.tip, rowsShown: getComputedStyle(document.getElementById("hrows")).display};
   // folded, the strip still lists the exchanges: a narrow button each with its number, 1 the Latest, the one shown
-  // marked, the unsent dot kept, a tooltip with the row's time and first words; Show Older a narrow button too
+  // marked, the unsent mark kept, a tooltip with the row's time and first words; Show Older a narrow button too
   const rows4 = rows.concat([{id: "u0", when: "24 Nov 18:00", text: "zero", latest: false, replies: ["m0"]}]);
   const strip = () => $$("#hrows .hx").map(b => [b.querySelector(".hn").textContent, Math.round(b.getBoundingClientRect().width),
-    b.classList.contains("on"), !b.querySelector(".hd").hidden, b.dataset.tip]);
+    b.classList.contains("on"), b.classList.contains("unsent"), b.dataset.tip]);
   reply.show(state({answers: {"m2#1": {text: "Yes, keep it.", passage: "Shall I keep it?"}, "m1b#0": {text: "Fine.", passage: "Second of two."}},
     history: {rows: rows4, more: true}}));
   await later(60);
@@ -4670,7 +4671,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   $$("#hrows .hx")[1].click();
   await later(60);
   o.strip.second = {shown: shown(), on: strip().map(b => b[2]), asked: T.exchanges.slice(-1)[0]};
-  // its sent answer changed: the dot on its button, and in its tooltip
+  // its sent answer changed: its button marked, and in its tooltip
   const sbox = R()[0].querySelector(".ans");
   sbox.focus();
   document.execCommand("insertText", false, " Also tidy it.");
@@ -5089,6 +5090,7 @@ class HistoryPage(unittest.TestCase):
         self.assertEqual(t["drafts"], [["s1", "m2#1", "Shall I keep it?", "Yes, keep it."]])
         self.assertEqual([x[3] for x in t["list"]], [False, True, False])
         self.assertTrue(t["count"].startswith("1 answer"))
+        self.assertEqual(t["still"], ["none", "rgb(219, 228, 255)"])  # reduced motion: no pulse, the tint held
 
     def test_it_stays_when_another_row_is_shown(self):
         l = self.o["latest"]
@@ -5104,7 +5106,7 @@ class HistoryPage(unittest.TestCase):
         s = self.o["sent"]
         self.assertEqual(s["sends"], [["s1", [["m2#1", "Yes, keep it.", "Shall I keep it?", 2]]]])
         self.assertEqual(s["marks"], ["sent"])
-        self.assertEqual([x[3] for x in s["list"]], [False, False, False])  # sent: no dot
+        self.assertEqual([x[3] for x in s["list"]], [False, False, False])  # sent: no mark
         two = self.o["two"]
         self.assertEqual((two["shown"], two["whole"]), (["m1a", "m1b"], "m1b#whole"))
         self.assertEqual(two["sent"], [["m1b#0", "Fine."]])
@@ -5132,9 +5134,9 @@ class HistoryPage(unittest.TestCase):
         self.assertEqual(b[0][4], "Latest · 10:29\nthird prompt")  # the row's time and first words
         self.assertEqual(b[1][4], "10:10\nsecond prompt with quite a few words in it to wrap over two lines of the narrow…")  # cut at 80
         self.assertEqual(b[3][4], "24 Nov 18:00\nzero")
-        d = s["dots"]  # an answer changed after it was sent: the dot on its button
+        d = s["dots"]  # an answer changed after it was sent: its button marked
         self.assertEqual([x[0] for x in d], [False, True, False, False])
-        self.assertTrue(d[1][1].endswith("\nIt holds answers not sent yet."), d[1][1])
+        self.assertTrue(d[1][1].endswith("\nUnsent answer: press Send to Session when ready"), d[1][1])
         self.assertEqual(sum(x[2] for x in b), 1)  # the one shown is marked
         self.assertEqual(s["older"], ["…", "none", 22, "Show Older",
                                       "Adds the 10 exchanges before these, read from the session's transcript"])

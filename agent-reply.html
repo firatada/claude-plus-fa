@@ -73,7 +73,7 @@
      Claude's replies to it), newest first, Latest on top; 10 rows, Show Older adds 10 more, read back from the end of
      the transcript a block at a time (agent-reply.py History). A row's click shows that exchange's replies on the
      right as Latest's are shown, every feature the same; answers typed there are kept as any answer is, and its row
-     carries a dot while one is not sent. The list folds to a thin strip and back (kept as "reply_history"; with no
+     breathes while one is not sent (2026-12-07; a blue dot before). The list folds to a thin strip and back (kept as "reply_history"; with no
      choice kept a window narrower than HIST_NARROW starts folded); folded, the strip still lists the exchanges as narrow
      buttons showing their number alone, 1 the Latest (2026-12-06); another session shows its own list. An older
      exchange shows its own prompt over its replies in a quiet box, its first lines cut, opened whole by a click and
@@ -138,7 +138,7 @@ body.histmove #hist { transition: width .16s var(--snap); }  /* only the button'
 body.histshut .hhead { padding: 0 2px; }
 body.histshut .hlabel { display: none; }
 /* folded to its strip (asked 2026-12-06): each exchange a narrow button with its number alone, 1 the Latest, in the
-   open list's order; the one shown outlined, the unsent dot on its corner; Show Older a narrow … under them */
+   open list's order; the one shown outlined; Show Older a narrow … under them */
 .hx .hn, #older .os { display: none; }
 body.histshut .hrows { padding: 0 3px 8px; scrollbar-width: none; scrollbar-gutter: auto; }
 body.histshut .hx { width: 22px; min-height: 22px; margin: 0 auto 4px; padding: 0; text-align: center; }
@@ -147,7 +147,6 @@ body.histshut .hx .hn { display: block; color: var(--muted); font: 600 11px/20px
   font-variant-numeric: tabular-nums; }
 body.histshut .hx:hover .hn { color: var(--blue); }
 body.histshut .hx.on .hn { color: var(--text); }
-body.histshut .hx .hd { top: 2px; right: 2px; width: 5px; height: 5px; }
 body.histshut #older { display: flex; width: 22px; min-height: 22px; margin: 0 auto; padding: 0; border-radius: var(--r-small); }
 body.histshut #older .os { display: inline; }
 body.histshut #histw svg { transform: rotate(180deg); }
@@ -157,7 +156,7 @@ body.histshut #histw svg { transform: rotate(180deg); }
   border-radius: var(--r-small); background: none; text-align: left; color: var(--text); transition: transform .16s ease-out; }
 .hx:hover { background: var(--panel); }  /* a quiet lift off the list's grey */
 .hx:active { transform: scale(.97); }
-.hx .ht { display: block; padding-right: 10px; color: var(--faint); font: 400 11px/15px "Segoe UI", system-ui, sans-serif;
+.hx .ht { display: block; color: var(--faint); font: 400 11px/15px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hx .ht b { color: var(--blue); font-weight: 600; }
 .hx .hw { display: grid; font: 400 12px/16px "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
@@ -167,8 +166,6 @@ body.histshut #histw svg { transform: rotate(180deg); }
   -webkit-line-clamp: 2; overflow: hidden; }
 .hx .hw::after { content: attr(data-t); font-weight: 600; visibility: hidden; }
 .hx.on .hw { font-weight: 600; }
-.hx .hd { position: absolute; top: 9px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
-.hx .hd[hidden] { display: none; }
 #older { width: 100%; min-height: 28px; justify-content: center; margin-top: 2px; padding: 0 8px; }
 #older.wait { color: var(--faint); cursor: default; }
 body.moving, body.moving * { cursor: grabbing !important; }
@@ -247,6 +244,13 @@ body.sizing { user-select: none; }
 :is(.chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); }
 .chip.on { color: var(--text); }
 :is(.chip, .hx).on :is(.at, .ht) { color: var(--muted); }
+/* a row (or its number in the strip) holding an unsent answer breathes (asked 2026-12-07, in place of a blue dot): its
+   ground alone goes to --hit and back, so nothing moves; --muted keeps its time readable there (5.7:1). Every one in
+   step (histMarks() starts them all at the timeline's zero). Under reduced motion the ground stays at --hit */
+.hx.unsent { animation: unsent 2s ease-in-out infinite; }
+.hx.unsent .ht { color: var(--muted); }
+@keyframes unsent { 50% { background-color: var(--hit); } }
+@media (prefers-reduced-motion: reduce) { .hx.unsent { background: var(--hit); } }
 .chip button { height: 100%; border: 0; background: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .chip .go { padding: 0 10px; min-width: 0; color: inherit; }
 .chip .go svg { width: 11px; height: 11px; fill: var(--blue); flex: none; }
@@ -1524,7 +1528,7 @@ function count() {
     if (own) own.dataset.tip = `Pastes this reply alone, ${has ? "with your answers inside it" : "as it is"}, ${where}`;
   }
   sendSync();
-  histDots();
+  histMarks();
   size();
 }
 
@@ -3103,7 +3107,7 @@ function pinDo(mode, id, old) {
 // ---------- the history list ----------
 // The session's exchanges at the window's left, newest first (agent-panel.pyw history_rows(): PAGE, then PAGE more per
 // Show Older); the first is Latest. A row: when its prompt was typed and the prompt's first words (two lines; the
-// prompt in its tooltip), a dot while an answer to one of its replies is not sent yet. Its button folds the list to a
+// prompt in its tooltip), it breathes while an answer to one of its replies is not sent yet. Its button folds the list to a
 // thin strip and back, kept as the user's choice; with none kept, a window narrower than HIST_NARROW starts folded.
 const HIST_NARROW = 680, HIST_MIN_H = 300;  // px; the list makes the window at least HIST_MIN_H tall under the head
 function histOpen() { return histSaved !== null ? histSaved : innerWidth >= HIST_NARROW; }
@@ -3117,27 +3121,29 @@ function drawHist() {
   const h = S && S.history || {rows: [], more: false}, rows = h.rows || [];
   if (histAsked && (rows.length >= histAsked || !h.more)) histAsked = 0;
   const key = JSON.stringify([S && S.sid, rows.map(r => [r.id, r.when, r.text, r.latest]), h.more, !!histAsked, view, xview]);
-  if (key === histKey) { histDots(); return; }
+  if (key === histKey) { histMarks(); return; }
   histKey = key;
   $("hrows").innerHTML = rows.map((r, i) => {
     const on = r.latest ? !view && !xview : xview === r.id, words = r.text || "(no words)";
     const what = r.latest ? "Shows the replies since your last prompt" : `Shows Claude's replies to your prompt${r.when ? " of " + r.when : ""}`;
-    return `<button type="button" class="hx${on ? " on" : ""}" tabindex="-1" data-x="${r.latest ? "" : esc(r.id)}" aria-pressed="${on}" data-what="${esc(what)}" data-words="${esc(words)}" data-when="${esc((r.latest ? "Latest" + (r.when ? " · " : "") : "") + (r.when || ""))}"><span class="hn">${i + 1}</span><span class="ht">${r.latest ? "<b>Latest</b>" + (r.when ? " · " : "") : ""}${esc(r.when)}</span><span class="hd" aria-hidden="true" hidden></span><span class="hw" data-t="${esc(words)}"><span>${esc(words)}</span></span></button>`;
+    return `<button type="button" class="hx${on ? " on" : ""}" tabindex="-1" data-x="${r.latest ? "" : esc(r.id)}" aria-pressed="${on}" data-what="${esc(what)}" data-words="${esc(words)}" data-when="${esc((r.latest ? "Latest" + (r.when ? " · " : "") : "") + (r.when || ""))}"><span class="hn">${i + 1}</span><span class="ht">${r.latest ? "<b>Latest</b>" + (r.when ? " · " : "") : ""}${esc(r.when)}</span><span class="hw" data-t="${esc(words)}"><span>${esc(words)}</span></span></button>`;
   }).join("") + (h.more ? `<button type="button" class="b${histAsked ? " wait" : ""}" id="older" tabindex="-1" aria-label="${histAsked ? "Loading" : "Show Older"}" data-tip="Adds the ${PAGE_ROWS} exchanges before these, read from the session's transcript"><span class="ol">${histAsked ? "Loading…" : "Show Older"}</span><span class="os" aria-hidden="true">…</span></button>` : "");
-  histDots();
+  histMarks();
 }
 const PAGE_ROWS = 10;  // agent-reply.py PAGE
 let histMove = 0;
-// each row's dot, tooltip and name follow the answers as they are typed and sent, without drawing the list again
-function histDots() {
+// each row's pulse, tooltip and name follow the answers as they are typed and sent, without drawing the list again
+const UNSENT = "Unsent answer: press Send to Session when ready";
+function histMarks() {
   const h = S && S.history || {rows: []}, sent = S && sentAs[S.sid];
   for (const el of $("hrows").querySelectorAll(".hx")) {
     const r = (h.rows || []).find(r => (r.latest ? "" : r.id) === el.dataset.x);
-    const dot = !!r && unsentIn(r.replies || [], answers, sent);
-    el.querySelector(".hd").hidden = !dot;
-    el.dataset.tip = histOpen() ? el.dataset.words + "\n" + el.dataset.what + (dot ? ". It holds answers not sent yet." : ".")
-      : histTip(el.dataset.when, el.dataset.words) + (dot ? "\nIt holds answers not sent yet." : "");  // the strip: the row's time and first words
-    el.setAttribute("aria-label", (r && r.latest ? "Latest, " : "") + (r && r.when ? r.when + ", " : "") + el.dataset.words + (dot ? ", answers not sent" : ""));
+    const unsent = !!r && unsentIn(r.replies || [], answers, sent);
+    el.classList.toggle("unsent", unsent);
+    if (unsent) for (const a of el.getAnimations()) if (a.animationName === "unsent") a.startTime = 0;
+    el.dataset.tip = (histOpen() ? el.dataset.words + "\n" + el.dataset.what + "."
+      : histTip(el.dataset.when, el.dataset.words)) + (unsent ? "\n" + UNSENT : "");  // the strip: the row's time and first words
+    el.setAttribute("aria-label", (r && r.latest ? "Latest, " : "") + (r && r.when ? r.when + ", " : "") + el.dataset.words + (unsent ? ". " + UNSENT : ""));
   }
 }
 document.addEventListener("click", e => {

@@ -2,7 +2,7 @@
 # instance-shots-trial.py's hidden test instance (cloaked windows, a made-up profile) with the open session's transcript
 # replaced by 14 made-up exchanges, then drives the reply page with WebView2's DevTools Input events (no OS input:
 # nothing of the maintainer's is clicked, focused or raised): the list as it starts, folded and open again, Show
-# Older, a row's exchange with an answer typed in it, and Latest again with that row's dot. Writes what each step left:
+# Older, a row's exchange with an answer typed in it, and Latest again with that row breathing. Writes what each step left:
 #   python tools/history-trial.py OUT
 # OUT gets result.json (each step's page state and the drafts file) and start.png, folded.png, open.png, older.png,
 # exchange.png, latest.png. Run without -I: pywebview is a user-site package. The profile is deleted at the end.
@@ -24,7 +24,7 @@ STATE = """JSON.stringify({
   shut: document.body.classList.contains("histshut"),
   width: Math.round(document.getElementById("hist").getBoundingClientRect().width),
   rows: [...document.querySelectorAll("#hrows .hx")].map(b => [b.querySelector(".ht").textContent, b.querySelector(".hw").textContent,
-         b.classList.contains("on"), !b.querySelector(".hd").hidden]),
+         b.classList.contains("on"), b.classList.contains("unsent")]),
   older: (document.getElementById("older") || {}).textContent || null,
   replies: [...document.querySelectorAll("#replies .reply")].map(r => r.dataset.id),
   sends: [...document.querySelectorAll("#replies .reply")].map(r => !!r.querySelector(".rsend")),
