@@ -4799,7 +4799,6 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
-@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class BackToLatestPage(unittest.TestCase):
     """A new reply of the session shown sends a pin's or a History row's view back to Latest (asked 2026-12-06)."""
     o = None
@@ -4836,6 +4835,94 @@ class BackToLatestPage(unittest.TestCase):
     def test_an_exchange_a_rewind_took_falls_back_to_latest(self):
         r = self.o["rewound"]
         self.assertEqual((r["shown"], r["asked"]), (["m3", "m4", "m5", "m6", "m7"], ["s1", ""]))
+
+
+# Each session keeps its own view (asked 2026-12-07): a pin's chip, a History row and the scroll are back when the
+# session is drawn again, after any number of switches and passes; a new reply of that session (also one that came
+# while it was away), an unpin of the shown pin or its exchange gone bring Latest.
+KEPT_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const OLD = {u2: [{id: "m2", when: "10:10", text: "Older reply."}]};
+  T.exchanges = [];
+  T_API.exchange = (sid, id) => { T.exchanges.push([sid, id]); return Promise.resolve(id ? {older: {id, replies: OLD[id]}} : {older: null}); };
+  const rows = [{id: "u3", when: "10:29", text: "third prompt", latest: true, replies: ["m3"]},
+                {id: "u2", when: "10:10", text: "second prompt", latest: false, replies: ["m2"]}];
+  const long = Array.from({length: 80}, (_, i) => "Paragraph " + i).join(String.fromCharCode(10, 10));
+  const pins = [{id: "p1", label: "pinned", name: "Evrak", when: "09:00", text: long}];
+  const A = extra => Object.assign({sid: "s1", name: "loan", replies: [{id: "m3", when: "10:30", text: "Latest A."}], answers: {},
+    selections: [], note: "", pins, history: {rows, more: false}, older: null}, extra || {});
+  const B = extra => Object.assign({sid: "s2", name: "bills", replies: [{id: "n1", when: "10:00", text: "Latest B."}], answers: {},
+    selections: [], note: "", pins: [], history: {rows: [], more: false}, older: null}, extra || {});
+  const $$ = q => [...document.querySelectorAll(q)];
+  const shown = () => $$("#replies .reply").map(r => r.dataset.id);
+  const body = document.getElementById("body");
+  const show = async s => { reply.show(s); await later(60); };
+  const o = {};
+  await show(A());
+  showView("p1");
+  await later(40);
+  body.scrollTop = 120;
+  await show(B());
+  o.other = [shown(), body.scrollTop];
+  await show(B({replies: [{id: "n1", when: "10:00", text: "Latest B."}, {id: "n2", when: "10:40", text: "B again."}]}));
+  await show(A());
+  o.pin = [shown(), $$("#chips .chip.on .go").map(b => b.dataset.view), body.scrollTop];
+  await show(B()); await show(A()); await show(A());
+  o.pinTwice = [shown(), body.scrollTop];
+  pins.push({id: "p2", label: "second", when: "09:30", text: "Another pin."});
+  await show(A());
+  o.refresh = shown();
+  // a History row
+  document.querySelector('#hrows .hx[data-x="u2"]').click();
+  await later(60);
+  await show(B()); await show(A());
+  o.row = [shown(), $$("#hrows .hx.on").map(b => b.dataset.x), T.exchanges.slice(-1)[0]];
+  // a new reply of A while B is drawn: Latest
+  await show(B());
+  await show(A({replies: [{id: "m3", when: "10:30", text: "Latest A."}, {id: "m4", when: "10:50", text: "New A."}]}));
+  o.fresh = [shown(), T.exchanges.slice(-1)[0]];
+  // the pin unpinned while away: Latest, at its top; then the shown pin unpinned in place
+  showView("p1"); await later(40);
+  await show(B());
+  await show(A({pins: [pins[1]]}));
+  o.goneAway = [shown(), body.scrollTop];
+  showView("p2"); await later(40);
+  await show(A({pins: []}));
+  o.goneHere = shown();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class KeptViewPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(KEPT_TEST, "820,500", budget=8000, flags=("--force-prefers-reduced-motion",))
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_a_pin_and_its_scroll_stay_across_switches_and_passes(self):
+        o = self.o
+        self.assertEqual(o["other"], [["n1"], 0])
+        self.assertEqual(o["pin"], [["p1"], ["p1"], 120])
+        self.assertEqual(o["pinTwice"], [["p1"], 120])
+        self.assertEqual(o["refresh"], ["p1"])
+
+    def test_a_history_row_stays(self):
+        self.assertEqual(self.o["row"], [["m2"], ["u2"], ["s1", "u2"]])
+
+    def test_a_new_reply_that_came_while_away_brings_latest(self):
+        self.assertEqual(self.o["fresh"], [["m3", "m4"], ["s1", ""]])
+
+    def test_a_pin_gone_brings_latest(self):
+        self.assertEqual(self.o["goneAway"], [["m3"], 0])
+        self.assertEqual(self.o["goneHere"], ["m3"])
 
 
 # The turn still runs (the state says live; asked 2026-12-07): the replies on Latest are text so far. No box opens on a
@@ -5047,7 +5134,7 @@ class HistoryPage(unittest.TestCase):
 
     def test_another_session_shows_its_own_list_and_latest(self):
         o = self.o["other"]
-        self.assertEqual((o["list"], o["shown"], o["asked"]), ([["Latest · 11:00", "hi", True, False]], ["z1"], ["s2", ""]))
+        self.assertEqual((o["list"], o["shown"], o["asked"]), ([["Latest · 11:00", "hi", True, False]], ["z1"], ["s1", "u2"]))  # s1 keeps its row
 
     def test_a_pins_chip_shows_its_time_alone_and_its_words_in_its_tooltip(self):
         c = self.o["chips"]
