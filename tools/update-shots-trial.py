@@ -1,7 +1,7 @@
 # Trial: the update line in Field Agents, in a hidden test instance (tools/instance-shots-trial.py: its own mutex and
 # event names, a throwaway claude-plus-test- profile, every window cloaked) with a made-up newer release written into
 # its updates.json; nothing asks GitHub. Captures the panel in these states:
-#   rest.png      "Update available: v<x> · What's New · Update · Later"
+#   rest.png      "Update available: v<x>" with What's New at the right, the buttons Update and Later under it
 #   pulse-low.png, pulse-peak.png  the Ready line's pulse held at its start (0 s) and its peak (0.9 s of 1.8 s)
 #   hover.png     the pointer on the line (a pointerenter): the pulse stopped
 #   notes.png     What's New open, the release's notes under the line
@@ -11,7 +11,7 @@
 # writes restore.json which load_restore() reads back once.
 # --own instead: "show_own_releases": true in the profile's claude-plus.local.json and the latest release the version
 # this copy already is:
-#   own-rest.png     "Update available: v<this> · What's New · Update · Later"
+#   own-rest.png     the same for v<this>
 #   own-current.png  Update pressed: "Already on v<this>.", nothing downloaded
 #   (and the line gone after CURRENT_SHOWN, the release marked seen in updates.json)
 #   python tools/update-shots-trial.py OUT [--dock right|top] [--own]
@@ -44,7 +44,7 @@ def main():
         result["version"] = panel.version
         if args.own:
             return own(panel, ns)
-        newer = "1.1.0"
+        newer = "%d.0.0" % (int(panel.version.split(".")[0]) + 1)  # always newer than this copy
         ns["upd_mod"] = panel.upd_mod
         panel.upd_mod.save_json(ns["UPD_STATE"], {"checked": time.time(), "latest": {"version": newer, "notes": NOTES, "url": ""}})
 

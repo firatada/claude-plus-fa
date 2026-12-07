@@ -379,8 +379,9 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   animation: rise .16s var(--ease);
 }
 #note:empty { display: none; }
-/* claude-plus-fa's own update: one quiet line above the bottom link (no window, no popup), its actions inline where
-   its sentence ends; What's New opens the release's notes under it, short and scrollable */
+/* claude-plus-fa's own update: one quiet box above the bottom link (no window, no popup): the words with What's New at
+   the line's right end, under them the decisions as buttons; What's New opens the release's notes under the words,
+   short and scrollable */
 #upd { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
   border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease);
   position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift); }
@@ -399,9 +400,14 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 @keyframes beckon { 50% { opacity: 1; } }
 #upd .ut { color: var(--text); }
 #upd.err .ut { color: var(--red); }
-/* the words, then the actions: on one line when both fit, else the actions on a line of their own */
-#upd .ul { display: flex; flex-wrap: wrap; column-gap: 10px; }
-#upd .ua { white-space: nowrap; }
+/* the words, What's New at the right end of their line, or on a line of its own when both do not fit */
+#upd .ul { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+#upd .ua { margin-left: auto; white-space: nowrap; }
+/* the decisions (design.md "A confirmation is a button, never a link"): two buttons sharing one soft accent strip */
+#upd .ubar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 4px; border-radius: var(--r-ctl);
+  background: var(--sel-bg); }
+#upd .ubar[hidden] { display: none; }
+#upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; }
 /* The spending section (drawSpend()): while a session works on API credit, the plan limit used up and until when,
    then one line each for usage credits and the API credit: about what is left of the balance read from its page (or,
    until one is typed in, what it spent since), a small link icon after the last word opening that page. An amount is
@@ -476,9 +482,12 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 #sizes.going { opacity: 0; max-height: 0 !important; margin-top: 0; padding-top: 0; padding-bottom: 0; border-width: 0;
   transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
 @media (prefers-reduced-motion: reduce) { #sizes { animation: none; } #sizes.going { transition: opacity .12s linear; } }
-:is(#upd, #aupd, #sizes) .ub { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
-:is(#upd, #aupd, #sizes) .ub:hover { text-decoration: underline; }
-:is(#upd, #aupd, #sizes) .ub:focus-visible { border-radius: 2px; }
+:is(#upd, #aupd, #sizes) .ub:not(.btn) { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); cursor: pointer; }
+:is(#upd, #aupd, #sizes) .ub:not(.btn):hover { text-decoration: underline; }
+:is(#upd, #aupd, #sizes) .ub:not(.btn):focus-visible { border-radius: 2px; }
+/* What's New only opens the notes, no decision: a quiet link */
+#upd .ua .ub:not(.btn) { font-weight: 400; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+#upd .ua .ub:not(.btn):hover { color: var(--blue); }
 :is(#upd, #aupd, #sizes) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
 :is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
 #upd.open .notes, #anotes.open { grid-template-rows: 1fr; }
@@ -1581,7 +1590,7 @@ function showNote() {
 }
 function announce(text) { $("live").textContent = ""; requestAnimationFrame(() => { $("live").textContent = text; }); }
 
-// ----- claude-plus-fa's own update (agent-panel.pyw update_view()): one line, its state's words and actions -----
+// ----- claude-plus-fa's own update (agent-panel.pyw update_view()): one box, its state's words and actions -----
 // state.update: null, or {phase, version, from, notes, got, error}. phase: ready (a newer release), wait (a dictation
 // take first), download, verify, save, install (the updater runs; the panel closes and opens again), done, failed.
 // The wait shows its fixed line alone, no changing lines (waiting.md): the panel around it is still in use.
@@ -1633,14 +1642,18 @@ function drawUpd() {
                   updHold && "hold"].filter(Boolean).join(" ");
   if (first) { el.style.animation = "none"; el.offsetWidth; el.style.animation = ""; }
   const text = UPD_TEXT[u.phase] ? UPD_TEXT[u.phase](u) : "";
-  const buttons = acts.map(a => {
+  const button = a => {  // notes is a link beside the words; the decisions are buttons, the one that goes ahead filled
     const [label, tip] = UPD_ACTS[a](u);
-    return `${a === acts[0] ? "" : `<span class="usep" aria-hidden="true">·</span>`}<button type="button" class="ub" data-a="${a}" data-tip data-full="${esc(tip)}"${a === "notes" ? ` aria-expanded="${updOpen}"` : ""}>${esc(label)}</button>`;
-  }).join("");
+    const look = a === "notes" ? "ub" : a === "later" ? "ub btn" : "ub btn go";
+    return `<button type="button" class="${look}" data-a="${a}" data-tip data-full="${esc(tip)}"${a === "notes" ? ` aria-expanded="${updOpen}"` : ""}>${esc(label)}</button>`;
+  };
+  const decisions = acts.filter(a => a !== "notes").map(button).join("");
   // the words keep their node while only the actions change, so a screen reader hears a new state once
-  if (!el.firstChild || el.firstChild.className !== "ul") el.innerHTML = `<div class="ul"><span class="ut" role="status"></span><span class="ua"></span></div><div class="notes"><div><div class="nb"></div></div></div>`;
+  if (!el.firstChild || el.firstChild.className !== "ul") el.innerHTML = `<div class="ul"><span class="ut" role="status"></span><span class="ua"></span></div><div class="notes"><div><div class="nb"></div></div></div><div class="ubar"></div>`;
   if (el.querySelector(".ut").textContent !== text) el.querySelector(".ut").textContent = text;
-  el.querySelector(".ua").innerHTML = buttons;
+  el.querySelector(".ua").innerHTML = acts.includes("notes") ? button("notes") : "";
+  el.querySelector(".ubar").innerHTML = decisions;
+  el.querySelector(".ubar").hidden = !decisions;
   el.querySelector(".nb").innerHTML = u.notes ? updNotes(u.notes) : "";
   if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--updh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }

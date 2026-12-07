@@ -48,6 +48,12 @@ MEASURE = r"""<script>
   feed({phase: "ready", version: "1.0.3", from: "1.0.2", notes});
   await wait(30);
   out.at.ready = look();
+  const box = q => { const r = el.querySelector(q).getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
+  const acts = () => [...el.querySelectorAll(".ub")].map(b => [b.parentElement.className, b.className, b.textContent]);
+  out.layout = {ready: acts(), words: box(".ut"), link: box(".ua .ub"), line: box(".ul"), bar: box(".ubar"),
+                update: box('.ub[data-a="update"]'), later: box('.ub[data-a="later"]'),
+                barBg: getComputedStyle(el.querySelector(".ubar")).backgroundColor,
+                fill: getComputedStyle(el.querySelector('.ub[data-a="update"]')).backgroundColor};
   el.dispatchEvent(new PointerEvent("pointerenter"));
   await wait(30);
   out.at.hover = look();
@@ -64,10 +70,12 @@ MEASURE = r"""<script>
     feed({phase, version: "1.0.3", from: "1.0.2", notes, got: 2048});
     await wait(20);
     out.at[phase] = look();
+    out.layout[phase] = {acts: acts(), bar: getComputedStyle(el.querySelector(".ubar")).display};
   }
   feed({phase: "failed", version: "1.0.3", from: "1.0.2", notes, error: "the download stopped"});
   await wait(20);
   out.at.failed = look();
+  out.layout.failed = acts();
   feed({phase: "ready", version: "1.0.3", from: "1.0.2", notes}, {phase: "ready", version: "1.0.3", notes});
   await wait(20);
   out.at.again = look();
@@ -162,6 +170,19 @@ class Common:
             self.assertNotIn("beckon", self.o["at"][k]["cls"].split(), k)
             self.still(k)
         self.assertIn("err", self.o["at"]["failed"]["cls"].split())
+
+    def test_whats_new_beside_the_words_and_the_decisions_as_buttons_in_one_strip(self):
+        o = self.o["layout"]
+        self.assertEqual(o["ready"], [["ua", "ub", "What's New"], ["ubar", "ub btn go", "Update"], ["ubar", "ub btn", "Later"]])
+        self.assertLess(o["link"]["t"], o["words"]["b"])  # one line
+        self.assertAlmostEqual(o["link"]["r"], o["line"]["r"], delta=1)
+        self.assertGreaterEqual(o["bar"]["t"], o["line"]["b"])
+        self.assertEqual(o["update"]["t"], o["later"]["t"])
+        self.assertAlmostEqual(o["update"]["r"] - o["update"]["l"], o["later"]["r"] - o["later"]["l"], delta=1)
+        self.assertEqual((o["barBg"], o["fill"]), ("rgb(237, 242, 255)", BLUE))
+        self.assertEqual(o["failed"], [["ubar", "ub btn go", "Try Again"], ["ubar", "ub btn", "Later"]])
+        for k in ("wait", "download", "verify", "save", "install", "done"):
+            self.assertEqual((o[k]["acts"], o[k]["bar"]), ([["ua", "ub", "What's New"]], "none"), k)
 
     def test_the_about_line_never_pulses(self):
         self.assertIn("v1.0.3 available", self.o["about"]["text"])
