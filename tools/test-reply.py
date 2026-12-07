@@ -5929,12 +5929,12 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
       under: getComputedStyle(t).borderBottomWidth,
       round: getComputedStyle(t).borderRadius};
   });
-  // the base lines and feet as drawn (screen pixels), and the tabs' boxes in the same units
+  // the base lines and the shown tab's feet as drawn (screen pixels), and the tabs' boxes in the same units
   const bases = () => { const svg = document.getElementById("bases"), d = devicePixelRatio, num = (e, k) => +e.getAttribute(k);
     const at = svg.getBoundingClientRect(), c = getComputedStyle(svg.querySelector("rect"));
     return {W: Math.round(document.documentElement.clientWidth * d), left: at.left, colour: c.fill,
       lines: [...svg.querySelectorAll("rect")].map(l => [num(l, "x"), num(l, "x") + num(l, "width"), num(l, "y") + num(l, "height"), num(l, "height")]),
-      feet: [...svg.querySelectorAll("g")].map(g => ({i: +g.dataset.i, on: g.classList.contains("on"),
+      feet: [...svg.querySelectorAll("g")].map(g => ({i: +g.dataset.i,
         fill: getComputedStyle(g.querySelector(".f")).fill, stroke: getComputedStyle(g.querySelector(".s")).stroke,
         arcs: [...g.querySelectorAll(".s")].map(p => p.getAttribute("d").match(/-?[\d.]+/g).map(Number))})),
       tabs: [...document.querySelectorAll(".tab")].map(t => { const r = t.getBoundingClientRect();
@@ -6008,18 +6008,19 @@ class Tabs(unittest.TestCase):
                 self.assertEqual(parts, want, (p["on"], y))
             self.assertEqual({l[3] for l in p["lines"]}, {1})
 
-    def test_every_tab_flares_into_the_line_the_shown_one_wider_and_open(self):
+    def test_only_the_shown_tab_flares_into_the_line_and_the_others_end_square_on_it(self):
         for p in self.o["picked"]:
-            self.assertEqual(sorted(g["i"] for g in p["feet"]), list(range(11)))
-            self.assertEqual((p["feet"][-1]["i"], p["feet"][-1]["on"]), (p["on"], True))  # drawn over its neighbours'
-            for g in p["feet"]:
-                left, right, bottom = p["tabs"][g["i"]]
-                r = 6 if g["on"] else 3
-                # [x, y, rx, ry, turn, large, sweep, to x, to y]: from the side's own pixel out onto the line's row
-                for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
-                    self.assertEqual(arc, [x, bottom - .5 - r, r, r, 0, 0, sweep, x + side * r, bottom - .5])
-                self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)" if g["on"] else "rgb(255, 255, 255)",
-                                                            "rgb(189, 189, 189)"))
+            self.assertEqual([g["i"] for g in p["feet"]], [p["on"]])
+            g = p["feet"][0]
+            left, right, bottom = p["tabs"][p["on"]]
+            # [x, y, rx, ry, turn, large, sweep, to x, to y]: from the side's own pixel out onto the line's row
+            for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
+                self.assertEqual(arc, [x, bottom - .5 - 6, 6, 6, 0, 0, sweep, x + side * 6, bottom - .5])
+            self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)", "rgb(189, 189, 189)"))
+            for i, (l, r, y) in enumerate(p["tabs"]):  # the line lies under both sides of every other tab, no gap
+                if i != p["on"]:
+                    for x in (l, r - 1):
+                        self.assertTrue([1 for a, b, at, _ in p["lines"] if at == y and a <= x < b], (p["on"], i, x))
         first = self.o["picked"][0]
         for p in self.o["picked"][1:]:
             self.assertEqual(p["boxes"], first["boxes"])  # selecting moves nothing

@@ -1589,3 +1589,6 @@ Asked: drag to reorder, the order remembered, a new tab at the far left, the cur
 
 ## 2026-12-07 The tab lines' thickness
 The maintainer: the shown tab's border looks thicker than the base line. Measured in the hidden test instance at 1.0, 1.25 and 1.37 (1.5 zoomed to fit): the shown tab's border, the other tabs' borders and the base line are each 1 device pixel. What differs: the colour (#bdbdbd against #e8e8e8) and the shown tab's shadow (about 3 px, #ededed to #f6f6f6). Neither changed; his call. Found on the way: when the tab rows grew while new tabs slid in, their feet were drawn 12 px off and stayed so; `restRect()` fixes it.
+
+## 2026-12-07: only the shown tab keeps its feet
+- The maintainer, from a screenshot: the unselected tabs' 3 px flare is not wanted; they meet the base line square. Their feet and the hover tint on them removed. Checked: `test-reply.py Tabs`, `test-tab-order.py`, headless pictures at 100/125/150 %, one row and two (side border straight onto the line, no gap, no double pixel).

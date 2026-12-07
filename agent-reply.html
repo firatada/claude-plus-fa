@@ -192,15 +192,13 @@ body.sizing { user-select: none; }
    button share --tabh.
    Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --tab-line-on base line from the window's left edge to its
    right edge, under the fold and close buttons too. A tab has a top and sides and rounded top corners and no bottom
-   border: the line is its bottom, and its sides flare out into it (a concave quarter circle, 6 px on the one shown,
-   3 px on the others, in the 6 px gap and the head's padding, so nothing moves). The line stops at the shown one's
-   feet, so it opens into what is under it. drawBases() draws line and feet in #bases, in screen pixels */
+   border: the line is its bottom, and the others' sides meet it square. The shown one's sides alone flare out into it
+   (a concave quarter circle, 6 px, in the 6 px gap and the head's padding, so nothing moves) and the line stops at
+   those feet, so it opens into what is under it. drawBases() draws line and feet in #bases, in screen pixels */
 .tabrow { position: relative; display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 #bases { position: absolute; left: calc(-1 * var(--edge)); top: 0; z-index: 1; pointer-events: none; }
 #bases rect { fill: var(--tab-line-on); }
-#bases .f { fill: var(--panel); }
-#bases .hov .f { fill: var(--hover-bg); }
-#bases .on .f { fill: var(--bg); }
+#bases .f { fill: var(--bg); }
 #bases .s { fill: none; stroke: var(--tab-line-on); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
@@ -209,10 +207,10 @@ body.sizing { user-select: none; }
   text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: an edge a step darker than --line (the base line's and every foot's grey), the head's grey, and a soft lift on its top and sides alone
+/* the one shown: an edge a step darker than --line (the base line's and its feet's grey), the head's grey, and a soft lift on its top and sides alone
    (clipped at its foot, so nothing is drawn under it or over the base line's joints) */
 .tab.on { background: var(--bg); border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: inset(-4px -4px 0 -4px); }
-/* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
+/* pressed, a tab's name gives way, not the tab: its sides stay on the line and on its feet */
 .tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
 /* a tab being dragged (dragStart()): lifted off the row with the shown one's edge and lift, a little see-through, over
    the base line; the others slide to make room */
@@ -3952,10 +3950,10 @@ function tabFit() {
   for (const t of tabs) nameFit(t.querySelector(".nm"));
   drawBases();
 }
-// The base lines and the tabs' feet, drawn in screen pixels (the SVG's units), where the tabs' own borders land, so the
-// joints have no seam at any scale. The shown tab's feet go last: they cover what a neighbour's foot has in the gap.
-const FOOT_ON = 6, FOOT_OFF = 3;
-// where a tab stands once at rest: a redraw can come while it is gliding, and its feet must not be left mid-way
+// The base lines and the shown tab's feet, drawn in screen pixels (the SVG's units), where the tabs' own borders land,
+// so the joints have no seam at any scale. A line lies over its row's last pixel, so every other side ends on it.
+const FOOT_ON = 6;
+// where a tab stands once at rest: a redraw can come while it is gliding, and the line and feet must not be left mid-way
 function restRect(t) {
   const r = t.getBoundingClientRect(), s = getComputedStyle(t).transform;
   if (s === "none") return r;
@@ -3965,20 +3963,21 @@ function restRect(t) {
 function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as they were and the one the shown tab takes
   const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
   const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
-  const rows = new Map(), plain = [], shown = [];
+  const rows = new Map();
+  let feet = "";
   [...$("tabs").children].forEach((t, i) => {
     const r = slots ? slots[i] : restRect(t), on = slots ? i === onAt : t.classList.contains("on");
     const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
-    const R = px(on ? FOOT_ON : FOOT_OFF), cy = y - m, top = cy - R;
-    const feet = [-1, 1].map(side => {
+    if (!rows.has(y)) rows.set(y, null);
+    if (!on) return;
+    const R = px(FOOT_ON), cy = y - m, top = cy - R;
+    rows.set(y, [Math.ceil(x0 + m - R), Math.floor(x1 - m + R)]);  // the line stops where the feet end
+    feet = `<g data-i="${i}">` + [-1, 1].map(side => {
       const c = side < 0 ? x0 + m : x1 - m, e = c + side * R, inner = side < 0 ? x0 + lw : x1 - lw;
       const arc = `M${c} ${top}A${R} ${R} 0 0 ${side < 0 ? 1 : 0} ${e} ${cy}`;
-      // the tab's fill under the curve, over its straight side; the shown one's down over the line too
-      return `<path class="f" d="${arc}V${on ? y : y - lw}H${inner}V${top}Z"/><path class="s" stroke-width="${lw}" d="${arc}"/>`;
-    });
-    (on ? shown : plain).push(`<g data-i="${i}"${on ? ' class="on"' : ""}>${feet.join("")}</g>`);
-    if (!rows.has(y)) rows.set(y, null);
-    if (on) rows.set(y, [Math.ceil(x0 + m - R), Math.floor(x1 - m + R)]);  // the line stops where the feet end
+      // the tab's fill under the curve, over its straight side and down over the line
+      return `<path class="f" d="${arc}V${y}H${inner}V${top}Z"/><path class="s" stroke-width="${lw}" d="${arc}"/>`;
+    }).join("") + "</g>";
   });
   const H = Math.max(0, ...rows.keys());
   svg.setAttribute("width", W / d);
@@ -3986,15 +3985,8 @@ function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as 
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const line = (y, a, b) => `<rect x="${a}" y="${y - lw}" width="${b - a}" height="${lw}"/>`;
   svg.innerHTML = [...rows].map(([y, gap]) => gap ? line(y, 0, gap[0]) + line(y, gap[1], W) : line(y, 0, W)).join("")
-    + plain.join("") + shown.join("");
-  if (!slots) hoverFeet(document.querySelector("#tabs .tab:hover"));
+    + feet;
 }
-function hoverFeet(tab) {  // a hovered tab's feet take its tint
-  const i = [...$("tabs").children].indexOf(tab);
-  for (const g of $("bases").querySelectorAll("g")) g.classList.toggle("hov", +g.dataset.i === i);
-}
-$("tabs").addEventListener("pointerover", e => { if (!tabHeld) hoverFeet(e.target.closest(".tab")); });
-$("tabs").addEventListener("pointerleave", () => hoverFeet(null));
 function nameFit(nm) {
   const tries = NAME_SIZES.flatMap(px => [["", 1, px], ["two", 2, px]]).concat(NAME_SIZES.map(px => ["any", 2, px]));
   for (const [way, lines, px] of tries) {
@@ -4081,7 +4073,6 @@ function dragStart(d) {
   tabs[from].classList.add("drag");
   $("tabs").classList.add("dragging");
   document.body.classList.add("moving");
-  hoverFeet(null);
   api().dragging(true);  // agent-panel.pyw takes Escape meanwhile: this window has no keyboard after a press on a tab
 }
 const placesAt = (n, from, to) => {  // which tab (by its index before the drag) stands in each place
