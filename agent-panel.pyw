@@ -299,6 +299,38 @@ def paste_row():
                 "Turns it on. Windows Terminal asks before pasting more than 5 KiB.")
 
 
+AUTOSTART_PY = (os.path.join(CLAUDE, "agent-panel-autostart.py"),                                    # installed
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-autostart.py"))  # from the repo
+INSTALLED_PANEL = os.path.join(CLAUDE, "agent-panel.pyw")  # what the sign-in entry starts
+
+
+def autostart_py():
+    """agent-panel-autostart.py loaded as a module (the sign-in entry, shared with install.py); None when it is
+    missing or does not load."""
+    script = next((f for f in AUTOSTART_PY if os.path.exists(f)), None)
+    if not script:
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_autostart", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def autostart_row():
+    """The sign-in switch: on or off as the registry holds it now, not as claude-plus.local.json last said."""
+    row = {"key": "autostart", "kind": "switch", "label": "Start Field Agents When Windows Starts",
+           "hint": "Adds or removes the sign-in entry for the current user.", "blocked": None, "why": None}
+    mod = autostart_py()
+    if not mod:
+        return dict(row, kind="note", value=None, why="A file of claude-plus is missing. Run install.cmd again.")
+    on = mod.is_on(INSTALLED_PANEL)
+    return dict(row, value=on, tip="Turns it off. Field Agents no longer starts when you sign in." if on else
+                "Turns it on. Field Agents starts the next time you sign in.")
+
+
 # The commands that come with claude-plus (its skills, MANIFEST "skill"): the settings view's first section lists each
 # as typed, with one line on what it does; plain text, no control
 COMMANDS = (
@@ -324,6 +356,7 @@ def setting_rows():
     warn, keep, trust, credit, sizes = cache_warning_on(), keepalive_on(), trust_on(), credit_on(), limits_on()
     kids = children_on()
     return [
+        autostart_row(),
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
                  "sound. After that, its next prompt pays again for its whole context.",
@@ -401,7 +434,28 @@ def set_setting(key, value):
     as they now stand ("rows"), which the page draws again."""
     unsaved = ("Not saved: claude-plus.local.json in your .claude folder is not valid JSON. Fix it or delete it, "
                "then try again.")
-    if key == "cache_warning":
+    if key == "autostart":
+        mod, before = autostart_py(), local(key) is not False
+        if not isinstance(value, bool):
+            out = err("Not saved: that is not on or off.")
+        elif not mod:
+            out = err("Not saved: a file of claude-plus is missing. Run install.cmd again.")
+        elif not save_local(key, value):
+            out = err(unsaved)
+        else:
+            try:
+                if value:
+                    mod.write(sys.executable, INSTALLED_PANEL)
+                else:
+                    mod.remove()
+            except OSError as x:
+                save_local(key, before)  # nothing changed, so neither does the choice
+                out = err("Not changed: Windows refused the change to the sign-in entry (%s). Allow it in your "
+                          "security software, then try again." % (x.strerror or x))
+            else:
+                out = ok("On. Field Agents starts the next time you sign in." if value else
+                         "Off. Field Agents no longer starts when you sign in.")
+    elif key == "cache_warning":
         if not isinstance(value, bool):
             out = err("Not saved: that is not on or off.")
         elif not save_local(key, value):

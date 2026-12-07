@@ -3029,20 +3029,23 @@ function placePrefs() {
   const g = $("gear").getBoundingClientRect(), w = p.offsetWidth;
   p.style.left = Math.max(8, Math.min(g.right - w, innerWidth - w - 8)) + "px";
 }
-function pmsg(t, bad) {
+// a success sits under the rows; a refusal right under the row that was pressed (`under`), brought into view
+function pmsg(t, bad, under) {
   clearTimeout(pmsgJob);
   const m = $("pmsg");
+  (bad && under || $("prows")).after(m);
   m.textContent = t || "";
   m.className = bad ? "err" : "";
   m.style.animation = "none"; void m.offsetWidth; m.style.animation = "";
   if (t && !bad) pmsgJob = setTimeout(() => { m.textContent = ""; }, 5000);  // an error stays
+  if (t && bad) m.scrollIntoView({block: "nearest"});
 }
 function saveSetting(key, v) {
   if (!bridged) return;
   api().set_setting(key, v).then(r => {
     if (!r) return;
     drawRows(r.rows);
-    pmsg(r.t, r.err);
+    pmsg(r.t, r.err, document.querySelector(`#prows .prow[data-key="${key}"]`));
   });
 }
 // rows are kept and patched by key, so a box being typed in keeps its caret

@@ -19,14 +19,15 @@
 # Run: python -I tools/test-settings.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. Every path is on a temp folder; subprocess is a fake, so no scheduled task is made and Drive is never touched.
-import ast, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
+import ast, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest, winreg
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "setting_rows", "COMMANDS", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
-         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on")
+         "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on",
+         "autostart_py", "autostart_row")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -68,9 +69,36 @@ def panel(tmp, proc):
     ns = {"os": os, "json": json, "sys": sys, "importlib": importlib, "subprocess": proc, "threading": fake_threading,
           "LOCAL": os.path.join(tmp, "claude-plus.local.json"), "DRIVE_PY": (os.path.join(tmp, "drive-pause.py"),),
           "PASTE_PY": (os.path.join(ROOT, "paste_warning.py"),),
+          "AUTOSTART_PY": (os.path.join(ROOT, "agent-panel-autostart.py"),),
+          "INSTALLED_PANEL": os.path.join(tmp, ".claude", "agent-panel.pyw"),
           "CREATE_NO_WINDOW": 0x08000000, "task_lock": threading.Lock(), "limits_wake": threading.Event()}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+    load = ns["autostart_py"]
+    ns["autostart_py"] = lambda: on_test_key(load())  # never the account's real Run key
     return ns
+
+
+TEST_KEY = r"Software\claude-plus-test-autostart-%d" % os.getpid()  # a throwaway key under HKCU
+
+
+def on_test_key(mod):
+    mod.KEY = TEST_KEY
+    return mod
+
+
+def drop_test_key():
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, TEST_KEY)
+    except FileNotFoundError:
+        pass
+
+
+def run_value():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, TEST_KEY) as k:
+            return winreg.QueryValueEx(k, "ClaudePlusFA agent panel")[0]
+    except FileNotFoundError:
+        return None
 
 
 def real_drive_pause(local):
@@ -86,6 +114,7 @@ class Settings(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="claude-plus-test-settings-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(drop_test_key)
         # Windows Terminal's settings files and claude-plus's record looked for on the temp folder only
         env = mock.patch.dict(os.environ, {"USERPROFILE": self.tmp, "HOME": self.tmp,
                                            "SCOOP": os.path.join(self.tmp, "scoop"),
@@ -121,7 +150,7 @@ class Settings(unittest.TestCase):
         self.installed()
         r = self.rows()
         self.assertEqual(list(r), ["cmd:/save-context-fa", "cmd:/opus-lead-fa",
-                                  "cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
+                                  "autostart", "cache_warning", "keepalive", "drive_pause", "drive_idle_minutes", "paste_warning",
                                   "trust_folders", "work_on_api_credit", "spend_section", "limits_watch",
                                   "child_files"])
         self.assertIs(r["drive_pause"]["value"], False)
@@ -421,6 +450,63 @@ class Settings(unittest.TestCase):
         self.assertIs(hook.is_on(), True)
         for bad in (1, "off", None):
             self.assertTrue(self.p["set_setting"]("child_files", bad)["err"], bad)
+
+    # ----- the sign-in switch -----
+    def test_autostart_switch_follows_the_registry(self):
+        r = self.rows()["autostart"]
+        self.assertEqual((r["kind"], r["label"], r["value"]), ("switch", "Start Field Agents When Windows Starts", False))
+        self.assertEqual(r["hint"], "Adds or removes the sign-in entry for the current user.")
+        self.assertIsNone(run_value(), "showing the rows writes nothing")
+        self.write_local({"rule": "keep"})
+        out = self.p["set_setting"]("autostart", True)
+        self.assertFalse(out["err"], out)
+        self.assertEqual(self.read_local(), {"rule": "keep", "autostart": True})
+        self.assertEqual(run_value(), '"%s" "%s"' % (os.path.join(os.path.dirname(sys.executable), "pythonw.exe"),
+                                                    self.p["INSTALLED_PANEL"]))
+        self.assertIs(self.rows()["autostart"]["value"], True)
+        out = self.p["set_setting"]("autostart", False)
+        self.assertFalse(out["err"], out)
+        self.assertIsNone(run_value())
+        self.assertIs(self.read_local()["autostart"], False)
+        self.assertFalse(self.p["set_setting"]("autostart", False)["err"], "a missing value is fine")
+        # removed by someone else while the key says on: shown off, and not written back by looking
+        self.write_local({"autostart": True})
+        self.assertIs(self.rows()["autostart"]["value"], False)
+        self.assertIsNone(run_value())
+
+    def test_autostart_refused_by_windows_changes_nothing(self):
+        mod = self.p["autostart_py"]()
+        mod.write = mock.Mock(side_effect=PermissionError(13, "Access is denied"))
+        self.p["autostart_py"] = lambda: mod
+        self.write_local({"autostart": False})
+        out = self.p["set_setting"]("autostart", True)
+        self.assertTrue(out["err"])
+        self.assertIn("Access is denied", out["t"])
+        self.assertIs(self.read_local()["autostart"], False)
+        self.assertIs({r["key"]: r for r in out["rows"]}["autostart"]["value"], False)
+
+    def test_install_honours_the_choice(self):
+        spec = importlib.util.spec_from_file_location("install_real", os.path.join(ROOT, "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inst)
+        inst.CLAUDE_DIR, inst.PANEL = self.tmp, self.p["INSTALLED_PANEL"]
+        said = []
+        inst.print = said.append
+        mod = on_test_key(inst.autostart())
+        self.write_local({"autostart": False})
+        inst.sign_in_entry(mod)
+        self.assertIsNone(run_value())
+        self.assertEqual(said[-1], "skip    Field Agents sign-in entry (turned off in Settings)")
+        for choice in ({}, {"autostart": True}):  # absent: on
+            drop_test_key()
+            self.write_local(choice)
+            inst.sign_in_entry(mod)
+            self.assertIn(inst.PANEL, run_value(), choice)
+            self.assertTrue(said[-1].startswith("ok      Field Agents starts at sign-in"))
+        os.remove(self.local)  # a first install
+        drop_test_key()
+        inst.sign_in_entry(mod)
+        self.assertIn(inst.PANEL, run_value())
 
     def test_installer_never_writes_the_local_settings(self):
         for name in ("install.py", "uninstall.py"):

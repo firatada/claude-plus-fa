@@ -75,6 +75,7 @@ MANIFEST = (
     ("agent-panel-paste.py", ".claude/agent-panel-paste.py", "panel"),
     ("agent-panel-terminals.py", ".claude/agent-panel-terminals.py", "panel"),
     ("agent-panel-trust.py", ".claude/agent-panel-trust.py", "panel"),
+    ("agent-panel-autostart.py", ".claude/agent-panel-autostart.py", "panel"),  # the sign-in entry
     ("agent-voice-host.py", ".claude/agent-voice-host.py", "panel"),
     ("agent-panel-update.py", ".claude/agent-panel-update.py", "panel"),
     ("agent-panel-limits.py", ".claude/agent-panel-limits.py", "panel"),  # Claude Code's size limits, watched

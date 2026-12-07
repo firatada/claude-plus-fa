@@ -17,7 +17,7 @@
 #   md-children.py   -> ~/.claude/hooks     (PostToolUse on Read: names a .md file's child files, those whose Parent
 #                                            line links to it, once per session; off with "child_files": false)
 #   statusline.py    -> ~/.claude           (bottom bar: context, 5-hour and weekly usage, last prompt)
-#   agent-panel.pyw  -> ~/.claude           (every session in a list on the right edge or a strip on the top edge; starts at sign-in)
+#   agent-panel.pyw  -> ~/.claude           (every session in a list on the right edge or a strip on the top edge; starts at sign-in unless turned off in Settings)
 #   agent-panel.html -> ~/.claude           (the panel's look, shown by pywebview in a WebView2 window)
 #   agent-alert.html -> ~/.claude           (the alert shown when a session waits for an answer)
 #   agent-shots.html -> ~/.claude           (the strip of the last three screenshots and their large preview, over every window)
@@ -28,6 +28,7 @@
 #   agent-panel-terminals.py -> ~/.claude   (the session terminals the panel took off the taskbar, and the watchdog that shows them again)
 #   agent-panel-limits.py -> ~/.claude      (Claude Code's own size limits, watched; the memory.md budget follows them)
 #   agent-panel-trust.py -> ~/.claude       (the trust flag Claude Code keeps per folder, set for the folders the panel opens a session in)
+#   agent-panel-autostart.py -> ~/.claude   (the sign-in entry: written here and by the switch in the panel's Settings)
 #   agent-voice-host.py -> ~/.claude        (Space held in an answer box: Claude Code's own hold-to-talk in a hidden Claude Code)
 #   agent-panel-update.py -> ~/.claude      (the in-app update: the check, the download, the updater; it holds MANIFEST,
 #                                            the list of every file above and where it goes, which this installer reads)
@@ -53,7 +54,6 @@ PLACEHOLDER = "PASTE_YOUR_KEY_HERE"
 HOOK_TIMEOUT = 3600  # the Yes/No dialog waits inside the hook
 PANEL = os.path.join(CLAUDE_DIR, "agent-panel.pyw")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NAME = "ClaudePlusFA agent panel"
 SHORTCUT = "Field Agents.lnk"  # on the user's Desktop
 OLD_SHORTCUTS = ("Agent Panel.lnk",)  # the same icon under the panel's earlier name
 SKILLS_RECORD = os.path.join(CLAUDE_DIR, "state", "skills.json")  # every text claude-plus wrote into a shipped skill
@@ -271,7 +271,7 @@ def ensure_key():
 
 
 def install_panel():
-    """Field Agents (the panel): its libraries installed, then stopped, copied, started now and at every sign-in. The
+    """Field Agents (the panel): its libraries installed, then stopped, copied, started now and (unless turned off in Settings) at every sign-in. The
     libraries come first, while the old panel still runs, so the panel is gone only for the copy and the start (the
     in-app update restarts it this way)."""
     os.makedirs(CLAUDE_DIR, exist_ok=True)
@@ -293,10 +293,7 @@ def install_panel():
     remove_old_name()
     put("panel")  # the panel's files, its update module, VERSION and the mascot folder
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    command = '"%s" "%s"' % (pythonw, PANEL)
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, command)
-    print("ok      Field Agents starts at sign-in (HKCU\\%s\\%s)" % (RUN_KEY, RUN_NAME))
+    sign_in_entry()
     # without the markers of a Claude session that may be running this installer: the panel
     # passes its environment to every session it opens, and an inherited
     # CLAUDE_CODE_CHILD_SESSION stops a resumed session from saving its transcript
@@ -305,6 +302,19 @@ def install_panel():
     subprocess.Popen([pythonw, PANEL], creationflags=0x00000008, env=env)  # DETACHED_PROCESS
     print("started Field Agents (the Field Agents desktop icon or Ctrl+Alt+C brings it up; drag its header to the top or the right edge)")
     desktop_shortcut(pythonw)
+
+
+def autostart():
+    """agent-panel-autostart.py (the sign-in entry), shared with the panel's Settings switch."""
+    spec = importlib.util.spec_from_file_location("agent_panel_autostart", os.path.join(HERE, "agent-panel-autostart.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def sign_in_entry(mod=None):
+    """Field Agents starts at sign-in unless the user turned that off in Settings ("autostart": false)."""
+    print((mod or autostart()).at_install(sys.executable, PANEL, os.path.join(CLAUDE_DIR, "claude-plus.local.json")))
 
 
 def desktop():

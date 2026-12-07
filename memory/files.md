@@ -23,7 +23,8 @@ Owns: the table of the repo's files, each with where `install.py` puts it and it
 | `memory-budget.py` | `~/.claude/hooks` | `PostToolUse` hook (matcher `Edit\|Write\|MultiEdit\|Bash\|PowerShell`, timeout 10): the memory.md budget ([`memory.md`](../memory.md) § Context guard) |
 | `md-children.py` | `~/.claude/hooks` | `PostToolUse` hook (matcher `Read`, timeout 10): a `.md` file's child files named when Claude reads it ([`child-files.md`](./child-files.md)) |
 | `drive-pause.py` | `~/.claude/hooks` | the Google Drive pause: `UserPromptSubmit` (`prompt`) and `Stop` (`stop`) hooks, timeout 10; also the scheduled task's `tick` |
-| `agent-panel.pyw` | `~/.claude` | the panel (Field Agents); started by `pythonw.exe` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ClaudePlusFA agent panel` |
+| `agent-panel.pyw` | `~/.claude` | the panel (Field Agents); started at sign-in by `pythonw.exe` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `ClaudePlusFA agent panel`, unless turned off in Settings |
+| `agent-panel-autostart.py` | `~/.claude` | that Run value, one code for install and the Settings switch: `write()`, `remove()`, `is_on()` (the value exists and names the installed `agent-panel.pyw`; Task Manager's own Startup disable is not read), `at_install()` (skips when `autostart` is `false`); uninstall removes the value whatever the setting |
 | `agent-panel.html` | `~/.claude` | the panel page: look and input handling |
 | `agent-alert.html` | `~/.claude` | the alert window's page |
 | `agent-panel-shots.py` | `~/.claude` | the screenshot keeper and the resident OCR worker, loaded by the panel |

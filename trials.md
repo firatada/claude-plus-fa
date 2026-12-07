@@ -1567,3 +1567,9 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Hidden instance (`tools/halo-trial.py`, 100, 125, 150 %), zoomed: cards, buttons and × (CSS in WebView2) were already anti-aliased; the window's outer corners were stepped. Cause: the region kept every pixel at least half inside as fully opaque, and the Halo erased its own edge and hairline there (the Reply window and panel had the same).
 - Fix, same technique: under a Halo the region keeps only wholly covered pixels, the Halo draws the partly covered ones (top row at 100 % over dark: 85, 155, 198, 240, 255 where it was 85, 255). Alert and preview unchanged (no Halo).
 - ×: it was centred on the cards' Pin/Copy row (y 12), 8 px under the card's top; now both tops are at y 4 (measured on the strip's capture). Top edge chosen over centring: centred on that row it already was.
+
+## 2026-12-07 A Settings switch for starting at sign-in
+
+- Asked: only a Settings switch, default on. Built: `agent-panel-autostart.py` shared by `install.py` and the panel; `autostart` in `claude-plus.local.json`; the switch shows the registry's real state.
+- Checked: `test-settings.py` (throwaway HKCU key) and `test-updates.py` pass; hidden instance at 100 %, off, on and refused, on a throwaway key.
+- Found there: `#pmsg` sits under all the rows, so the refusal for the top row was out of view; an error now moves under the pressed row (every setting).
