@@ -601,6 +601,9 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 .tip { position: fixed; z-index: 20; max-width: min(360px, calc(100vw - 8px)); padding: 5px 8px; border-radius: var(--r-small);
   background: var(--tip-bg); color: #fff; font: 400 11px/1.35 "Segoe UI", system-ui, sans-serif; white-space: pre-wrap;
   overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow-tip); animation: fade .12s ease-out; }
+/* a block's "Click to answer" hint alone: quiet, since it comes up over the text being read (asked 2026-12-07) */
+.tip.quiet { padding: 2px 6px; background: rgba(255, 255, 255, .9); border: 1px solid var(--line); color: var(--muted);
+  box-shadow: none; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes drop { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -3625,7 +3628,7 @@ function tipShow(el) {
   if (liveOn() && el.classList.contains("para")) return;  // nothing answers a live reply
   if (typing() && el.classList.contains("para")) return;  // no "Click to answer" hint while an answer box has the keyboard
   tip = document.createElement("div");
-  tip.className = "tip";
+  tip.className = el.classList.contains("para") ? "tip quiet" : "tip";
   tip.textContent = el.dataset.tip;
   document.body.append(tip);
   const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
