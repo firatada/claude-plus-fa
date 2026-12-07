@@ -5705,8 +5705,13 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
       hit: [...t.querySelectorAll(".dot")].some(d => { const a = d.getBoundingClientRect();
         return lines(nm).some(l => l.left < a.right && l.right > a.left && nm.getBoundingClientRect().top + 3 < a.bottom - .5); }),
       box: [r.left, r.top, r.width, r.height, ...["left", "top", "width"].map(k => nm.getBoundingClientRect()[k])],
-      dots: [...t.querySelectorAll(".dot")].map(d => d.className)};
+      dots: [...t.querySelectorAll(".dot")].map(d => d.className),
+      on: t.classList.contains("on"), bottom: r.bottom, under: getComputedStyle(t).borderBottomWidth, layer: getComputedStyle(t).zIndex,
+      round: getComputedStyle(t).borderRadius};
   });
+  const bases = () => [...document.querySelectorAll("#bases i")].map(l => { const r = l.getBoundingClientRect(),
+    c = getComputedStyle(l); return [r.left, document.documentElement.clientWidth - r.right, r.bottom,
+    c.borderBottomWidth, c.borderBottomColor]; });
   reply.head(head(9));
   await new Promise(r => setTimeout(r, 50));
   const o = {nine: look(), fold: document.getElementById("fold").getBoundingClientRect().height};
@@ -5716,6 +5721,8 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
   reply.head(head(11));
   await new Promise(r => setTimeout(r, 50));
   o.eleven = look();
+  o.bases = bases();
+  o.layer = getComputedStyle(document.getElementById("bases")).zIndex;
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -5756,6 +5763,16 @@ class Tabs(unittest.TestCase):
         self.assertEqual([t["dots"] for t in self.o["nine"]][:4], [[], [], ["dot ask"], []])
         self.assertFalse([t for t in self.o["quiet"] if t["dots"]])
         self.assertEqual([t["box"] for t in self.o["nine"]], [t["box"] for t in self.o["quiet"]])
+
+    def test_every_row_of_tabs_sits_on_a_base_line_and_the_shown_one_opens_through_it(self):
+        tabs, bases = self.o["eleven"], self.o["bases"]
+        self.assertEqual([b[2] for b in bases], sorted({t["bottom"] for t in tabs}))  # one a row, on the tabs' bottom
+        for left, right, _, width, colour in bases:  # from the content's left edge to the window's right edge
+            self.assertEqual((left, right, width, colour), (20, 0, "1px", "rgb(232, 232, 232)"))
+        self.assertEqual({t["under"] for t in tabs}, {"0px"})  # a tab's bottom is the line, drawn over it
+        self.assertEqual({(t["on"], t["layer"]) for t in tabs}, {(True, "2"), (False, "auto")})  # the shown one over it
+        self.assertEqual(self.o["layer"], "1")
+        self.assertEqual({t["round"] for t in tabs}, {"10px 10px 0px 0px"})
 
     def test_more_tabs_wrap_into_a_second_row_and_only_a_name_too_long_for_two_lines_is_cut(self):
         tabs = self.o["eleven"]

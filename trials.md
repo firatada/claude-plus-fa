@@ -1551,3 +1551,9 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Seen at 100 % on both docks: right dock the bubble lies over the left of the search box's row (nothing else is free under the hero), no header button covered; on top it hangs under the strip. The hero's sprites are not in the hidden instance (it showed the blue logo), so the bubble was placed against the logo's slot, which the hero takes over.
 - Tests: `test-paste-bubble.py` 7 (new), `test-reply.py` `SendOnce` 3 (updated: the card's success line is gone).
 - Mindmap followed: `design.md` § Before a UI change, § Nothing moves after it is drawn, § What opens, appears, leaves or moves is animated.
+
+## 2026-12-07: the session tabs as folder tabs
+- Asked with a pen drawing over a screenshot: tabs sit on a base line, the shown one opens into the content.
+- First try: unselected tabs with their own bottom border, the shown one with none and 1 px of padding in its place. `test-states.py` at 1.5 saw the name move (a 1 px border snaps to one screen pixel, 1 px of padding to 1.5). Kept instead: no tab has a bottom border, the line is drawn over them and the shown one stands over the line.
+- Wrapping: a base line under every row (one rule), not one under the last row with a second mode.
+- Seen in the hidden test instance at 100, 125 and 150 %: fourth, first and last of 7 shown, two and three rows; joints zoomed, clean.

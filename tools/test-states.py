@@ -7,7 +7,8 @@
 #   - no page stacks an outline on a selected edge (no outline in --sel-line) and none draws a blurred or see-through
 #     ring in the accent or red round a control; the old --sel-w, --frame-line, --ring and --glow tokens are gone;
 #   - in the real Reply window page in headless Edge, at a page scale of 1 and 1.5: the shown tab, chip and History
-#     row have their own 1 px border in --sel-line, no outline, no box-shadow, and the tint; the chip's and the row's
+#     row have their own 1 px border in --sel-line, no outline, no box-shadow; the chip and the row have the tint, the
+#     tab is a folder tab (white, no bottom border, open into what is under it); the chip's and the row's
 #     words are semibold; the box being typed in has the 1 px --sel-line edge on its border, no outline; nothing moves
 #     when a tab, chip or row is selected or the box is focused.
 # Run: python -I tools/test-states.py
@@ -187,8 +188,13 @@ class ReplyPage(unittest.TestCase):
     def check(self, dsf):
         o = measure(dsf)
         self.assertAlmostEqual(o["dpr"], dsf, places=2)
-        for k in ("tab", "chip", "hx"):
+        for k in ("chip", "hx"):
             self.edge(o[k], dsf)
+        tab = o["tab"]  # a folder tab: the edge on its top and sides, none under it, the content's white
+        self.assertEqual((tab["os"], tab["sh"], tab["bs"], tab["bg"]), ("none", "none", "solid", "rgb(255, 255, 255)"))
+        self.assertEqual((tab["bc"][:2], tab["bw"][2]), ([SEL] * 2, "0px"))
+        for w in tab["bw"][:2]:
+            self.assertTrue(1 <= round(float(w[:-2]) * dsf, 3) <= 1.5, tab["bw"])
         self.assertEqual(o["tabOff"]["os"], "none")
         self.assertNotEqual(o["tabOff"]["bc"][0], SEL)
         self.assertEqual((o["chipAt"], o["hxAt"]), (MUTED, MUTED))  # --faint would fall under 4.5:1 on the tint

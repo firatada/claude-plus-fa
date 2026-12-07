@@ -6,7 +6,7 @@
 <!-- The reply window (the maintainer, 2026-11-23): a window of its own at the screen's left edge, its top on the
      screenshot strip's, rounded and edged by its halo as the strip and the panel are, so it reads as its own surface. Its head holds a
      tab per open session (its whole name, fitted on one or two lines, with a red dot on its top right corner
-     while it asks; the one shown outlined; equal columns, wrapping into more rows), a
+     while it asks; folder tabs on a base line, the one shown open into what is under it; equal columns, wrapping into more rows), a
      button that folds the window to its head or opens it again, and right under the tabs a line naming the session
      shown, its folder (a link: a click opens it in File Explorer) and the times of its last reply and of the prompt
      it answers (agent-panel.pyw sends it with reply.head()). A tab press released in place shows that session; a
@@ -187,15 +187,23 @@ body.sizing { user-select: none; }
    whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred across and down: what is centred down is
    the ink, cap top of the first line to the foot of the last (nameCentre()), not the line boxes; a session asking also
    has its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold
-   button share --tabh */
-.tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
+   button share --tabh.
+   Folder tabs (asked 2026-12-07): every row of tabs sits on a 1 px --line base line (#bases, drawn by tabFit()) from the
+   content's left edge to the window's right edge, under the fold and close buttons too. A tab has a top and sides and
+   rounded top corners and no bottom border: the line, drawn over it, is its bottom. The one shown stands over the line,
+   whose part under it its white covers, so it opens into what is under it. A line's box is its row's tabs' box, so both bottoms land on the same screen pixel at any scale */
+.tabrow { position: relative; display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
+#bases { position: absolute; inset: 0 -8px 0 0; z-index: 1; pointer-events: none; }  /* -8px: #head's right padding */
+#bases i { position: absolute; left: 0; right: 0; height: var(--tabh); border-bottom: 1px solid var(--line); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
   position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
-  border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
-  text-align: center; transition: transform .16s ease-out;
+  border: 1px solid var(--line); border-bottom: 0; border-radius: var(--r-ctl) var(--r-ctl) 0 0; background: var(--panel); color: var(--text);
+  text-align: center; transition: transform .16s ease-out; transform-origin: 50% 100%;  /* pressed, it stays on its line */
 }
 .tab:hover { background: var(--hover-bg); }
+/* the one shown: the selected edge on its top and sides, the content's white, over the base line */
+.tab.on { z-index: 2; border-color: var(--sel-line); background: var(--panel); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
@@ -222,9 +230,9 @@ body.sizing { user-select: none; }
   font: 400 12px "Segoe UI", system-ui, sans-serif; transition: transform .16s ease-out; }
 .chip:hover { background: var(--hover-bg); }
 .chip:active { transform: scale(.97); }
-/* the one shown: a tab, a chip (Latest or a pin), a History row or its number in the folded strip; the states block's
+/* the one shown: a chip (Latest or a pin), a History row or its number in the folded strip (a tab: above); the states block's
    accent edge and tint, after every hover so it holds under the pointer; --faint words on the tint read as --muted */
-:is(.tab, .chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); }
+:is(.chip, .hx).on { border-color: var(--sel-line); background: var(--sel-bg); }
 .chip.on { color: var(--text); }
 :is(.chip, .hx).on :is(.at, .ht) { color: var(--muted); }
 .chip button { height: 100%; border: 0; background: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -583,7 +591,7 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 </style>
 </head>
 <body>
-<div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
+<div id="head"><div class="tabrow"><div id="bases" aria-hidden="true"></div><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
 <div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="working" role="status" hidden><span class="wt">Still working…</span><span class="spin" aria-hidden="true"></span></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
@@ -3863,6 +3871,8 @@ function tabFit() {
   if (!tabs.length || !w) return;
   const cols = Math.max(1, Math.min(tabs.length, Math.floor((w + TAB_GAP) / (TAB_MIN + TAB_GAP))));
   box.style.gridTemplateColumns = `repeat(${cols}, ${Math.min(TAB_MAX, Math.floor((w - TAB_GAP * (cols - 1)) / cols))}px)`;
+  $("bases").innerHTML = Array.from({length: Math.ceil(tabs.length / cols)},
+    (_, i) => `<i style="top:calc(${i} * (var(--tabh) + ${TAB_GAP}px))"></i>`).join("");
   for (const t of tabs) nameFit(t.querySelector(".nm"));
 }
 function nameFit(nm) {
