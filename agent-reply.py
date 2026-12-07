@@ -405,8 +405,9 @@ def locked(f):
 
 
 class Drafts:
-    """The answers typed under a session's paragraphs, kept in DRAFTS across closes and restarts until they are
-    sent: {session id: {paragraph key: {"text", "passage", "at"}}}. A key is "<message id>#<block>". An answer lives
+    """The answers typed under a session's paragraphs, kept in DRAFTS across closes, restarts and sends: {session id:
+    {paragraph key: {"text", "passage", "at"[, "sent"]}}}. "sent": what the answer holds now has gone to the session
+    (mark_sent(), or settle() from the session's own prompts); a changed answer is written afresh without it. A key is "<message id>#<block>". An answer lives
     as long as the reply it answers can be shown (stale(): pinned, under Latest, or in an exchange the history list
     holds)."""
 
@@ -444,6 +445,42 @@ class Drafts:
         return True
 
     @locked
+    def mark_sent(self, sid, answers):
+        """A paste went through: each answer in it (the page's [{key, text, files}]) is marked "sent" while the store
+        still holds what was pasted; one changed meanwhile stays unsent."""
+        d, hit = self.data.get(sid) or {}, False
+        for a in answers or []:
+            old = d.get(str(a.get("key")))
+            if old and not old.get("sent") and held(old) == held(a):
+                old["sent"] = hit = True
+        if hit:
+            self.save()
+        return hit
+
+    @locked
+    def settle(self, sid, exchanges):
+        """Marks "sent" the answers a later prompt of the session is proven to have carried (sent_in()): a paste made
+        by hand after Copy, or a send of a run before the mark was kept. exchanges: [(prompt's time, prompt's whole
+        text, [its reply ids])], newest first. Only a prompt typed after the answer and after its reply counts; an
+        answer with no proof stays as it is."""
+        d, hit, said = self.data.get(sid) or {}, False, {}
+        for i, (_, _, ids) in enumerate(exchanges):
+            for key, a in d.items():
+                if a.get("sent") or reply_of(key) not in ids:
+                    continue
+                for j in range(i):
+                    at, prompt, _ = exchanges[j]
+                    if at and at >= (a.get("at") or 0):
+                        if j not in said:
+                            said[j] = sent_answers(prompt)
+                        if sent_in(key, a, said[j]):
+                            a["sent"] = hit = True
+                            break
+        if hit:
+            self.save()
+        return hit
+
+    @locked
     def clear(self, sid, keys=None):
         """The session's answers go (only those keys, when given): expire()'s. Sending keeps them (2026-11-25)."""
         d = self.data.get(sid)
@@ -476,6 +513,50 @@ def files_of(files):
         if p and p not in out:
             out.append(p)
     return out[:FILES_MAX]
+
+
+def held(a):
+    """What an answer holds, in one form: its text with every picture and file standing in it."""
+    return with_legacy(str(a.get("text") or ""), a.get("files")).strip()
+
+
+def squeeze(s):
+    """An answer or a piece of a prompt as the two compare: pictures' and files' numbers left out (they count through
+    the whole paste) and every blank, since Claude Code drops blank lines from a paste holding a picture."""
+    return re.sub(r"\s+", "", re.sub(r"\[(Image|File) \d+(?=[\]:])", r"[\1", s))
+
+
+def sent_answers(prompt):
+    """The answers inside a prompt that is a send or a Copy pasted: each from its "My answer" line down to the next
+    quoted line, answer, reply heading or the paste's end (prompt_text()'s marks), squeezed."""
+    out, cur = [], None
+    for line in re.split("\n|(\ue004|\ue005)", prompt or ""):
+        if line is None:
+            continue
+        stop = line in ("\ue004", "\ue005") or line.startswith(">") or re.match(r'Your reply\b.*, quoted with "> ":$', line)
+        if cur is not None and (stop or line.startswith("My answer")):
+            out.append(squeeze("\n".join(cur)))
+            cur = None
+        if line.startswith("My answer") and not stop:
+            cur = [line]
+        elif cur is not None:
+            cur.append(line)
+    if cur is not None:
+        out.append(squeeze("\n".join(cur)))
+    return out
+
+
+def sent_in(key, a, said):
+    """Whether said (sent_answers()) holds the answer a of key exactly as a send writes it: its lead and its words."""
+    span = span_of(str(key).rpartition("#")[2])
+    body = squeeze(mine(with_files(str(a.get("text") or ""), a.get("files"), numbers())))
+    if not body:
+        return False
+    if span == WHOLE:
+        return any(re.fullmatch(r"Myanswerto(your(?:(?!,asawhole:).)*),asawhole:" + re.escape(body), s) for s in said)
+    passage = str(a.get("passage") or "")
+    name = row_lead(passage, span) if span in (ROW, ROWS) else lead(passage, span)
+    return squeeze(name) + body in said
 
 
 def file_kind(path):

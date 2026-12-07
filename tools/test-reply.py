@@ -1077,6 +1077,7 @@ class SendOnce(unittest.TestCase):
         p.paste_reply = lambda sid, answers: paste(p)
         p.marked = []
         p.prompt_id = lambda s: "u0"
+        p.keep_answers = lambda sid, answers, sent=False: None
         p.paste_mark = lambda sid, name, base: p.marked.append((sid, name, base))
         return p, said
 
@@ -5052,6 +5053,110 @@ class LivePage(unittest.TestCase):
 
     def test_a_pin_shown_meanwhile_is_not_live(self):
         self.assertFalse(self.o["pinView"])
+
+
+# The History rows after a restart (sentAs empty): each row's breathing, from the drafts the panel hands the page.
+UNSENT_TEST = r"""<pre id="tout"></pre><script>
+(async () => {
+  const rows = [{id: "u3", when: "10:29", text: "third", latest: true, replies: ["m3"]},
+                {id: "u2", when: "10:10", text: "second", latest: false, replies: ["m2"]},
+                {id: "u1", when: "09:00", text: "first", latest: false, replies: ["m1a", "m1b"]}];
+  reply.head({tabs: [{sid: "s1", name: "x", dot: "open", on: true, full: "x"}], meta: {where: "C:\\x", line: ""}, open: true, hist: null});
+  reply.show({sid: "s1", name: "x", replies: [{id: "m3", when: "10:30", text: "Latest reply."}], answers: %s,
+    selections: [], note: "", pins: [], history: {rows, more: false}, older: null});
+  await new Promise(r => setTimeout(r, 80));
+  document.getElementById("tout").textContent = JSON.stringify([...document.querySelectorAll("#hrows .hx")].map(b => b.classList.contains("unsent")));
+})();
+</script>
+"""
+
+
+class Unsent(unittest.TestCase):
+    """A History row breathes only for an answer that has not gone to the session, also after a restart (2026-12-07:
+    every row breathed, the sends being remembered by the page's run alone)."""
+    prompt_text = staticmethod(pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN",
+                                   "PASTE_SHUT")["prompt_text"])
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="claude-plus-test-reply-")
+        self.file = os.path.join(self.dir, "reply-drafts.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def panel(self, fail=False):
+        import queue
+        names = ("reply_send", "keep_answers", "card_say")
+        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
+        keep = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        keep += [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("ok", "err")]
+        ns = {"json": json}
+        exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
+        p = type("P", (), {n: ns[n] for n in names})()
+        p.sessions, p.send_lock, p.send_to, p.events = [], threading.Lock(), None, queue.Queue()
+        p.window = type("W", (), {"evaluate_js": lambda self, js: None})()
+        p.paste_reply = lambda sid, answers: {"t": "x", "err": fail}
+        p.prompt_id, p.paste_mark = lambda s: None, lambda *a: None
+        p.drafts = ar.Drafts(self.file)
+        return p
+
+    def answer(self, p, key, words, passage="Shall I?"):
+        p.drafts.put("s1", key, passage, words, now=100)
+        return {"key": key, "passage": passage, "text": words, "files": []}
+
+    def rows(self):
+        """The rows that breathe, in a page started afresh on the store as a restarted panel reads it."""
+        return page_run(UNSENT_TEST % json.dumps(ar.Drafts(self.file).get("s1")))
+
+    @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+    def test_no_row_breathes_after_any_send_path_and_one_does_for_a_real_draft(self):
+        p = self.panel()
+        p.reply_send("s1", [self.answer(p, "m3#0", "Uygundur")])  # a quick answer, Send All with one reply
+        p.reply_send("s1", [self.answer(p, "m2#1", "Yes, keep it.")])  # an older row's own send
+        both = [self.answer(p, "m1a#0", "Fine."), dict(self.answer(p, "m1a#whole", "All good."), older=True),
+                self.answer(p, "m1b#0", "Also fine.")]
+        p.reply_send("s1", both)  # Send All, two replies
+        p.reply_send("s1", [{"key": "m3#", "passage": "", "text": ""}])  # a reply sent as it is: no draft made
+        # typed less than 300 ms before the press: the store hears of it from the send itself
+        p.reply_send("s1", [{"key": "m3#2", "passage": "And?", "text": "No. ", "files": []}])
+        p.drafts.put("s1", "m3#2", "And?", "No.")  # its own late save changes nothing
+        self.assertNotIn("m3#", ar.Drafts(self.file).get("s1"))
+        self.assertEqual(self.rows(), [False, False, False])
+        self.answer(p, "m2#0", "Not sent yet.")
+        self.assertEqual(self.rows(), [False, True, False])
+        p.drafts.put("s1", "m2#0", "Shall I?", "")
+        p.drafts.put("s1", "m1b#0", "Shall I?", "Changed after the send.")
+        self.assertEqual(self.rows(), [False, False, True])
+
+    def test_a_failed_send_marks_nothing(self):
+        p = self.panel(fail=True)
+        p.reply_send("s1", [self.answer(p, "m3#0", "Yes.")])
+        self.assertNotIn("sent", ar.Drafts(self.file).get("s1")["m3#0"])
+
+    def test_old_drafts_a_later_prompt_carried_count_as_sent_the_rest_stay(self):
+        d = ar.Drafts(self.file)
+        reply = "Shall I?\n\n| a | b |\n|---|---|\n| row | x |\n\nSecond.\n\nThird."
+        typed = {"m1#0": ("Shall I?", "Yes,\n\n> not now :2"), "m1#1.1": ("| row | x |", "this one"),
+                 "m1#2-3": ("Second.\n\nThird.", "both"), "m1#whole": (reply, "overall")}
+        for k, (passage, words) in typed.items():
+            d.put("s1", k, passage, words, now=100)
+        line = {"m1#0": 0, "m1#1.1": 4, "m1#2-3": 8, "m1#whole": -1}
+        sent = ar.format_answered_replies([(reply, "10:00", [(line[k], p, w, ar.span_of(k.split("#")[1]))
+                                                           for k, (p, w) in typed.items()])])
+        prompt = self.prompt_text({"type": "user", "message": {"role": "user", "content":
+                                   '<pasted_content id="p1">\n%s\n</pasted_content id="p1">\n\nand typed after' % sent}}, True)
+        d.put("s1", "m1#4", "Third.", "never sent", now=100)
+        d.put("s1", "m1#3", "Third.", "bot", now=100)  # only part of an answer that went
+        d.put("s1", "m1#2", "Second.", "both", now=100)  # the same words under another block
+        d.put("s1", "m2#0", "Shall I?", "Yes,\n\n> not now :2", now=100)  # a reply after that prompt
+        exchanges = [(300, "go on", {"m2"}), (200, prompt, {"mX"}), (50, "first", {"m1"})]
+        self.assertTrue(d.settle("s1", exchanges))
+        got = ar.Drafts(self.file).get("s1")
+        self.assertEqual(sorted(k for k, a in got.items() if a.get("sent")), sorted(typed))
+        d.put("s1", "m1#0", "Shall I?", "Yes, typed again later", now=400)  # newer than every prompt
+        self.assertFalse(d.settle("s1", exchanges))
 
 
 class HistoryPage(unittest.TestCase):

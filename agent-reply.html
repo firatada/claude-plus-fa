@@ -3139,7 +3139,7 @@ function histMarks() {
   const h = S && S.history || {rows: []}, sent = S && sentAs[S.sid];
   for (const el of $("hrows").querySelectorAll(".hx")) {
     const r = (h.rows || []).find(r => (r.latest ? "" : r.id) === el.dataset.x);
-    const unsent = !!r && unsentIn(r.replies || [], answers, sent);
+    const unsent = !!r && unsentIn(r.replies || [], answers, sent, S && S.answers);
     el.classList.toggle("unsent", unsent);
     if (unsent) for (const a of el.getAnimations()) if (a.animationName === "unsent") a.startTime = 0;
     el.dataset.tip = (histOpen() ? el.dataset.words + "\n" + el.dataset.what + "."
@@ -3209,13 +3209,15 @@ function pinShown() { return !!(view && (S.pins || []).some(p => p.id === view))
 const sig = list => JSON.stringify(list.map(a => [a.key, a.text || "", a.files || []]).sort());
 const sentAs = {};  // sid -> {reply id: sig() of what was last pasted for it} (this run only)
 function isSent(list, id) { return !!S && !!sentAs[S.sid] && sentAs[S.sid][id] === sig(oneReply(list, id)); }
-// a reply holds answers not sent yet: it has an answer, and what its own Send to Session would paste is not what was
-// last pasted for it (pure: answers, the session's sentAs)
-function unsentIn(ids, answers, sent) {
+// the store marks this answer sent and holds what it holds now (agent-reply.py mark_sent(), settle())
+function storedSent(s, a) { return !!s && !!s.sent && withLegacy(s.text || "", s.files).trim() === a.text.trim(); }
+// a reply holds answers not sent yet: it has an answer the store does not mark sent, and what its own Send to Session
+// would paste is not what was last pasted for it in this run (pure: answers, the session's sentAs, the store's)
+function unsentIn(ids, answers, sent, stored) {
   return ids.some(id => {
     const own = Object.keys(answers).filter(k => replyOf(k) === id && filled(answers[k]))
       .map(key => ({key, text: answers[key].text || "", files: answers[key].files || []}));
-    return own.length > 0 && (sent || {})[id] !== sig(own);
+    return (sent || {})[id] !== sig(own) && own.some(a => !storedSent((stored || {})[a.key], a));
   });
 }
 let sayJob = null;

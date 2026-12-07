@@ -8912,6 +8912,7 @@ class Panel:
                     shown |= self.listed_ids(s, t)
                     shown |= self.left_ids(s)  # a rewind's branch: hidden with it, never deleted
                     self.drafts.expire(s["id"], t.prompt["at"], shown)
+                    self.settle_drafts(s, t)  # what a later prompt carried counts as sent
                 except OSError:
                     pass
             tabs.append({"s": s, "t": t, "typed": max(typed, (t.prompt or {}).get("at") or 0), "read": read})
@@ -9099,6 +9100,17 @@ class Panel:
         with self.hlock:
             return {r["id"] for i in range(1, min(len(h.x), self.hist_n.get(s["id"], self.reply_mod.PAGE)))
                     for r in h.replies(i)}
+
+    def settle_drafts(self, s, t):
+        """The session's answers its own later prompts are proven to hold are marked sent (agent-reply.py settle())."""
+        if all(a.get("sent") for a in self.drafts.get(s["id"]).values()):
+            return
+        h = self.history_of(s, t)
+        if h is None:
+            return
+        with self.hlock:
+            exchanges = [(e["at"], e.get("full") or "", {r["id"] for r in h.replies(i)}) for i, e in enumerate(h.x)]
+        self.drafts.settle(s["id"], exchanges)
 
     def left_ids(self, s):
         """The reply ids of exchanges a rewind left (History.gone): their answers are kept, hidden with them."""
@@ -9418,16 +9430,35 @@ class Panel:
             self.send_to = name
             self.card_say(sid, ok("Pasting…"), stay=True)
             base = self.prompt_id(s)  # the latest prompt before the paste: a different one later is the Enter
+            self.keep_answers(sid, answers)  # as pasted, also one typed less than 300 ms ago
             r = self.paste_reply(sid, answers)
             if r["err"]:
                 self.card_say(sid, r)
             else:
                 self.card_say(sid, {"gone": True})  # "Pasted. Press Enter to send it." is the mascot's bubble
                 self.paste_mark(sid, name, base)
+                self.keep_answers(sid, answers, sent=True)
             return r
         finally:
             self.send_to = None
             self.send_lock.release()
+
+    def keep_answers(self, sid, answers, sent=False):
+        """The answers of a send into the drafts' store: written as they are before the paste, marked sent once it
+        went through (sent), so no History row counts them as unsent, also after a restart."""
+        if not self.drafts:
+            return
+        try:
+            if sent:
+                self.drafts.mark_sent(sid, answers)
+                self.events.put("reply-state")
+                return
+            for a in answers or []:
+                key = str(a.get("key") or "")
+                if key.rpartition("#")[2]:  # not a reply sent as it is
+                    self.drafts.put(sid, key, str(a.get("passage") or ""), str(a.get("text") or ""), a.get("files"))
+        except OSError:
+            pass
 
     def card_say(self, sid, r, stay=False):
         """A line under the session's card in Field Agents (the page's say(): a success leaves after 5 s, an error
