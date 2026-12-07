@@ -5624,8 +5624,12 @@ class ReplyApi:
         return self._p.strip_release(n)
 
     def tab(self, sid):
-        # a tab: that session shown (done on the poll loop's thread)
+        # a tab: that session shown (done on the poll loop's thread), and its terminal brought forward as its card does
         self._p.events.put("tab:" + str(sid))
+        self._p.tab_click(str(sid))
+
+    def quiet(self, on):
+        self._p.quiet(bool(on), self._p.reply_hwnd)
 
     def exchange(self, sid, xid):
         # a row of the history list: that exchange's replies in place of the latest ({older}; xid "": Latest again)
@@ -6808,18 +6812,19 @@ class Panel:
         else:
             self.toggle()
 
-    def quiet(self, on):
-        """The pointer is on an open session's card (on) or has left it: a press there brings that session's terminal
+    def quiet(self, on, hwnd=None):
+        """The pointer is on an open session's card, or on a tab of the Reply window (hwnd), (on) or has left it: a press there brings that session's terminal
         forward, so the panel takes no activation from it (WS_EX_NOACTIVATE). Activated, Windows would raise the
         panel with the strip and the Reply window it owns over that terminal at the press, and the click would put
         them back under it a moment later: all three flickered (measured 2026-12-06, tools/card-click-trial.py).
-        Anywhere else on the panel a click activates it as before."""
-        if not self.hwnd:
+        Anywhere else on the panel or the Reply window a click activates it as before."""
+        hwnd = hwnd or self.hwnd
+        if not hwnd:
             return
-        ex = user32.GetWindowLongW(self.hwnd, -20)  # GWL_EXSTYLE
+        ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
         want = ex | 0x08000000 if on else ex & ~0x08000000  # WS_EX_NOACTIVATE
         if want != ex:
-            user32.SetWindowLongW(self.hwnd, -20, want)
+            user32.SetWindowLongW(hwnd, -20, want)
 
     def raise_panel(self):
         user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST, no move or size
@@ -10155,7 +10160,14 @@ class Panel:
             time.sleep(0.2)
 
     # ----- what the page asks for -----
-    def click(self, sid):
+    def tab_click(self, sid):
+        """A Reply window tab: the card's click, except that it never puts the window away, so the tab already shown
+        brings its terminal forward too. What the card would say goes under that card, never in a popup."""
+        r = self.click(sid, toggle=False)
+        if r:
+            self.card_say(sid, r)
+
+    def click(self, sid, toggle=True):
         self.used = time.time()
         self.unpin(sid)
         s = self.find(sid)
@@ -10173,14 +10185,17 @@ class Panel:
             # a second click on the card puts away the window its first click raised (put_away()); a window that
             # came forward any other way (the tray, the taskbar) is raised by this click, never minimised by it
             hwnd = self.window_for(s)
-            if put_away(self.raised, sid, hwnd, lambda: self.shown_in_front(s, hwnd)):
+            if toggle and put_away(self.raised, sid, hwnd, lambda: self.shown_in_front(s, hwnd)):
                 self.raised = None
                 user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
                 return None
             if not focus_session(s, self.other_names(s)):
                 return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))
             hwnd = hwnd or self.window_for(s)
-            self.raised = (sid, hwnd) if hwnd else None
+            if toggle:
+                self.raised = (sid, hwnd) if hwnd else None
+            elif self.raised and self.raised[0] != sid:
+                self.raised = None  # a tab brought another window forward
             self.lift(hwnd)  # the window was just put on top: the panel goes right under it
             return None
         return ok("Double-click to open it.")

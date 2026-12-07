@@ -3914,6 +3914,18 @@ $("head").addEventListener("pointerup", e => {
 });
 $("head").addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
 
+// A press on a tab brings that session's terminal forward, so while the pointer is on one this window takes no
+// activation from a click (as the panel on an open session's card): activated, Windows would raise it over that
+// terminal at the press and the click would put it back under a moment later, a flicker.
+let quietNow = false;
+function quietSet(on) {
+  if (on === quietNow || !window.pywebview) return;
+  quietNow = on;
+  api().quiet(on);
+}
+addEventListener("pointerover", e => quietSet(!!(e.target.closest && e.target.closest("#tabs .tab"))));
+document.documentElement.addEventListener("pointerleave", () => quietSet(false));
+
 // The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes the
 // window alone until the button is let go (the strip is never sized or moved by it); the cursor stays the resize cursor meanwhile. Nothing else hears the press (no area drag, no head drag, no tooltip,
 // the keyboard stays put). A double click forgets that size: the width goes back to its default, the height follows

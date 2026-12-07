@@ -163,6 +163,65 @@ class CardClick(unittest.TestCase):
         self.assertEqual(h.u.ex[PANEL], 0x80)
 
 
+class TabClick(unittest.TestCase):
+    """A Reply window tab runs the card's click (ReplyApi.tab -> Panel.tab_click -> Panel.click)."""
+
+    def host(self, z=(REPLY, STRIP, PANEL, TERM, OTHER), fg=OTHER):
+        h = Host(z=z, fg=fg)
+        extra = take(set(), {"tab_click"})
+        h.p.said = []
+        h.p.card_say = lambda sid, r: h.p.said.append((sid, r))
+        h.tab = lambda sid="a": extra["tab_click"](h.p, sid)
+        return h
+
+    def test_tab_calls_the_cards_focus_and_leaves_the_same_order(self):
+        h, seen = self.host(), []
+        focus = h.ns["focus_session"]
+        h.ns["focus_session"] = lambda s, others=(): seen.append(s["id"]) or focus(s, others)
+        h.tab()
+        self.assertEqual(seen, ["a"])
+        self.assertEqual(h.u.z[:4], [TERM, REPLY, STRIP, PANEL])
+        self.assertEqual([c for c in h.u.calls if c[0] in ("ShowWindow", "SetWindowRgn", "SetWindowPos")
+                          and c[1] in BAND], [])
+        self.assertEqual(h.p.said, [])
+
+    def test_the_shown_tab_again_never_minimises(self):
+        h = self.host()
+        h.p.click("a")
+        h.tab()
+        h.tab()
+        self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
+        self.assertEqual(h.u.z[0], TERM)
+
+    def test_a_tab_is_not_the_cards_first_click(self):
+        h = self.host()
+        h.tab()
+        h.p.click("a")  # raises it, as a first click does
+        self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
+
+    def test_no_terminal_window_says_the_cards_line_and_touches_nothing(self):
+        h = self.host()
+        h.p.window_for = lambda s: None
+        h.ns.update(focus_session=lambda s, others=(): False, find_window=lambda pid: (None, "gone"),
+                    not_found=lambda why: "Window not found: %s" % why)
+        h.tab()
+        self.assertEqual(h.p.said, [("a", {"t": "Window not found: gone", "err": True})])
+        self.assertEqual(h.u.calls, [])
+        h.tab("no-such-session")
+        self.assertEqual(len(h.p.said), 1)
+
+    def test_the_reply_window_takes_no_activation_on_a_tab(self):
+        h = self.host()
+        h.u.ex[REPLY] = 0x80
+        h.p.quiet(True, REPLY)
+        self.assertEqual((h.u.ex[REPLY], h.u.ex[PANEL]), (0x08000080, 0x80))
+        h.p.quiet(False, REPLY)
+        self.assertEqual(h.u.ex[REPLY], 0x80)
+        with open(os.path.join(ROOT, "agent-reply.html"), encoding="utf-8") as f:
+            self.assertIn('closest("#tabs .tab")', f.read())
+        self.assertIn("self._p.tab_click(str(sid))", SRC)
+
+
 PAGE = r"""
 console.log(JSON.stringify({
   open: quietFor({status: "idle", here: true}),
