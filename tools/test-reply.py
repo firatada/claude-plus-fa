@@ -4925,8 +4925,8 @@ class KeptViewPage(unittest.TestCase):
 
 
 # The turn still runs (the state says live; asked 2026-12-07): the replies on Latest are text so far. No box opens on a
-# click, no area, no quick answers, Pin and Send to Session say why when pressed; a note with a ring sits in the head's
-# line; a draft kept stays; when the turn ends the same replies (same ids) work as ever.
+# click, no area, no quick answers, Pin and Send to Session say why when pressed; "Still working…" and a ring sit left of
+# the first reply's Pin, out of the flow; a draft kept stays; when the turn ends the same replies (same ids) work as ever.
 LIVE_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -4935,7 +4935,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   T_API.send = () => { T.sent++; return Promise.resolve(null); };
   const reps = [{id: "m1", when: "10:30", text: "Let me look.\n\nSecond paragraph."}, {id: "m2", when: "10:31", text: "Which one?"}];
   const head = live => reply.head({tabs: [{sid: "s1", name: "gameclub", dot: live ? "work" : "open", when: "10:31", on: true, full: "gameclub"}],
-    meta: {name: "gameclub", where: "C:\\x", line: live ? "working on your prompt of 10:29" : "last reply 10:31", live}, open: true, hist: false});
+    meta: {name: "gameclub", where: "C:\\x", line: live ? "working on your prompt of 10:29" : "last reply 10:31"}, open: true, hist: false});
   const state = (live, extra) => Object.assign({sid: "s1", name: "gameclub", replies: reps, live, answers: {}, selections: [],
     note: "", pins: [], quick: [{text: "Agreed."}], history: {rows: [], more: false}, older: null}, extra || {});
   const $$ = q => [...document.querySelectorAll(q)];
@@ -4945,8 +4945,13 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(80);
   const hh0 = document.getElementById("head").offsetHeight;
   o.liveBody = document.body.classList.contains("live");
-  o.note = document.getElementById("meta").textContent.includes("Still working, answers open when it finishes");
-  o.ring = document.querySelectorAll("#meta .spin").length;
+  const box = q => document.querySelector(q).getBoundingClientRect();
+  const w = document.getElementById("working"), a = box("#working"), pin = box("#replies .rtop .rpin"), ring = box("#working .spin");
+  o.note = w.hidden ? "" : w.textContent;
+  o.ring = document.querySelectorAll(".spin").length;
+  o.place = [pin.left - ring.right, (a.top + a.bottom - pin.top - pin.bottom) / 2, ring.left > box("#working .wt").right];
+  const rows = () => [box("#replies .rtop"), box("#replies .rtop .rpin"), box("#replies .para")].map(r => [r.left, r.top, r.height]);
+  const liveRows = rows();
   o.draft = $$("#replies .ans").map(t => t.value);
   $$("#replies .para")[1].click();
   await later(30);
@@ -4969,8 +4974,9 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   reply.show(state(false, {answers: {"m1#0": {text: "An earlier draft", passage: "Let me look."}}}));
   await later(80);
   o.endBody = document.body.classList.contains("live");
-  o.endNote = document.getElementById("meta").textContent.includes("Still working");
-  o.endRing = document.querySelectorAll("#meta .spin").length;
+  o.endNote = !document.getElementById("working").hidden || document.getElementById("meta").textContent.includes("Still working");
+  o.endRing = [...document.querySelectorAll(".spin")].filter(s => s.offsetParent).length;
+  o.still = JSON.stringify(rows()) === JSON.stringify(liveRows);
   o.endDraft = $$("#replies .ans").map(t => t.value);
   o.endIds = $$("#replies .reply").map(r => r.dataset.id);
   o.endPinAria = $$("#replies .rpin")[0].getAttribute("aria-disabled");
@@ -5015,9 +5021,13 @@ class LivePage(unittest.TestCase):
         self.assertEqual(o["say"], "Still working, answers open when it finishes")  # a press says why
         self.assertEqual(o["quickShown"], 0)
 
-    def test_a_note_and_a_ring_in_the_head_and_a_draft_kept(self):
-        self.assertTrue(self.o["note"])
+    def test_one_note_and_one_ring_left_of_the_pin_and_a_draft_kept(self):
+        self.assertEqual(self.o["note"], "Still working…")
         self.assertEqual(self.o["ring"], 1)
+        gap, level, after = self.o["place"]
+        self.assertEqual((round(gap), after), (6, True))
+        self.assertLessEqual(abs(level), 1)
+        self.assertTrue(self.o["still"])  # nothing moved when they went
         self.assertEqual(self.o["draft"], ["An earlier draft"])
 
     def test_when_the_turn_ends_the_same_replies_work_as_ever(self):
@@ -5690,10 +5700,10 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
     const nm = t.querySelector(".nm"), r = t.getBoundingClientRect();
     return {name: nm.textContent, cut: nm.classList.contains("cut") || nm.scrollWidth > nm.clientWidth,
       size: parseFloat(getComputedStyle(nm).fontSize), h: r.height, top: Math.round(r.top), text: t.textContent,
-      down: nm.getBoundingClientRect().top - r.top,
+      down: (nm.getBoundingClientRect().top + nm.getBoundingClientRect().bottom - r.top - r.bottom) / 2,
       off: Math.max(...lines(nm).map(l => Math.abs((l.left - r.left) - (r.right - l.right)))),
       hit: [...t.querySelectorAll(".dot")].some(d => { const a = d.getBoundingClientRect();
-        return lines(nm).some(l => l.left < a.right && l.right > a.left && nm.getBoundingClientRect().top < a.bottom - .5); }),
+        return lines(nm).some(l => l.left < a.right && l.right > a.left && nm.getBoundingClientRect().top + 3 < a.bottom - .5); }),
       box: [r.left, r.top, r.width, r.height, ...["left", "top", "width"].map(k => nm.getBoundingClientRect()[k])],
       dots: [...t.querySelectorAll(".dot")].map(d => d.className)};
   });
@@ -5734,14 +5744,16 @@ class Tabs(unittest.TestCase):
         self.assertEqual({t["h"] for t in self.o["nine"] + self.o["eleven"]}, {self.o["fold"]})
         self.assertEqual(self.o["fold"], 42)
 
-    def test_names_are_centred_across_start_at_one_height_and_clear_the_dot(self):
+    def test_names_are_centred_across_and_down_by_their_ink_and_clear_the_dot(self):
         tabs = self.o["nine"] + self.o["eleven"]
-        self.assertEqual({t["down"] for t in tabs}, {10})  # one line or two: the first starts at the same height
+        # the line boxes sit a little above the middle, by what the font leaves over a capital (tab-gaps-trial.py
+        # measures the ink itself in the real window)
+        self.assertFalse([(t["name"], t["down"]) for t in tabs if not -2.5 <= t["down"] <= 0.5])
         self.assertLessEqual(max(t["off"] for t in tabs if not t["cut"]), 1.5)
         self.assertFalse([t["name"] for t in tabs if t["hit"]])
 
-    def test_only_asking_and_working_tabs_have_a_dot_and_it_moves_nothing(self):
-        self.assertEqual([t["dots"] for t in self.o["nine"]][:4], [[], ["dot work"], ["dot ask"], []])
+    def test_only_an_asking_tab_has_a_dot_and_it_moves_nothing(self):
+        self.assertEqual([t["dots"] for t in self.o["nine"]][:4], [[], [], ["dot ask"], []])
         self.assertFalse([t for t in self.o["quiet"] if t["dots"]])
         self.assertEqual([t["box"] for t in self.o["nine"]], [t["box"] for t in self.o["quiet"]])
 

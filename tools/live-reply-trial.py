@@ -14,7 +14,7 @@ spec.loader.exec_module(rt)
 ist = rt.ist
 STATE = """JSON.stringify({live: document.body.classList.contains("live"),
   meta: document.getElementById("meta").textContent,
-  ring: document.querySelectorAll("#meta .spin").length,
+  ring: document.querySelectorAll("#working:not([hidden]) .spin").length,
   replies: [...document.querySelectorAll("#replies .reply")].map(r => [r.dataset.id, r.textContent.slice(0, 50)]),
   rows: document.querySelectorAll("#hrows .hx").length,
   pinOff: [...document.querySelectorAll("#replies .rpin")].map(b => b.getAttribute("aria-disabled"))})"""

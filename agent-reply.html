@@ -5,8 +5,8 @@
 <title>Field Agents Reply</title>
 <!-- The reply window (the maintainer, 2026-11-23): a window of its own at the screen's left edge, its top on the
      screenshot strip's, rounded and edged by its halo as the strip and the panel are, so it reads as its own surface. Its head holds a
-     tab per open session (its whole name, fitted on one or two lines, with the panel's state dot on its top right corner
-     while it asks or works; the one shown outlined; equal columns, wrapping into more rows), a
+     tab per open session (its whole name, fitted on one or two lines, with a red dot on its top right corner
+     while it asks; the one shown outlined; equal columns, wrapping into more rows), a
      button that folds the window to its head or opens it again, and right under the tabs a line naming the session
      shown, its folder (a link: a click opens it in File Explorer) and the times of its last reply and of the prompt
      it answers (agent-panel.pyw sends it with reply.head()). A tab press released in place shows that session; a
@@ -184,19 +184,20 @@ body.folded .grip:not([data-edge="r"]):not([data-edge="l"]) { display: none; }
 body.sizing, body.sizing * { cursor: var(--sizing) !important; }
 body.sizing { user-select: none; }
 /* the tabs: a grid of equal columns (tabFit()), more rows when they do not fit in one; a tab holds the session's name
-   whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred across and top aligned, so every first line starts at one height; a session asking or working also has
-   its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold button
-   share --tabh */
+   whole on one or two lines (nameFit() sets its size, 12 px down to 10), centred across and down: what is centred down is
+   the ink, cap top of the first line to the foot of the last (nameCentre()), not the line boxes; a session asking also
+   has its dot on the tab's top right corner, out of the flow, so it moves and resizes nothing; every tab and the fold
+   button share --tabh */
 .tabrow { display: flex; gap: 6px; align-items: flex-start; min-width: 0; --tabh: 42px; }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
-  position: relative; min-width: 0; min-height: var(--tabh); padding: 9px 6px 0; display: grid; align-content: start;
+  position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
   border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--text);
   text-align: center; transition: transform .16s ease-out;
 }
 .tab:hover { background: var(--hover-bg); }
 .tab:active, #fold:active, #close:active { transform: scale(.97); }
-.tab .nm { min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
+.tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
 .tab .nm.two { white-space: normal; overflow-wrap: normal; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
@@ -204,7 +205,6 @@ body.sizing { user-select: none; }
   -webkit-line-clamp: 2; }
 .tab .dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ask { background: var(--red); }
-.dot.work { border: 1.5px solid var(--green); border-right-color: transparent; animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
 #fold, #close { flex: none; width: 34px; min-height: var(--tabh); border: 0; border-radius: var(--r-ctl); background: none;
   color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out; }
@@ -335,8 +335,16 @@ a.lnk code { color: var(--blue); }
 .lnote { margin-left: 6px; font-size: 12px; color: #92400e; }  /* a link that could not open: "File not found: <path>" */
 .para.li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
 .para.li > .n { color: var(--muted); font-variant-numeric: tabular-nums; }
-/* a live reply (the turn runs): nothing opens, pins or sends; Copy stays */
-.livenote { display: inline-flex; align-items: center; gap: 6px; vertical-align: top; }
+/* a live reply (the turn runs): nothing opens, pins or sends; Copy stays. #working says so at the page's top right,
+   on the first reply's top line, just left of its Pin (whose width is fixed for that): out of the flow, so nothing moves
+   when it comes or goes; its words breathe (not under reduced motion, as everything below) */
+.rtop .rpin { width: 34px; padding: 0; }
+#working { position: absolute; top: 10px; right: 62px; height: 20px; display: flex; align-items: center; gap: 6px;
+  pointer-events: none; color: var(--green); font: 600 11px/16px "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
+#working[hidden] { display: none; }
+#working .wt { animation: breathe 2s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .5; } }
+body.live #empty { padding-right: 130px; }
 body.live #replies .rpin, body.live #replies .rsend, body.live #replies .apin, body.live #send, body.live #whole { opacity: .45; cursor: default; }
 body.live #whole { pointer-events: none; }  /* the buttons stay pressable: a press says why (design.md: a blocked action points at what blocks it) */
 body.live .quick { visibility: hidden; }  /* its room stays: nothing moves when the turn ends */
@@ -578,7 +586,7 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 <div id="head"><div class="tabrow"><div class="tabs" id="tabs"></div><button type="button" id="fold" tabindex="-1"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg></button><button type="button" id="close" tabindex="-1" aria-label="Close the Reply window" data-tip="Close the Reply window"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div><div class="chips" id="chips"></div><div class="meta" id="meta"></div></div>
 <div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
-<div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
+<div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="working" role="status" hidden><span class="wt">Still working…</span><span class="spin" aria-hidden="true"></span></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
 <div id="miss" hidden></div>
 <div id="foot"><div class="fline"><span id="count"></span><span id="say" role="status"></span></div>
   <div class="frow"><div class="ansrow whole" id="whole" hidden></div>
@@ -3669,6 +3677,7 @@ function liveOn() { return !!S && !!S.live && !view && !xview; }
 function liveSync() {
   const was = document.body.classList.contains("live"), on = liveOn();
   document.body.classList.toggle("live", on);
+  $("working").hidden = !on;
   for (const b of document.querySelectorAll("#replies .rpin, #replies .rsend, #replies .apin, #send")) {
     if (on) b.setAttribute("aria-disabled", "true"); else if (!sendRunning()) b.removeAttribute("aria-disabled");
   }
@@ -3825,17 +3834,14 @@ window.reply = {
   updating(on) { noTakes = !!on; },
 };
 function drawHead(h) {
-  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" || t.dot === "work" ? `<span class="dot ${t.dot}" aria-hidden="true"></span>` : ""}</button>`).join("");
+  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
   tabFit();
   const f = $("fold");
   f.classList.toggle("shut", !h.open);
   f.dataset.tip = h.open ? "Folds the reply window to its tabs" : "Opens the reply window";
   f.setAttribute("aria-label", h.open ? "Fold the reply window" : "Open the reply window");
   // the folder is a link: a click opens it in File Explorer (as a folder link in a reply opens); the name stays text
-  // the turn runs: the line's place holds the ring and the note instead (the row stays, nothing moves; waiting.md: a wait
-  // beside content in use gets the fixed line alone)
-  const line = h.meta && h.meta.live ? ` · <span class="livenote" role="status"><span class="spin" aria-hidden="true"></span>Still working, answers open when it finishes</span>`
-    : h.meta && h.meta.line ? " · " + esc(h.meta.line) : "";
+  const line = h.meta && h.meta.line ? " · " + esc(h.meta.line) : "";
   $("meta").innerHTML = h.meta ? `<b>${esc(h.meta.name)}</b> · <a class="lnk" data-url="${esc(h.meta.where)}" data-tip="Opens this folder in File Explorer">${esc(h.meta.where)}</a>${line}` : "";
   document.body.classList.toggle("folded", !h.open);
   if (h.open) document.querySelectorAll("#replies .ansrow, #whole.made").forEach(r => { quickFit(r); grow(r.firstChild); });  // boxes drawn while folded had no width
@@ -3864,9 +3870,51 @@ function nameFit(nm) {
   for (const [way, lines, px] of tries) {
     nm.className = "nm " + way;
     nm.style.fontSize = px + "px";
-    if (nm.scrollWidth <= nm.clientWidth && nm.scrollHeight <= lines * NAME_LINE + 1) return;
+    if (nm.scrollWidth <= nm.clientWidth && nm.scrollHeight <= lines * NAME_LINE + 1) return nameCentre(nm, px);
   }
   nm.className = "nm cut";
+  nameCentre(nm, NAME_SIZES[NAME_SIZES.length - 1]);
+}
+// The line boxes are centred by the tab; the ink is not, since the font leaves more above a capital than under the
+// baseline. The name is moved so that the gap over a capital of the first line equals the gap under the last line's
+// foot: its baseline, or its descenders when it has any (g, y, _ ...).
+const inkPen = document.createElement("canvas").getContext("2d"), baseAt = {};
+function baseline(px) {  // from a line box's top, as this engine places it
+  if (!(px in baseAt)) {
+    const d = document.createElement("div"), mark = document.createElement("span");
+    d.style.cssText = `position:absolute;visibility:hidden;font:600 ${px}px/${NAME_LINE}px "Segoe UI",system-ui,sans-serif`;
+    mark.style.display = "inline-block";
+    d.append("H", mark);
+    document.body.append(d);
+    baseAt[px] = mark.getBoundingClientRect().bottom - d.getBoundingClientRect().top;
+    d.remove();
+  }
+  return baseAt[px];
+}
+function inkLines(nm) {  // the lines drawn (two at most): the last one's index, the first one's text and the last one's
+  const g = document.createRange(), walk = document.createTreeWalker(nm, NodeFilter.SHOW_TEXT), top = nm.getBoundingClientRect().top;
+  let first = "", text = "", at = 0;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) for (let i = 0; i < n.length; i++) {
+    g.setStart(n, i);
+    g.setEnd(n, i + 1);
+    const r = g.getBoundingClientRect(), line = Math.min(1, Math.max(0, Math.floor((r.top + r.height / 2 - top) / NAME_LINE)));
+    if (!r.width) continue;
+    if (line > at) { at = line; text = ""; }
+    if (line === at) text += n.data[i];
+    if (!line) first += n.data[i];
+  }
+  return {at, first, text};
+}
+function nameCentre(nm, px) {  // in screen pixels, which the text snaps to
+  nm.style.top = "0";
+  const d = devicePixelRatio, tab = nm.parentElement, drawn = inkLines(nm);
+  inkPen.font = `600 ${px * d}px "Segoe UI", system-ui, sans-serif`;
+  // the ink's top: a capital's, or what stands higher in the first line (an i's dot, an ascender); its foot likewise
+  const cap = Math.max(...["H", drawn.first].map(t => inkPen.measureText(t).actualBoundingBoxAscent));
+  const foot = Math.max(0, inkPen.measureText(drawn.text).actualBoundingBoxDescent);
+  const want = Math.round((tab.offsetHeight * d - drawn.at * NAME_LINE * d + cap - foot) / 2);  // the first baseline, from the tab's top
+  const is = (nm.getBoundingClientRect().top - tab.getBoundingClientRect().top + baseline(px)) * d;
+  nm.style.top = (want - is) / d + "px";
 }
 new ResizeObserver(() => { tabFit(); size(); }).observe($("tabs"));
 new ResizeObserver(size).observe($("head"));  // pins or a wrapped tab row change the head's height
