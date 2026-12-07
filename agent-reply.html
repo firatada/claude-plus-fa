@@ -107,13 +107,16 @@ button { cursor: pointer; }
 /* the head: the tabs, the fold button at their right, and right under them the line saying where the session shown is
    and what it last did; on the History list's grey (--bg); the
    head, the replies, the bottom bar and its text share one left edge (--edge) */
-#head { flex: none; padding: 8px 8px 8px var(--edge); border-bottom: 1px solid var(--line); background: var(--bg); user-select: none;
+#head { flex: none; padding: 8px 8px 8px var(--edge); border-bottom: 1px solid transparent; background: var(--bg); user-select: none;
   cursor: default; }
 body.folded #head { border-bottom: 0; }
 body.folded #mid { display: none; }
 /* under the head: the history list at the left, the replies, the missing line and the bottom bar beside it */
 #mid { flex: 1 1 auto; min-height: 0; display: flex; }
-#main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+/* the hairline under the head runs over the replies alone, none over the History list: #main draws it in the head's
+   transparent bottom border, so nothing moves */
+#main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; margin-top: -1px;
+  border-top: 1px solid var(--line); }
 /* the history list (asked 2026-12-06): a session's exchanges, newest first, the first one Latest; a row shows when
    its prompt was typed and the prompt's first words; a click shows that exchange's replies on the right. Its rows'
    text stands on the head's left edge (--edge). Its button folds it to a thin strip and back (kept as
@@ -209,8 +212,9 @@ body.sizing { user-select: none; }
   text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: the selected edge on its top and sides, the head's own grey */
-.tab.on { border-color: var(--sel-line); background: var(--bg); }
+/* the one shown: the others' own --line edge, the head's grey, and a very soft lift on its top and sides alone
+   (clipped at its foot, so nothing is drawn under it or over the base line's joints) */
+.tab.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); clip-path: inset(-4px -4px 0 -4px); }
 /* pressed, a tab's name gives way, not the tab: its sides stay on their feet */
 .tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;

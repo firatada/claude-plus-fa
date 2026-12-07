@@ -4307,7 +4307,10 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   };
   const o = {link: [a().textContent, a().dataset.url, a().dataset.tip, getComputedStyle(a()).color,
     getComputedStyle(a()).textDecorationLine, getComputedStyle(a()).cursor], meta: document.getElementById("meta").textContent,
-    grounds: ["#head", "#hist", ".tab.on", ".tab:not(.on)"].map(q => getComputedStyle(document.querySelector(q)).backgroundColor)};
+    grounds: ["#head", "#hist", ".tab.on", ".tab:not(.on)"].map(q => getComputedStyle(document.querySelector(q)).backgroundColor),
+    rules: [getComputedStyle(document.getElementById("head")).borderBottomColor, getComputedStyle(document.getElementById("main")).borderTopColor,
+      document.getElementById("main").getBoundingClientRect().top - document.getElementById("head").getBoundingClientRect().bottom,
+      document.getElementById("hist").getBoundingClientRect().top - document.getElementById("head").getBoundingClientRect().bottom]};
   reply.head({...head(""), meta: {where: "", line: "working on your prompt of 10:00"}});
   o.bare = document.getElementById("meta").textContent;
   reply.head(head("C:\\Users\\x\\game club"));
@@ -5682,6 +5685,8 @@ class HeadLink(unittest.TestCase):
         self.assertEqual(self.o["bare"], "working on your prompt of 10:00")  # no folder: the line alone
         # the head on the History list's grey, the shown tab with it, the others white
         self.assertEqual(self.o["grounds"], ["rgb(249, 249, 249)"] * 3 + ["rgb(255, 255, 255)"])
+        # no line over the History list; the replies' own line lies in the head's transparent border, nothing moved
+        self.assertEqual(self.o["rules"], ["rgba(0, 0, 0, 0)", "rgb(232, 232, 232)", -1, 0])
 
     def test_a_click_opens_it_once_and_changes_nothing_else(self):
         self.assertEqual(self.o["opened"], ["C:\\Users\\x\\game club"])
