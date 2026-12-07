@@ -4476,9 +4476,11 @@ class HomeMark(Shade):
 # ---------- rounded corners and the soft shadow of the panel, the strip and the Reply window ----------
 # Windows 10 has no rounded-corner preference for a window (DWMWA_WINDOW_CORNER_PREFERENCE is Windows 11's), DWM
 # draws its frame's shadow and border round the whole rectangle whatever the region, and WebView2 draws no
-# see-through pixels. So each window is cut to its shape by a region (whole pixels: a pixel more than half inside
-# the rounded shape stays), its DWM frame is off, and a Halo window of its own draws the rest outside that shape:
-# the shadow, a 1 px hairline, and the corner pixels the region left out at the share of them the shape covers.
+# see-through pixels. So each window is cut to its shape by a region, its DWM frame is off, and a Halo window of its
+# own draws the rest outside that shape: the shadow, a 1 px hairline, and the anti-aliased edge. A region has whole
+# pixels only (hard, jagged edges), so under a halo it keeps just the pixels wholly inside the rounded shape and the
+# halo draws every partly covered one at its share. The alert and the preview have no halo: their region keeps a
+# pixel at least half inside.
 
 _corners = {}
 
@@ -4508,17 +4510,17 @@ def corner_radius(w, h, s):
     return max(0, min(int(round(HALO_RADIUS * s)), w // 2, h // 2))
 
 
-def round_insets(r):
+def round_insets(r, keep=128):
     """For each of a corner's r rows from the window's edge: how many pixels at its side the region leaves out (the
-    pixels less than half inside the rounded shape)."""
-    return [sum(1 for v in row if v < 128) for row in corner_cover(r)]
+    pixels covered less than keep of 255: 128 half inside, 255 not wholly inside)."""
+    return [sum(1 for v in row if v < keep) for row in corner_cover(r)]
 
 
-def round_region(w, h, r, corners):
+def round_region(w, h, r, corners, keep=128):
     """A w x h window's region with the given corners (top-left, top-right, bottom-right, bottom-left) rounded to
-    radius r, built row by row from round_insets() so it matches the halo pixel for pixel. The caller hands it to
-    SetWindowRgn, which owns it from then on."""
-    ins = round_insets(r) if r else []
+    radius r, built row by row from round_insets() so it matches the halo pixel for pixel (keep=255 under a halo).
+    The caller hands it to SetWindowRgn, which owns it from then on."""
+    ins = round_insets(r, keep) if r else []
     top = r if corners[0] or corners[1] else 0
     bottom = r if corners[2] or corners[3] else 0
     rgn = gdi32.CreateRectRgn(0, top, w, h - bottom)
@@ -4539,7 +4541,7 @@ def halo_margin(s):
 def halo_paint(w, h, s, corners, rgb, holes=()):
     """The halo of a w x h window at scale s: (m, width, height, premultiplied BGRA bytes, top-down), the window
     standing m pixels in from its top left. Black shadow HALO_BLUR wide, HALO_Y lower, HALO_PEAK strong; a hairline
-    HALO_EDGE strong round the shape; the corner pixels the region leaves out in the page's colour rgb at the share
+    HALO_EDGE strong round the shape; the corner pixels the region leaves out (the partly covered ones included) in the page's colour rgb at the share
     the shape covers them; clear inside the region and over holes ((x, y, w, h) relative to the window: the other
     two windows, which a shadow must never darken). Pillow does the pixel work."""
     from PIL import Image, ImageChops, ImageFilter
@@ -4566,9 +4568,10 @@ def halo_paint(w, h, s, corners, rgb, holes=()):
     shadow = shadow.filter(ImageFilter.GaussianBlur(HALO_BLUR / 2 * s))
     ring = ImageChops.subtract(shape(m - t, m - t, w + 2 * t, h + 2 * t, r + t if r else 0), cover)
     ring = ring.point(lambda v: int(round(v * HALO_EDGE)))
-    edge = cover.point(lambda v: v if v < 128 else 0)  # the corner pixels outside the region
-    alpha = ImageChops.screen(edge, ImageChops.screen(shadow, ring))  # edge over hairline over shadow
-    alpha.paste(0, mask=cover.point(lambda v: 255 if v >= 128 else 0))  # the window itself shows there
+    edge = cover.point(lambda v: v if v < 255 else 0)  # the corner pixels outside the region: its anti-aliased edge
+    # in one pixel the window's share and the hairline's lie side by side (they add up), both over the shadow
+    alpha = ImageChops.screen(ImageChops.add(edge, ring), shadow)
+    alpha.paste(0, mask=cover.point(lambda v: 255 if v == 255 else 0))  # the window itself shows there
     bands = [edge.point(lambda v, c=c: int(round(v * c / 255))) for c in (rgb[2], rgb[1], rgb[0])]
     for hx, hy, hw, hh in holes:
         box = (max(hx + m, 0), max(hy + m, 0), min(hx + m + hw, W), min(hy + m + hh, H))
@@ -6641,7 +6644,7 @@ class Panel:
             if (key == "panel" and self.shape != "right") or self.shaped.get(hwnd) == (w, h, r):
                 return
             self.shaped[hwnd] = (w, h, r)
-            user32.SetWindowRgn(hwnd, round_region(w, h, r, HALO_CORNERS[key]), True)  # the system owns it now
+            user32.SetWindowRgn(hwnd, round_region(w, h, r, HALO_CORNERS[key], 255), True)  # the system owns it
 
     def watch_halos(self):
         """Its own thread: every HALO_EVERY, the panel (on the right), the strip and the Reply window are looked up

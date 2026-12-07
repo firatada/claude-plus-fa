@@ -1562,3 +1562,8 @@ The maintainer: every Field Agents window must look exactly as on this PC (1920 
 - Asked: no line left of the first tab when it is shown (the line began at the content's left edge, where that tab stands); soft joints instead of right angles.
 - Done: the line from the window's edge; lines and quarter-circle feet in one SVG in screen pixels (a CSS radial-gradient was not tried: hard stops are not antialiased). Seen in the hidden test instance at 100, 125 and 150 %: first, middle, last, two rows.
 - The feet are `--line` as asked, so the shown tab's blue sides turn grey 6 px above the line.
+
+## 2026-12-07 The strip's jagged corners and its low × (maintainer's screenshot)
+- Hidden instance (`tools/halo-trial.py`, 100, 125, 150 %), zoomed: cards, buttons and × (CSS in WebView2) were already anti-aliased; the window's outer corners were stepped. Cause: the region kept every pixel at least half inside as fully opaque, and the Halo erased its own edge and hairline there (the Reply window and panel had the same).
+- Fix, same technique: under a Halo the region keeps only wholly covered pixels, the Halo draws the partly covered ones (top row at 100 % over dark: 85, 155, 198, 240, 255 where it was 85, 255). Alert and preview unchanged (no Halo).
+- ×: it was centred on the cards' Pin/Copy row (y 12), 8 px under the card's top; now both tops are at y 4 (measured on the strip's capture). Top edge chosen over centring: centred on that row it already was.

@@ -38,7 +38,7 @@
      maintainer, 2026-12-07: no empty band): its top row, the name on one line under it, the time small right under
      the name; agent-panel.pyw sends that height h, and every row takes it. The
      selections for the ":" reply are marked inside the reply window, not listed here.
-     Close (2026-12-02, the maintainer): an x in the strip's top-right corner, on the cards' top row, in a slim
+     Close (2026-12-02, the maintainer): an x in the strip's top-right corner, level with the cards' top edge, in a slim
      column of its own right of them (agent-panel.pyw SHOT_X), so it covers no card's Copy. It closes the strip
      alone; the panel's screenshot strip button opens it again.
      Sizing and moving (2026-12-06, the maintainer): grips on every edge and corner size the strip; rows it is too
@@ -124,9 +124,10 @@ body.moving, body.moving * { cursor: grabbing !important; }
 }
 .copy { margin-left: auto; }
 .copy:hover, .pin:hover, #close:hover { color: var(--blue); border-color: var(--blue); }
-/* the strip's close button: Pin's box, square, on the cards' top row in the corner */
+/* the strip's close button: Pin's box, square, in the corner, its top edge the first row of cards' top edge (4 =
+   SHOT_VPAD); over the top grips, so the whole box takes the click */
 #close {
-  position: absolute; top: 12px; right: 6px; width: 20px; height: 20px; padding: 0; display: grid;
+  z-index: 16; position: absolute; top: 4px; right: 6px; width: 20px; height: 20px; padding: 0; display: grid;
   place-items: center; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel);
   color: var(--muted); transition: transform .16s ease-out;
 }

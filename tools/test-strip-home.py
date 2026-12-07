@@ -686,7 +686,7 @@ class Pages(unittest.TestCase):
         self.assertNotIn("error", o)
         self.assertEqual(o["tip"], "Close the screenshot strip")
         self.assertEqual(o["label"], "Close the screenshot strip")
-        self.assertEqual(o["box"], [6, 12, 20, 20])  # in the corner, on the cards' top row, Pin's size
+        self.assertEqual(o["box"], [6, 4, 20, 20])  # in the corner, level with the cards' top edge, Pin's size
         self.assertEqual((o["afterDrag"], o["afterClick"]), (0, 1))
 
     def test_the_reply_windows_x_closes_it_on_a_click_not_after_a_drag(self):

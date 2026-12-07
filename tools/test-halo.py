@@ -105,6 +105,18 @@ class Region(unittest.TestCase):
                 self.assertEqual(got[y][w - n - 1:], [True] + [False] * n, (y, n))
         self.assertTrue(all(all(row) for row in got[r:h - r]))
 
+    def test_under_a_halo_only_whole_pixels_stay(self):
+        w, h, r = 60, 40, 14
+        rgn = self.ns["round_region"](w, h, r, (1, 1, 1, 1), 255)
+        cov = self.ns["corner_cover"](r)
+        try:
+            for j in range(r):
+                for i in range(r):
+                    self.assertEqual(bool(gdi32.PtInRegion(rgn, i, j)), cov[j][i] == 255, (i, j))
+        finally:
+            gdi32.DeleteObject(rgn)
+        self.assertIn("round_region(w, h, r, HALO_CORNERS[key], 255)", SRC)
+
     def test_the_panels_bottom_corners_stay_square(self):
         w, h, r = 60, 40, 14
         got = self.inside(w, h, r, self.ns["HALO_CORNERS"]["panel"])
@@ -128,7 +140,7 @@ class Paint(unittest.TestCase):
     def test_clear_inside_the_region(self):
         m, im = self.paint()
         a = im.split()[3]
-        ins = self.ns["round_insets"](14)
+        ins = self.ns["round_insets"](14, 255)
         self.assertEqual(a.crop((m, m + 14, m + 200, m + 120 - 14)).getextrema(), (0, 0))
         self.assertEqual(a.crop((m + ins[0], m, m + 200 - ins[0], m + 1)).getextrema(), (0, 0))
 
@@ -154,13 +166,14 @@ class Paint(unittest.TestCase):
     def test_the_cut_corner_pixels_in_the_pages_colour(self):
         rgb = (0xF4, 0xF6, 0xFB)
         m, im = self.paint(rgb=rgb)
-        cov, ins = self.ns["corner_cover"](14), self.ns["round_insets"](14)
-        j = 2
-        i = ins[j] - 1  # the last pixel the region leaves out on that row
-        self.assertTrue(0 < cov[j][i] < 128)
-        r, g, b, a = im.getpixel((m + i, m + j))
-        self.assertGreaterEqual(a, cov[j][i])
-        self.assertEqual((r, g, b), tuple(int(round(cov[j][i] * c / 255)) for c in rgb))
+        cov, ins = self.ns["corner_cover"](14), self.ns["round_insets"](14, 255)
+        partly = [(i, j) for j in range(14) for i in range(14) if 0 < cov[j][i] < 255]
+        self.assertTrue(any(cov[j][i] >= 128 for i, j in partly))  # more than half inside: the halo's too
+        for i, j in partly:  # every partly covered pixel is outside the region and drawn at its share
+            self.assertLess(i, ins[j])
+            r, g, b, a = im.getpixel((m + i, m + j))
+            self.assertGreaterEqual(a, cov[j][i])
+            self.assertEqual((r, g, b), tuple(int(round(cov[j][i] * c / 255)) for c in rgb))
 
     def test_square_corners_have_no_cut_pixels(self):
         m, im = self.paint(corners=(1, 1, 0, 0))
@@ -287,6 +300,8 @@ class Windows(unittest.TestCase):
         rule = re.search(r"\n#strip \{([^}]*)\}", page).group(1)
         self.assertNotIn("border", rule)
         self.assertIn("padding: 4px 30px 4px 6px", rule)  # SHOT_VPAD, SHOT_X, SHOT_PAD: the cards keep their place
+        close = re.search(r"\n#close \{([^}]*)\}", page).group(1)
+        self.assertIn("top: 4px", close)  # SHOT_VPAD: level with the first row of cards' top edge
 
 
 class AlertAndPreview(unittest.TestCase):
