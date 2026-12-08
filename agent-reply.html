@@ -501,6 +501,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #area[hidden], #areaNote[hidden] { display: none; }
 #areaNote { position: absolute; z-index: 6; pointer-events: none; padding: 0 6px; border-radius: 4px; background: var(--panel);
   color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap; animation: fade .16s ease-out; }
+#areaNote.err { color: var(--red-deep); }
 #replies .inarea, #replies .inarea:hover, #replies .copied, #replies .copied:hover { background-color: rgba(27, 77, 245, .09); }
 #replies .code.inarea, #replies .code.copied { border-color: var(--sel-line); }
 /* what a release copied keeps the drag's tint for AREA_TINT_MS, then .fading carries it back over AREA_FADE_MS
@@ -3257,14 +3258,18 @@ function say(t, err) {
   $("say").classList.remove("run");
   if (t && !err) sayJob = setTimeout(() => say(""), 5000);
 }
-function sayClear() { if ($("say").classList.contains("err")) say(""); }
+function sayClear() {
+  if ($("say").classList.contains("err")) say("");
+  if ($("areaNote").classList.contains("err")) areaCopied(null);
+}
 document.addEventListener("pointerdown", sayClear, true);
 const NO_REPLY = "There is no reply here yet.";
 const NO_ANSWER = "No reply has an answer yet. Nothing was sent.";
 $("copy").addEventListener("click", () => {
   const list = toCopy();
   if (!list.length) { say(NO_REPLY, true); return; }
-  api().copy(S.sid, list).then(ok => say(ok ? "Copied" : COPY_FAILED, !ok));
+  say("");  // an earlier "Copied" never stands for this press
+  api().copy(S.sid, list).catch(() => false).then(ok => say(ok ? "Copied" : COPY_FAILED, !ok));
 });
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
 // terminal took the answers with it); each press pastes the whole text again after what the prompt holds, in one paste
@@ -3483,9 +3488,9 @@ function areaCopy(text, list, els, key, blocks) {
   if (!text) return;
   areaTint(blocks);
   const c = key && S ? {sid: S.sid, key, seq: null} : null;
-  const r = Promise.resolve(api().copy_area(text, list, null)).then(seq => {
+  const r = Promise.resolve(api().copy_area(text, list, null)).catch(() => false).then(seq => {
     if (seq) areaCopied(els);
-    else { areaTint(null); say(COPY_FAILED, true); }
+    else { areaTint(null); areaCopied(els, true); say(COPY_FAILED, true); }
     if (c && typeof seq === "number") c.seq = seq;
   });
   if (c) { c.ready = r; clip = c; }
@@ -3495,10 +3500,13 @@ function areaCopy(text, list, els, key, blocks) {
 // copied again with its answer each time its own box changes: CLIP_MS after typing stops (as drafts are saved), at
 // once on a quick answer, Enter or leaving the box. Only while the clipboard still holds that copy: copy_area() is
 // handed seq and leaves the clipboard alone when anything else was copied since (null), and the area stops
-// following. Another box's typing never touches it. No "Copied" for these: the note belongs to the release.
+// following, saying at its frame that the answer is not copied (2026-12-08: a silent stop left an older screenshot
+// to be pasted as the answer). Another box's typing never touches it. No "Copied" for these: the note belongs to the
+// release.
 const CLIP_MS = 300;
 // a copy not written (the clipboard busy) or no longer there when read back (another program put its own over it)
-const COPY_FAILED = "Could not copy: another program is using the clipboard. Try again.";
+const COPY_FAILED = "Not copied. Try again.";
+const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Drag over it again.";
 let clip = null, clipJob = null;
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   const rid = String(key).slice(0, String(key).lastIndexOf("#"));
@@ -3516,10 +3524,12 @@ function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP
     clipJob = null;
     c.ready = c.ready.then(() => {  // one after another, each handed the number the one before left
       if (clip !== c || c.seq === null) return;
-      return Promise.resolve(api().copy_area(p.text, p.answers, c.seq)).then(seq => {
+      return Promise.resolve(api().copy_area(p.text, p.answers, c.seq)).catch(() => false).then(seq => {
         if (clip !== c) return;
-        if (typeof seq === "number") c.seq = seq;
-        else if (seq === null) clip = null;  // something else was copied since: leave it, and stop following
+        if (typeof seq === "number") { c.seq = seq; return; }
+        const row = [...$("replies").querySelectorAll(".ansrow")].find(x => x.dataset.for === key);
+        areaCopied(row ? [row] : [], true);  // said at the box it was typed in
+        if (seq === null) { clip = null; say(NOT_FOLLOWED, true); }  // something else was copied since: leave it
         else say(COPY_FAILED, true);
       });
     });
@@ -3529,11 +3539,13 @@ function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP
 // "Copied" for AREA_NOTE_MS, on the top border of the frame round els near its right corner, left of the frame's Pin
 // tab (as the frame is drawn: 4 px above the blocks, 10 px right of them), its white ground breaking the line; so it
 // covers no answer box and no Pin
-function areaCopied(els) {
+function areaCopied(els, failed) {
   const nt = $("areaNote");
   clearTimeout(acopied);
   acopied = null;
   nt.hidden = true;
+  nt.textContent = failed ? "Not copied" : "Copied";  // a failure stays until the next press (sayClear())
+  nt.classList.toggle("err", !!failed);
   els = (els || []).filter(el => el.isConnected);
   if (!els.length) return;
   const qs = els.map(el => el.getBoundingClientRect());
@@ -3544,7 +3556,7 @@ function areaCopied(els) {
   const tab = [...$("replies").querySelectorAll(".apin")].find(b => b.offsetWidth), pw = tab ? tab.offsetWidth : 0;  // left of the frame's Pin tab
   nt.style.left = Math.max(0, Math.min(right - 12 - pw - w, $("body").clientWidth - w)) + "px";
   nt.style.top = Math.max(0, top - h / 2) + "px";
-  acopied = setTimeout(() => areaCopied(null), AREA_NOTE_MS);
+  if (!failed) acopied = setTimeout(() => areaCopied(null), AREA_NOTE_MS);
 }
 // The rectangle let go over bs: the blocks it touches get one frame and one answer box under them, caret in it.
 // One paragraph alone opens that paragraph's own box. An answered area it touches is taken in (areaMerge()), its

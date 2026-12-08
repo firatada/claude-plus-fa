@@ -9,7 +9,7 @@
 # (copy_text(): the file's path and its OCR lines, read by a resident OCR worker); the preview's Copy as Image
 # (copy_image()) writes the picture with the paste mark, so the keeper never takes either for a screenshot.
 # Off: "screenshots": false in ~/.claude/claude-plus.local.json.
-import base64, collections, ctypes, ctypes.wintypes as wt, datetime, io, json, os, queue, re, shutil, struct, \
+import base64, collections, ctypes, ctypes.wintypes as wt, datetime, importlib.util, io, json, os, queue, re, shutil, struct, \
     threading, time, unicodedata
 from PIL import Image, ImageChops, ImageGrab
 
@@ -573,17 +573,22 @@ user32.SetClipboardData.argtypes = [wt.UINT, ctypes.c_void_p]
 user32.SetClipboardData.restype = ctypes.c_void_p
 
 
+VERIFY_AFTER = 0.15  # seconds a picture copy is left before it is checked
+
+
 def set_clipboard(items):
-    """The clipboard emptied and set to items [(format, bytes)], in that order; False when it stays busy or a
-    format is refused."""
+    """The clipboard emptied and set to items [(format, bytes)], in that order, then checked: True only while it
+    offers every one of them and no text; False when it stays busy, a format is refused or the check fails."""
     for _ in range(10):  # another program may hold the clipboard open for a moment
         if user32.OpenClipboard(None):
             break
         time.sleep(0.05)
     else:
         return False
+    written = []
     try:
-        user32.EmptyClipboard()
+        if not user32.EmptyClipboard():
+            return False
         for fmt, data in items:
             if isinstance(fmt, str):
                 fmt = user32.RegisterClipboardFormatW(fmt)
@@ -595,14 +600,27 @@ def set_clipboard(items):
             if not user32.SetClipboardData(fmt, h):  # once set, the clipboard owns the memory
                 kernel32.GlobalFree(h)
                 return False
-        return True
+            written.append(fmt)
     finally:
         user32.CloseClipboard()
+    time.sleep(VERIFY_AFTER)  # another program putting its own over it shows by then
+    return all(user32.IsClipboardFormatAvailable(f) for f in written) and not user32.IsClipboardFormatAvailable(13)
 
 
 def set_clipboard_text(text):
-    """Text alone on the clipboard (CF_UNICODETEXT): no image format, so is_screenshot() refuses it."""
-    return set_clipboard([(13, text.encode("utf-16-le") + b"\0\0")])
+    """Text alone on the clipboard, through the one writer of every text Copy (agent-reply.py beside this file, loaded
+    at the first Copy): True only once it is read back."""
+    global _writer
+    if _writer is None:
+        spec = importlib.util.spec_from_file_location(
+            "agent_reply_writer", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-reply.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _writer = mod.set_clipboard_text
+    return bool(_writer(text))
+
+
+_writer = None
 
 
 def image_formats(path):
@@ -841,7 +859,10 @@ class Shots:
         p = self.path(at)
         if not p:
             return False
-        ok = set_clipboard_text(shot_text(p, self.ocr.read(p)))
+        try:
+            ok = set_clipboard_text(shot_text(p, self.ocr.read(p)))
+        except Exception:  # the writer's file missing or broken: said as a failed copy
+            ok = False
         self.log("copied text" if ok else "copy failed", p)
         return ok
 

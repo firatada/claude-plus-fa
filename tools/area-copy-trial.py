@@ -4,7 +4,9 @@
 # maintainer's is clicked, focused or raised). Before each case a sentinel text goes on the clipboard; after the drag
 # the clipboard is read by a separate process (never by the page) and compared with the blocks dragged over.
 # Cases: a drag over one sentence with no box open; the same after a click opened that paragraph's box; a drag in
-# another paragraph while one box is open; a drag starting in a paragraph whose box holds text.
+# another paragraph while one box is open; a drag starting in a paragraph whose box holds text; and (2026-12-08) a
+# screenshot taken after the drag, then an answer typed ("Not copied" must show, the picture stays), then the foot's
+# Copy (text alone). The foreign picture carries the paste mark, so the running keeper skips it.
 #   python tools/area-copy-trial.py OUT [--real]
 # The real clipboard is the maintainer's: every format it holds is saved first and put back at the end (the paste
 # key's save_clip()/put()). OUT gets result.json and a picture per case. Run without -I: pywebview is a user-site
@@ -24,6 +26,7 @@ def load(name, path):
 
 ist = load("instance_shots", os.path.join(HERE, "instance-shots-trial.py"))
 paste = load("paste_keys", os.path.join(ROOT, "agent-panel-paste.py"))
+shots = load("shots", os.path.join(ROOT, "agent-panel-shots.py"))
 
 REPLY = ("The import ran once. It read 412 rows from the March sheet. Two of them had no date, so they were skipped.\n\n"
          "The totals now match the bank statement. The difference of 12.40 came from a rounding rule. I changed it "
@@ -175,7 +178,26 @@ def act(out, results):
         case("no-box-ctrl-c", lambda: None, ctrl_c)
         case("box-open-ctrl-c", open_box, ctrl_c)
         case("box-open-second-press", lambda: (open_box(), None), None, 2)
-        results["drafts"] = None
+        def formats():
+            return [n for n in (paste.fmt_name(f) or f for f in range(1, 18) if paste.user32.IsClipboardFormatAvailable(f))] +                 (["PNG"] if paste.user32.IsClipboardFormatAvailable(paste.user32.RegisterClipboardFormatW("PNG")) else [])
+
+        reset()
+        png = os.path.join(out, "foreign.png")
+        shots.Image.new("RGB", (60, 40), (200, 30, 30)).save(png)
+        drag('#replies [data-n="1"]')
+        released = formats()
+        shots.set_clipboard(shots.image_formats(png))  # the screenshot taken after the drag
+        cdp("Input.insertText", {"text": "Uygundur"})
+        time.sleep(1.2)
+        seen = json.loads(win.evaluate_js("JSON.stringify([document.getElementById('areaNote').hidden,"
+                                          " document.getElementById('areaNote').textContent, document.getElementById('say').textContent])"))
+        results["screenshot-then-answer"] = {"after_release": released, "after_typing": formats(), "note": seen}
+        a = rect("#copy")
+        click(a[0] + a[2] / 2, a[1] + a[3] / 2)
+        time.sleep(0.8)
+        results["foot-copy"] = {"formats": formats(), "clipboard": read_clipboard()[1],
+                                "say": win.evaluate_js("document.getElementById('say').textContent")}
+        os.remove(png)
     return run
 
 

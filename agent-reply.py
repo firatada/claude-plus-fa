@@ -1205,11 +1205,17 @@ def clipboard_text(user32, kernel32):
         user32.CloseClipboard()
 
 
+def holds_picture(user32):
+    """Whether the clipboard offers a picture (asked without opening it): CF_BITMAP, CF_DIB, CF_DIBV5 or PNG."""
+    return any(user32.IsClipboardFormatAvailable(f) for f in (2, 8, 17, user32.RegisterClipboardFormatW("PNG")))
+
+
 def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
-    """Text alone on the clipboard (CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
+    """The one writer of every text Copy (the Reply window's and the screenshot strip's). Text alone on the clipboard
+    (emptied first, then CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
     sequence number then (True when Windows gives none) only while it still holds that text; None when another
-    program has put something else there meanwhile (2026-12-06: "Copied" must mean the clipboard holds it), False when
-    another program keeps it busy. expect, a sequence number this returned before: the clipboard is written only while
+    program has put something else there meanwhile or a picture is still beside it (2026-12-06: "Copied" must mean the
+    clipboard holds it, and nothing else a paste could take), False when another program keeps it busy or refuses. expect, a sequence number this returned before: the clipboard is written only while
     it still holds that copy (checked with the clipboard open, so nothing can come in between), else None and nothing
     changes (the area's copy following its answer never covers what the user copied since). user32 and kernel32 stand
     in for Windows' in tests."""
@@ -1229,7 +1235,8 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
     try:
         if expect is not None and user32.GetClipboardSequenceNumber() != expect:
             return None
-        user32.EmptyClipboard()
+        if not user32.EmptyClipboard():  # never write beside what is there
+            return False
         h = kernel32.GlobalAlloc(0x0002, len(data))
         if not h:
             return False
@@ -1244,7 +1251,7 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
     got = clipboard_text(user32, kernel32)
     if got is None:
         return False
-    if got[0] != text.split("\0")[0]:
+    if got[0] != text.split("\0")[0] or holds_picture(user32):
         return None
     return got[1] or True
 

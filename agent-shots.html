@@ -163,7 +163,7 @@ body.view #view { display: flex; }
   flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-small);
   background: var(--panel); color: var(--muted);
 }
-/* the two copies sit between Delete and Open, each as wide as its own label, so "Reading…", "Copied" or "Failed"
+/* the two copies sit between Delete and Open, each as wide as its own label, so "Reading…", "Copied" or "Not copied"
    never move a button; Delete keeps 16 px from them, away from the corner where a hurried press lands */
 #copy { min-width: 86px; }
 #copyimg { min-width: 96px; }
@@ -200,8 +200,8 @@ function copy(btn, at, how = "copy") {
   const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
   btn.textContent = how === "copy" ? "Reading…" : "Copying…";
   btn.classList.remove("done", "fail");
-  api()[how](at).then(ok => {
-    btn.textContent = ok ? "Copied" : "Failed";
+  api()[how](at).catch(() => false).then(ok => {
+    btn.textContent = ok ? "Copied" : "Not copied";
     btn.classList.add(ok ? "done" : "fail");
     setTimeout(() => { btn.textContent = label; btn.classList.remove("done", "fail"); }, 1600);
   });

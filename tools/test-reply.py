@@ -6617,11 +6617,14 @@ class AreaClipboard(unittest.TestCase):
             calls.append("open")
             return 1
 
+        self.beside = set()  # formats still offered beside the text
         self.seq, self.others, self.busy_after = seq, [], None  # busy_after: opens let through before it stays busy
         noop = lambda *a: 1
         u = types.SimpleNamespace(OpenClipboard=open_, CloseClipboard=close,
                                   EmptyClipboard=lambda: calls.append("empty") or 1, SetClipboardData=put,
-                                  GetClipboardData=lambda f: store.get("h"), GetClipboardSequenceNumber=lambda: self.seq)
+                                  GetClipboardData=lambda f: store.get("h"), GetClipboardSequenceNumber=lambda: self.seq,
+                                  RegisterClipboardFormatW=lambda n: 49999,
+                                  IsClipboardFormatAvailable=lambda f: f in self.beside)
         k = types.SimpleNamespace(GlobalAlloc=alloc, GlobalLock=lambda h: h, GlobalUnlock=noop, GlobalFree=noop,
                                   GlobalSize=lambda h: 2 * (len(store["text"]) + 1))
         return u, k, calls, store, bufs
@@ -6645,6 +6648,16 @@ class AreaClipboard(unittest.TestCase):
         self.assertIs(ar.set_clipboard_text("blocks", None, u, k), False)
         self.busy_after = None
         self.assertEqual(ar.clipboard_text(u, k), ("blocks", self.seq))
+
+    def test_not_copied_while_a_picture_is_beside_the_text_or_it_cannot_be_emptied(self):
+        u, k, calls, store, bufs = self.fake(7)
+        for fmt in (2, 8, 17, 49999):
+            self.beside = {fmt}
+            self.assertIsNone(ar.set_clipboard_text("blocks", None, u, k), fmt)
+        self.beside, u.EmptyClipboard = set(), lambda: 0
+        store.clear()
+        self.assertIs(ar.set_clipboard_text("blocks", None, u, k), False)
+        self.assertEqual(store, {})  # nothing written beside what was there
 
     def test_written_only_while_the_clipboard_holds_the_last_copy(self):
         u, k, calls, store, bufs = self.fake(7)
@@ -6730,6 +6743,8 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   T.seq = 50;  // the user copied something else
   type("!");
   await later(400);
+  const sy = document.getElementById("say");
+  o.stopped = [!nt.hidden, nt.textContent, sy.textContent, sy.classList.contains("err")];
   type("?");
   await later(400);
   o.moved = T.calls.slice(1 + o.typed.length);
@@ -6800,6 +6815,13 @@ const later = ms => new Promise(r => setTimeout(r, ms));
     document.activeElement.blur(); await later(600);
     o[String(a)] = await run();
   }
+  o.foot = [];
+  for (const f of [() => Promise.resolve(false), () => Promise.resolve(null), () => Promise.reject(new Error("x")), () => Promise.resolve(9)]) {
+    T_API.copy = f;
+    document.getElementById("copy").click();
+    await later(30);
+    o.foot.push([say.textContent, say.classList.contains("err")]);
+  }
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>"""
@@ -6828,8 +6850,11 @@ class ClickThenDragPage(unittest.TestCase):
         for k in ("null", "false"):
             r = self.o[k]
             self.assertEqual(len(r["copied"]), 1, k)
-            self.assertEqual((r["note"], r["tint"]), (False, 0), k)
-            self.assertEqual((r["say"], r["err"]), ("Could not copy: another program is using the clipboard. Try again.", True), k)
+            self.assertEqual((r["note"], r["tint"]), (True, 0), k)  # the note reads "Not copied"
+            self.assertEqual((r["say"], r["err"]), ("Not copied. Try again.", True), k)
+
+    def test_the_copy_button_says_copied_only_when_it_was(self):
+        self.assertEqual(self.o["foot"], [["Not copied. Try again.", True]] * 3 + [["Copied", False]])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
@@ -6852,6 +6877,10 @@ class ClipPage(unittest.TestCase):
         self.assertEqual(self.o["typed"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum", 1]], "expect": 11}])
         self.assertTrue(self.o["note"])  # no "Copied" for it
         self.assertEqual((self.o["tintGone"], self.o["retint"]), (0, 0))  # and no tint again
+
+    def test_an_answer_that_could_not_follow_says_it_is_not_copied(self):
+        self.assertEqual(self.o["stopped"], [True, "Not copied", "Not copied: your answer is not on the clipboard "
+                                             "(something else was copied). Drag over it again.", True])
 
     def test_once_something_else_was_copied_the_area_stops_following(self):
         self.assertEqual(self.o["moved"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum!", 1]], "expect": 12}])
