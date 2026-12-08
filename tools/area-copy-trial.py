@@ -58,7 +58,17 @@ def put_text(text):
         paste.user32.CloseClipboard()
 
 
+def ours():
+    """Whether the clipboard holds what a trial put there: anything else is the user's own copy, made meanwhile."""
+    if paste.user32.IsClipboardFormatAvailable(paste.user32.RegisterClipboardFormatW("claude-plus-fa paste")):
+        return True
+    t = read_clipboard()[1] or ""
+    return any(w in t for w in ("SENTINEL-OLDER-COPY", "FOREIGN TEXT", "412 rows", "The totals now match", "Shall I go on"))
+
+
 def restore(saved):
+    if not ours():
+        return "kept the user's newer copy"
     if not paste.open_clip(None, wait=2):
         return False
     try:

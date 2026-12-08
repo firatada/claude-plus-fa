@@ -4277,7 +4277,7 @@ class AreaCopy(unittest.TestCase):
         ns = {}
         exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
-        mod = type("M", (), {"set_clipboard_text": staticmethod(lambda t, e=None: got.append(t) or True),
+        mod = type("M", (), {"set_clipboard_text": staticmethod(lambda t, e=None, quick=False: got.append(t) or True),
                              "area_copy": staticmethod(ar.area_copy), "area_size": staticmethod(ar.area_size), "span_of": staticmethod(ar.span_of),
                              "with_files": staticmethod(ar.with_files), "image_tail": staticmethod(ar.image_tail),
                              "numbers": staticmethod(ar.numbers)})
@@ -4293,7 +4293,7 @@ class AreaCopy(unittest.TestCase):
         a, got, mod = self.api()
         self.assertFalse(a.copy_area(""))
         self.assertEqual(got, [])
-        mod.set_clipboard_text = staticmethod(lambda t, e=None: False)
+        mod.set_clipboard_text = staticmethod(lambda t, e=None, quick=False: False)
         self.assertFalse(a.copy_area("x"))
 
 
@@ -6661,16 +6661,29 @@ class AreaClipboard(unittest.TestCase):
 
     def test_written_only_while_the_clipboard_holds_the_last_copy(self):
         u, k, calls, store, bufs = self.fake(7)
-        self.assertEqual(ar.set_clipboard_text("blocks", None, u, k), 8)  # the release: written, its number back
-        self.assertEqual(ar.set_clipboard_text("blocks + answer", 8, u, k), 9)  # still ours: followed
+        self.assertEqual(ar.set_clipboard_text("blocks", None, u, k), 8)  # the release: written
+        self.seq = 15  # the number moved, the text is still ours: followed
+        self.assertEqual(ar.set_clipboard_text("blocks + answer", "blocks", u, k, quick=True), 16)
         self.assertEqual(store["text"], "blocks + answer")
-        self.seq = 20  # the user copied something else
+        self.beside = {8}  # a picture beside it: foreign
         n = len(calls)
-        self.assertIsNone(ar.set_clipboard_text("blocks + answer!", 9, u, k))
+        self.assertIsNone(ar.set_clipboard_text("x", "blocks + answer", u, k))
+        self.assertEqual(calls[n:], ["open", "close"])
+        self.beside = set()
+        n = len(calls)
+        self.assertIsNone(ar.set_clipboard_text("blocks + answer!", "blocks", u, k))  # something else was copied
         self.assertEqual(calls[n:], ["open", "close"])  # opened, compared, closed: nothing emptied or written
         self.assertEqual(store["text"], "blocks + answer")
 
-    def test_the_panel_hands_the_answers_and_the_number_through(self):
+    def test_a_busy_clipboard_is_given_up_quickly(self):
+        import time
+        u, k, calls, store, bufs = self.fake(7)
+        self.busy_after = 0
+        t = time.perf_counter()
+        self.assertIs(ar.set_clipboard_text("x", "blocks", u, k, quick=True), False)
+        self.assertLess(time.perf_counter() - t, 0.1)
+
+    def test_the_panel_hands_the_answers_and_the_last_text_through(self):
         import types
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
@@ -6680,13 +6693,15 @@ class AreaClipboard(unittest.TestCase):
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
         mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
-                                    image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None: got.append((t, e)) or 5)
+                                    image_tail=ar.image_tail,
+                                    set_clipboard_text=lambda t, e=None, quick=False: got.append((t, e, quick)) or 5)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
-        self.assertEqual(ns["copy_area"](me, self.MD), 5)
-        self.assertEqual(ns["copy_area"](me, self.MD, [{"key": "m1#1-2", "passage": self.MD, "text": "Onaylıyorum", "line": 1}], 5), 5)
-        self.assertEqual(got[0], (self.MD, None))
-        self.assertEqual(got[1], ('> 1. Birinci madde\n> 2. İkinci madde\n\nMy answer to all 2 blocks from '
-                                  '"1. Birinci madde" down to here, as a whole: Onaylıyorum', 5))
+        answered = ('> 1. Birinci madde\n> 2. İkinci madde\n\nMy answer to all 2 blocks from '
+                    '"1. Birinci madde" down to here, as a whole: Onaylıyorum')
+        self.assertEqual(ns["copy_area"](me, self.MD), self.MD)
+        self.assertEqual(ns["copy_area"](me, self.MD, [{"key": "m1#1-2", "passage": self.MD, "text": "Onaylıyorum", "line": 1}],
+                                         self.MD, True), answered)
+        self.assertEqual(got, [(self.MD, None, False), (answered, self.MD, True)])
         self.assertFalse(ns["copy_area"](me, ""))
 
 
@@ -6698,12 +6713,13 @@ class AreaClipboard(unittest.TestCase):
 CLIP_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
-  T.seq = 10; T.calls = [];
+  T.board = ""; T.calls = [];
+  const made = (text, answers) => [text, ...(answers || []).map(a => a.text)].join("|");  // what a copy writes
   T_API.copy_area = (text, answers, expect) => {
     T.calls.push({text, answers: (answers || []).map(a => [a.key, a.text, a.line]), expect});
-    if (expect !== null && expect !== undefined && expect !== T.seq) return Promise.resolve(null);
-    T.seq++;
-    return Promise.resolve(T.seq);
+    if (expect !== null && expect !== undefined && expect !== T.board) return Promise.resolve(null);
+    T.board = made(text, answers);
+    return Promise.resolve(T.board);
   };
   const R = "Intro paragraph.\n\n1. Birinci madde\n2. İkinci madde\n\nAfter.";
   reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: [],
@@ -6740,11 +6756,12 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   o.typed = T.calls.slice(1);
   o.note = nt.hidden;
   o.retint = document.querySelectorAll(".copied, .fading").length;
-  T.seq = 50;  // the user copied something else
+  T.board = "foreign";  // the user copied something else
   type("!");
   await later(400);
   const sy = document.getElementById("say");
-  o.stopped = [!nt.hidden, nt.textContent, sy.textContent, sy.classList.contains("err")];
+  const cn = box.parentElement.querySelector(".cnote");
+  o.stopped = [!!cn, cn && cn.textContent, sy.textContent, sy.classList.contains("err")];
   type("?");
   await later(400);
   o.moved = T.calls.slice(1 + o.typed.length);
@@ -6784,7 +6801,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 CLICK_THEN_DRAG_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
-  T.calls = []; T.answer = 7;
+  T.calls = []; T.answer = "copied";
   T_API.copy_area = (text, answers, expect) => { T.calls.push(text); return Promise.resolve(T.answer); };
   const R = "The import ran once. It read 412 rows.\n\nThe totals now match the bank statement. The difference came from rounding.\n\nShall I go on?";
   reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
@@ -6850,7 +6867,7 @@ class ClickThenDragPage(unittest.TestCase):
         for k in ("null", "false"):
             r = self.o[k]
             self.assertEqual(len(r["copied"]), 1, k)
-            self.assertEqual((r["note"], r["tint"]), (True, 0), k)  # the note reads "Not copied"
+            self.assertEqual((r["note"], r["tint"]), (False, 0), k)  # no floating note: the box says "Not copied"
             self.assertEqual((r["say"], r["err"]), ("Not copied. Try again.", True), k)
 
     def test_the_copy_button_says_copied_only_when_it_was(self):
@@ -6874,7 +6891,7 @@ class ClipPage(unittest.TestCase):
 
     def test_typing_copies_the_blocks_again_with_the_answer_once_it_stops(self):
         self.assertEqual(self.o["early"], 1)
-        self.assertEqual(self.o["typed"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum", 1]], "expect": 11}])
+        self.assertEqual(self.o["typed"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum", 1]], "expect": self.MD}])
         self.assertTrue(self.o["note"])  # no "Copied" for it
         self.assertEqual((self.o["tintGone"], self.o["retint"]), (0, 0))  # and no tint again
 
@@ -6883,7 +6900,8 @@ class ClipPage(unittest.TestCase):
                                              "(something else was copied). Drag over it again.", True])
 
     def test_once_something_else_was_copied_the_area_stops_following(self):
-        self.assertEqual(self.o["moved"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum!", 1]], "expect": 12}])
+        self.assertEqual(self.o["moved"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum!", 1]],
+                                            "expect": self.MD + "|Onaylıyorum"}])
 
     def test_a_quick_answer_copies_at_once(self):
         key, release = self.o["lone"]
@@ -6896,6 +6914,121 @@ class ClipPage(unittest.TestCase):
 
     def test_another_boxs_typing_never_copies(self):
         self.assertEqual(self.o["other"], 0)
+
+
+# The window left for another one (asked 2026-12-08; the page's own "blur"): the live box's blocks and answer go to the
+# clipboard (T.board, a pretend one) and its box says "Copied"; not over anything else, then it says "Not copied", also
+# after a press and a redraw; no copy without a change, without a drag, or for another box.
+LEAVE_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.board = ""; T.calls = []; T.busy = false;
+  T_API.copy_area = (text, answers, expect, quick) => {
+    T.calls.push([expect === null, !!quick]);
+    if (T.busy) return Promise.resolve(false);
+    if (expect !== null && expect !== T.board) return Promise.resolve(null);
+    T.board = [text, ...(answers || []).map(a => a.text)].join("|");
+    return Promise.resolve(T.board);
+  };
+  const R = "Intro.\n\n1. one\n2. two\n\n| a | b |\n|---|---|\n| r1 | x |\n| r2 | y |\n\nAfter.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const body = document.getElementById("body"), left = body.getBoundingClientRect().left + 4;
+  const ev = (type, x, y) => body.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse",
+     isPrimary: true, clientX: x, clientY: y, detail: 1}));
+  const drag = async (a, b) => {
+    const A = document.querySelector(a).getBoundingClientRect(), B = document.querySelector(b).getBoundingClientRect();
+    ev("pointerdown", left, A.top + 4); ev("mousedown", left, A.top + 4);
+    for (let k = 1; k <= 5; k++) ev("pointermove", left + 60 * k, A.top + 4 + (B.top + 6 - A.top - 4) * k / 5);
+    ev("pointerup", left + 300, B.top + 6); ev("mouseup", left + 300, B.top + 6); ev("click", left + 300, B.top + 6);
+    await later(30);
+  };
+  const type = s => document.execCommand("insertText", false, s);
+  const leave = async () => { dispatchEvent(new Event("blur")); await later(30); };
+  const notes = () => [...document.querySelectorAll(".cnote")].map(n => {
+    const q = n.getBoundingClientRect(), b = n.parentElement.getBoundingClientRect();
+    return [n.textContent, n.parentElement.dataset.for, q.width > 0 && q.top < b.top && q.bottom > b.top && q.right <= b.right];
+  });
+  const o = {};
+  await drag('#replies [data-n="1"]', '#replies [data-n="2"]');
+  await later(1100);
+  await leave();
+  o.unchanged = [T.calls.length, notes()];
+  type("ok"); await leave();  // before CLIP_MS: this copy is the only one
+  o.synced = [T.calls.slice(1), T.board, notes()];
+  await later(500); await leave();
+  o.again = T.calls.length;
+  await later(1000);
+  type("!"); await later(400); await leave();  // already copied while typing: said now
+  o.typedFirst = [T.calls.slice(2), notes()];
+  T.board = "foreign"; type("?"); await leave();
+  document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+  draw();
+  o.foreign = [T.board, notes()];
+  // rows of a table: their own box, a busy clipboard, then free again
+  document.activeElement.blur();
+  await drag('#replies tr[data-key="m1#3.1"]', '#replies tr[data-key="m1#3.2"]');
+  o.rowsStart = notes();
+  const long = "a long answer ".repeat(40);
+  T.busy = true; type(long); await leave();
+  o.busy = notes();
+  T.busy = false; await leave();
+  o.free = [notes(), T.board.endsWith(long)];
+  // another box's typing: never copied
+  document.activeElement.blur(); await later(400);
+  const n = T.calls.length, after = document.querySelector('#replies [data-n="4"]');
+  openBox(after, "", false); await later(20);
+  after.nextElementSibling.firstChild.focus(); type("other"); await later(400); await leave();
+  o.other = T.calls.length - n;
+  // a pinned framed part: the word is on its box too
+  document.activeElement.blur();
+  S.pins = [{id: "m1#1-2", area: {a: 1, b: 2}, when: "10:00", text: R}];
+  draw(); await later(20);
+  boxNote("m1#1-2", true);
+  o.pinned = notes();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class LeavePage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(LEAVE_TEST, budget=12000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_left_with_a_new_answer_it_is_copied_and_said(self):
+        calls, board, notes = self.o["synced"]
+        self.assertEqual(calls, [[False, True]])
+        self.assertEqual(board, "1. one\n2. two|ok")
+        self.assertEqual(notes, [["Copied", "m1#1-2", True]])
+        self.assertEqual(self.o["typedFirst"][1], [["Copied", "m1#1-2", True]])
+        self.assertEqual([q for _, q in self.o["typedFirst"][0]], [False, True])
+
+    def test_nothing_changed_nothing_written(self):
+        self.assertEqual(self.o["unchanged"], [1, []])
+        self.assertEqual(self.o["again"], 2)
+
+    def test_foreign_content_stays_and_the_box_keeps_saying_not_copied(self):
+        self.assertEqual(self.o["foreign"], ["foreign", [["Not copied", "m1#1-2", True]]])
+
+    def test_a_busy_clipboard_then_a_free_one(self):
+        self.assertEqual(self.o["rowsStart"], [])
+        self.assertEqual(self.o["busy"], [["Not copied", "m1#3.1-2", True]])
+        self.assertEqual(self.o["free"], [[["Copied", "m1#3.1-2", True]], True])
+
+    def test_only_the_box_copied_last(self):
+        self.assertEqual(self.o["other"], 0)
+
+    def test_a_pinned_parts_box_says_it_too(self):
+        self.assertEqual(self.o["pinned"], [["Not copied", "m1#1-2", True]])
 
 
 # Live dictation in the real page (headless Edge, the panel's voice() a stand-in, keys dispatched to the page, never to
@@ -7281,9 +7414,9 @@ class FilesRules(unittest.TestCase):
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
         mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
-                                    image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None: got.append(t) or 3)
+                                    image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None, quick=False: got.append(t) or 3)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
-        self.assertEqual(ns["copy_area"](me, "1. a\n2. b", [{"key": "m1#1-2", "passage": "1. a\n2. b", "text": "this \ue000C:\\s\\a.png\ue001", "files": [r"C:\s\a.png"], "line": 1}]), 3)
+        self.assertEqual(ns["copy_area"](me, "1. a\n2. b", [{"key": "m1#1-2", "passage": "1. a\n2. b", "text": "this \ue000C:\\s\\a.png\ue001", "files": [r"C:\s\a.png"], "line": 1}]), got[0])
         self.assertEqual(got[0], '> 1. a\n> 2. b\n\nMy answer to all 2 blocks from "1. a" down to here, as a whole: '
                                  'this [Image 1]\n[Image 1: C:\\s\\a.png]\n\nC:\\s\\a.png')
 

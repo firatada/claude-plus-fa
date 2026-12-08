@@ -5990,11 +5990,12 @@ class ReplyApi:
         except Exception:
             return False
 
-    def copy_area(self, text, answers=None, expect=None):
+    def copy_area(self, text, answers=None, expect=None, quick=False):
         # the area's copy: the blocks the rectangle touches, as their markdown (the page's areaClip()), quoted with the
-        # answers inside them once one has text (agent-reply.py area_copy()). expect: the sequence number the last copy
-        # of this area answered; the copy is made only while the clipboard still holds it (None: something else was
-        # copied since). Answers the new sequence number, or False when the clipboard is busy.
+        # answers inside them once one has text (agent-reply.py area_copy()). expect: the text the last copy of this
+        # area answered; the copy is made only while the clipboard still holds it (None: something else was copied
+        # since). quick: the copy made as the window is left. Answers the text written, or False when the clipboard is
+        # busy.
         try:
             mod, rows = self._p.reply_mod, []
             num = mod.numbers()
@@ -6006,7 +6007,8 @@ class ReplyApi:
                 rows.append((line, str(a.get("passage") or ""), mod.with_files(str(a.get("text") or ""), a.get("files"), num),
                              mod.span_of(str(a.get("key") or "").rpartition("#")[2])))  # a table row too
             out = mod.image_tail(mod.area_copy(str(text or ""), rows), num)
-            return bool(out) and mod.set_clipboard_text(out, None if expect is None else int(expect))
+            done = bool(out) and mod.set_clipboard_text(out, None if expect is None else str(expect), quick=bool(quick))
+            return out if done else done
         except Exception:
             return False
 

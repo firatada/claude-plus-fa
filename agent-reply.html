@@ -502,6 +502,11 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 #areaNote { position: absolute; z-index: 6; pointer-events: none; padding: 0 6px; border-radius: 4px; background: var(--panel);
   color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap; animation: fade .16s ease-out; }
 #areaNote.err { color: var(--red-deep); }
+/* the same word on a box's own top border: part of the box, so it follows it and nothing moves */
+.cnote { position: absolute; z-index: 6; top: -9px; right: 12px; pointer-events: none; padding: 0 6px; border-radius: 4px;
+  background: var(--panel); color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
+  animation: fade .16s ease-out; }
+.cnote.err { color: var(--red-deep); }
 #replies .inarea, #replies .inarea:hover, #replies .copied, #replies .copied:hover { background-color: rgba(27, 77, 245, .09); }
 #replies .code.inarea, #replies .code.copied { border-color: var(--sel-line); }
 /* what a release copied keeps the drag's tint for AREA_TINT_MS, then .fading carries it back over AREA_FADE_MS
@@ -1391,6 +1396,7 @@ function draw() {
   mark();
   count();
   linkPaths();
+  if (uncopied) boxNote(uncopied, true);
 }
 
 // The Windows paths in the replies (span.cand from inline()): agent-panel.pyw says which exist on this PC; those
@@ -2676,7 +2682,7 @@ document.addEventListener("keyup", e => {
 addEventListener("blur", () => { if (spaceBox) spaceStep(spaceBox, {type: "blur"}); });  // the window lost the keyboard
 document.addEventListener("focusout", e => {
   if (!e.target.classList.contains("ans")) return;
-  if (clipJob) clipFollow(e.target, true);  // Enter or leaving the box: the copy waiting to follow its answer goes now
+  if (clipJob && document.hasFocus()) clipFollow(e.target, true);  // Enter or leaving the box: the copy waiting to follow its answer goes now (the window left: clipLeave())
   if (spaceBox === e.target) spaceStep(e.target, {type: "blur"});
   if (escArm && escArm.t === e.target) { escArm = null; clearTimeout(escTimer); }  // "Esc again" holds only in the box
   if (!busy.has(e.target)) vline(e.target, "");  // "Transcribing…" stays: its text still comes
@@ -3269,7 +3275,7 @@ $("copy").addEventListener("click", () => {
   const list = toCopy();
   if (!list.length) { say(NO_REPLY, true); return; }
   say("");  // an earlier "Copied" never stands for this press
-  api().copy(S.sid, list).catch(() => false).then(ok => say(ok ? "Copied" : COPY_FAILED, !ok));
+  api().copy(S.sid, list).catch(() => false).then(ok => { if (ok) boxNote(null); say(ok ? "Copied" : COPY_FAILED, !ok); });
 });
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
 // terminal took the answers with it); each press pastes the whole text again after what the prompt holds, in one paste
@@ -3487,31 +3493,69 @@ function areaCopy(text, list, els, key, blocks) {
   clip = null;
   if (!text) return;
   areaTint(blocks);
-  const c = key && S ? {sid: S.sid, key, seq: null} : null;
-  const r = Promise.resolve(api().copy_area(text, list, null)).catch(() => false).then(seq => {
-    if (seq) areaCopied(els);
-    else { areaTint(null); areaCopied(els, true); say(COPY_FAILED, true); }
-    if (c && typeof seq === "number") c.seq = seq;
+  boxNote(null);
+  const src = JSON.stringify({text, answers: list});  // what was copied, and what "Copied" was last said for
+  const c = key && S ? {sid: S.sid, key, text: null, src, told: src} : null;
+  const r = Promise.resolve(api().copy_area(text, list, null)).catch(() => false).then(out => {
+    if (out) areaCopied(els);
+    else { areaTint(null); say(COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
+    if (c && typeof out === "string") c.text = out;
   });
   if (c) { c.ready = r; clip = c; }
 }
 // The clipboard follows the area (asked 2026-11-25: "the frame covers this answer too"): the area (or the one
-// paragraph a drag opened) copied last, clip {sid, key, seq: the clipboard's sequence number after that copy}, is
-// copied again with its answer each time its own box changes: CLIP_MS after typing stops (as drafts are saved), at
-// once on a quick answer, Enter or leaving the box. Only while the clipboard still holds that copy: copy_area() is
-// handed seq and leaves the clipboard alone when anything else was copied since (null), and the area stops
-// following, saying at its frame that the answer is not copied (2026-12-08: a silent stop left an older screenshot
-// to be pasted as the answer). Another box's typing never touches it. No "Copied" for these: the note belongs to the
-// release.
+// paragraph a drag opened) copied last, clip {sid, key, text: what that copy wrote}, is copied again with its answer
+// each time its own box changes: CLIP_MS after typing stops (as drafts are saved), at once on a quick answer, Enter or
+// leaving the box; and as the window is left for another one (clipLeave(), asked 2026-12-08: a Ctrl+V in the terminal
+// brought the blocks without the answer), when the box has changed since "Copied" was last said for it. Only while the
+// clipboard still holds that copy: copy_area() is handed its text and leaves the clipboard alone when anything else
+// was copied since (null), and the area stops following, its box saying "Not copied". Another box's typing never
+// touches it. No "Copied" for a copy made while typing: the word belongs to the release and to leaving the window.
 const CLIP_MS = 300;
 // a copy not written (the clipboard busy) or no longer there when read back (another program put its own over it)
 const COPY_FAILED = "Not copied. Try again.";
 const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Drag over it again.";
-let clip = null, clipJob = null;
+let clip = null, clipJob = null, uncopied = null, ctimer = null;  // uncopied: the key of the box saying "Not copied"
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   const rid = String(key).slice(0, String(key).lastIndexOf("#"));
   const rr = shownReplies().find(r => r.id === rid);
   return rr ? areaClip(key, rr.text, answers) : null;
+}
+// "Copied" (AREA_NOTE_MS) or "Not copied" (until that box is copied or another drag) on the top border of key's box;
+// "Not copied" is drawn again with its box (draw()). key null: none.
+function boxNote(key, failed) {
+  clearTimeout(ctimer);
+  uncopied = failed ? key : null;
+  document.querySelectorAll(".cnote").forEach(n => n.remove());
+  const row = key && [...$("replies").querySelectorAll(".ansrow")].find(x => x.dataset.for === key);
+  if (!row) return;
+  const n = document.createElement("span");
+  n.className = "cnote" + (failed ? " err" : "");
+  n.setAttribute("role", "status");
+  n.contentEditable = "false";
+  n.textContent = failed ? "Not copied" : "Copied";
+  row.appendChild(n);
+  if (!failed) ctimer = setTimeout(() => n.remove(), AREA_NOTE_MS);
+}
+// c's box as p holds it, onto the clipboard; one copy after another, each handed the text the one before wrote.
+// leaving: the window is being left, so the copy is quick and its outcome is said on the box.
+function clipPush(c, p, leaving) {
+  c.ready = c.ready.then(() => {
+    const src = JSON.stringify(p);
+    if (clip !== c || c.text === null || src === (leaving ? c.told : c.src)) return;
+    return Promise.resolve(api().copy_area(p.text, p.answers, c.text, leaving)).catch(() => false).then(out => {
+      if (clip !== c) return;
+      if (typeof out === "string") {
+        c.text = out;
+        c.src = src;
+        if (leaving) { c.told = src; boxNote(c.key); } else if (uncopied === c.key) boxNote(null);
+        return;
+      }
+      boxNote(c.key, true);
+      if (out === null) { clip = null; say(NOT_FOLLOWED, true); }  // something else was copied since: leave it
+      else say(COPY_FAILED, true);
+    });
+  });
 }
 function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP_MS of quiet)
   const key = t.parentElement && t.parentElement.dataset.for, c = clip;
@@ -3520,22 +3564,16 @@ function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP
   clipJob = null;
   const p = clipOf(key);  // the text as it stands now: a redraw before the copy goes must not change it
   if (!p) return;
-  const go = () => {
-    clipJob = null;
-    c.ready = c.ready.then(() => {  // one after another, each handed the number the one before left
-      if (clip !== c || c.seq === null) return;
-      return Promise.resolve(api().copy_area(p.text, p.answers, c.seq)).catch(() => false).then(seq => {
-        if (clip !== c) return;
-        if (typeof seq === "number") { c.seq = seq; return; }
-        const row = [...$("replies").querySelectorAll(".ansrow")].find(x => x.dataset.for === key);
-        areaCopied(row ? [row] : [], true);  // said at the box it was typed in
-        if (seq === null) { clip = null; say(NOT_FOLLOWED, true); }  // something else was copied since: leave it
-        else say(COPY_FAILED, true);
-      });
-    });
-  };
-  if (now) go(); else clipJob = setTimeout(go, CLIP_MS);
+  if (now) clipPush(c, p); else clipJob = setTimeout(() => { clipJob = null; clipPush(c, p); }, CLIP_MS);
 }
+function clipLeave() {  // another window comes to the front
+  const c = clip, p = c && S && c.sid === S.sid && clipOf(c.key);
+  if (!p) return;
+  clearTimeout(clipJob);
+  clipJob = null;
+  clipPush(c, p, true);
+}
+addEventListener("blur", clipLeave);
 // "Copied" for AREA_NOTE_MS, on the top border of the frame round els near its right corner, left of the frame's Pin
 // tab (as the frame is drawn: 4 px above the blocks, 10 px right of them), its white ground breaking the line; so it
 // covers no answer box and no Pin

@@ -102,18 +102,24 @@ class EveryCopy(unittest.TestCase):
 
     def test_area_copy_and_its_follow(self):
         self.foreign()
-        seq = reply_api("copy_area")(self.me, "A block.")
-        self.assertTrue(seq)
+        was = reply_api("copy_area")(self.me, "A block.")
+        self.assertEqual(was, "A block.")
         self.only_text("A block.")
         answer = [{"key": "m#0", "passage": "A block.", "text": "Uygundur", "line": 0}]
-        self.assertTrue(reply_api("copy_area")(self.me, "A block.", answer, seq))
+        follow = reply_api("copy_area")  # read from the source before the clock starts
+        t = time.perf_counter()
+        self.assertTrue(follow(self.me, "A block.", answer, was, True))  # as the window is left
+        self.assertLess(time.perf_counter() - t, 0.1)
         self.only_text('> A block.\n\nMy answer to "A block.": Uygundur')
 
     def test_the_follow_leaves_a_newer_picture_and_says_so(self):
-        seq = reply_api("copy_area")(self.me, "A block.")
+        was = reply_api("copy_area")(self.me, "A block.")
         self.foreign()
-        self.assertIsNone(reply_api("copy_area")(self.me, "A block. more", [], seq))  # the page: "Not copied"
+        self.assertIsNone(reply_api("copy_area")(self.me, "A block. more", [], was, True))  # the page: "Not copied"
         self.assertIn("PNG", formats())
+        self.assertTrue(ar.set_clipboard_text("foreign text"))
+        self.assertIsNone(reply_api("copy_area")(self.me, "A block. more", [], was, True))
+        self.only_text("foreign text")
 
     def test_strip_copy(self):
         self.foreign()
@@ -144,7 +150,7 @@ class EveryCopy(unittest.TestCase):
 
     def test_a_refused_write_is_not_a_copy(self):
         self.foreign()
-        was, ar.open_clipboard = ar.open_clipboard, lambda u: False
+        was, ar.open_clipboard = ar.open_clipboard, lambda *a: False
         try:
             self.assertIs(reply_api("copy")(self.me, "s", [{}]), False)
             self.assertFalse(reply_api("copy_area")(self.me, "A block."))

@@ -1179,28 +1179,35 @@ def together(replies):
 VERIFY_AFTER = 0.15  # seconds a copy is left before it is read back: another program putting its own over it shows by then
 
 
-def open_clipboard(user32):
-    for _ in range(10):
+QUICK = (3, 0.02)  # tries and pause of the copy made as the window is left: done well under 0.1 s, or not copied
+
+
+def open_clipboard(user32, tries=10, pause=0.05):
+    for _ in range(tries):
         if user32.OpenClipboard(None):
             return True
-        time.sleep(0.05)
+        time.sleep(pause)
     return False
 
 
-def clipboard_text(user32, kernel32):
-    """(the clipboard's text or None, its sequence number) read with the clipboard open; None when it stays busy."""
-    if not open_clipboard(user32):
+def open_text(user32, kernel32):
+    """The text of the clipboard, which is open; None when it holds none."""
+    h = user32.GetClipboardData(13)
+    p = h and kernel32.GlobalLock(h)
+    if not p:
         return None
     try:
-        h = user32.GetClipboardData(13)
-        p = h and kernel32.GlobalLock(h)
-        if not p:
-            return None, user32.GetClipboardSequenceNumber()
-        try:
-            n = kernel32.GlobalSize(h) // 2
-            return ctypes.wstring_at(p, n).split("\0")[0], user32.GetClipboardSequenceNumber()
-        finally:
-            kernel32.GlobalUnlock(h)
+        return ctypes.wstring_at(p, kernel32.GlobalSize(h) // 2).split("\0")[0]
+    finally:
+        kernel32.GlobalUnlock(h)
+
+
+def clipboard_text(user32, kernel32, pace=()):
+    """(the clipboard's text or None, its sequence number) read with the clipboard open; None when it stays busy."""
+    if not open_clipboard(user32, *pace):
+        return None
+    try:
+        return open_text(user32, kernel32), user32.GetClipboardSequenceNumber()
     finally:
         user32.CloseClipboard()
 
@@ -1210,15 +1217,16 @@ def holds_picture(user32):
     return any(user32.IsClipboardFormatAvailable(f) for f in (2, 8, 17, user32.RegisterClipboardFormatW("PNG")))
 
 
-def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
+def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=False):
     """The one writer of every text Copy (the Reply window's and the screenshot strip's). Text alone on the clipboard
     (emptied first, then CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
     sequence number then (True when Windows gives none) only while it still holds that text; None when another
     program has put something else there meanwhile or a picture is still beside it (2026-12-06: "Copied" must mean the
-    clipboard holds it, and nothing else a paste could take), False when another program keeps it busy or refuses. expect, a sequence number this returned before: the clipboard is written only while
-    it still holds that copy (checked with the clipboard open, so nothing can come in between), else None and nothing
-    changes (the area's copy following its answer never covers what the user copied since). user32 and kernel32 stand
-    in for Windows' in tests."""
+    clipboard holds it, and nothing else a paste could take), False when another program keeps it busy or refuses. expect, the text this panel wrote there before: the clipboard is written
+    only while it still holds that text and no picture (checked with the clipboard open, so nothing can come in
+    between), else None and nothing changes (the area's copy following its answer never covers what the user copied
+    since). quick: QUICK tries and read back, for the copy made as the window is left. user32 and kernel32 stand in
+    for Windows' in tests."""
     user32, kernel32 = user32 or ctypes.windll.user32, kernel32 or ctypes.windll.kernel32
     kernel32.GlobalAlloc.restype = kernel32.GlobalLock.restype = ctypes.c_void_p
     kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
@@ -1230,10 +1238,11 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
     user32.GetClipboardData.argtypes = [ctypes.c_uint]
     user32.GetClipboardSequenceNumber.restype = ctypes.c_uint32
     data = text.encode("utf-16-le") + b"\0\0"
-    if not open_clipboard(user32):
+    pace = QUICK if quick else ()
+    if not open_clipboard(user32, *pace):
         return False
     try:
-        if expect is not None and user32.GetClipboardSequenceNumber() != expect:
+        if expect is not None and (open_text(user32, kernel32) != expect.split("\0")[0] or holds_picture(user32)):
             return None
         if not user32.EmptyClipboard():  # never write beside what is there
             return False
@@ -1247,8 +1256,8 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None):
             return False
     finally:
         user32.CloseClipboard()
-    time.sleep(VERIFY_AFTER)
-    got = clipboard_text(user32, kernel32)
+    time.sleep(min(VERIFY_AFTER, QUICK[1]) if quick else VERIFY_AFTER)
+    got = clipboard_text(user32, kernel32, pace)
     if got is None:
         return False
     if got[0] != text.split("\0")[0] or holds_picture(user32):
