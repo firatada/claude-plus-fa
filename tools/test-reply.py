@@ -2523,8 +2523,10 @@ class AreaRules(unittest.TestCase):
     def test_the_areas_copy_takes_every_answer_inside_its_frame(self):
         c = self.md["areaClip"]
         md = "## Plan\n\n1. one\n2. two\n   more"
-        # the blocks' own answer first, the area's last, lines counted in the copied text; outside ones left out
+        # the blocks' own answer first, the area's last, a smaller area inside after its own last block, lines counted
+        # in the copied text; outside ones left out
         self.assertEqual(c["area"], {"text": md, "answers": [
+            {"key": "m1#1-2", "passage": "## Plan\n\n1. one", "text": "x", "files": [], "line": 2},
             {"key": "m1#3", "passage": "2. two\n   more", "text": "own", "files": [], "line": 4},
             {"key": "m1#1-3", "passage": md, "text": "Onaylıyorum", "files": [], "line": 4}]})
         self.assertEqual(c["bare"], {"text": md, "answers": []})
@@ -3006,13 +3008,18 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await drag(left, B(3).top + 4, 400, B(3).top + 8);
   o.inside = [document.activeElement.closest(".ansrow").dataset.for, document.activeElement.value, frame()];
   document.activeElement.blur();
-  // a drag from the last item down to "After.": the area grows to hold both, its answer goes along
+  // a drag from the last item down to "After.": the area grows to hold both, its answer stays where it was typed
   T.drafts = [];
   await drag(left, B(4).top + 4, 400, B(5).top + 6);
   o.extended = [document.activeElement.closest(".ansrow").dataset.for, document.activeElement.value, frame(), T.drafts.map(d => [d[1], d[3]])];
   // emptied and left: the area goes with its frame; the item's own answer stays
-  typeIn(document.activeElement, "");
   document.activeElement.blur();
+  await later(400);
+  o.outerLeft = [frame(), document.querySelector('.ansrow.area .ans').value, document.getElementById("count").textContent];
+  const inner = document.querySelector('.ansrow.area .ans');
+  inner.focus();
+  typeIn(inner, "");
+  inner.blur();
   await later(400);
   o.emptied = [frame(), document.querySelectorAll(".ansrow.area").length, document.getElementById("count").textContent];
   document.getElementById("tout").textContent = JSON.stringify(o);
@@ -3063,8 +3070,9 @@ class AreaAnswerPage(unittest.TestCase):
     def test_a_drag_inside_reopens_it_and_one_past_it_extends_it(self):
         self.assertEqual(self.o["inside"], ["m1#1-4", "Onaylıyorum", [[1, 2, 3, 4]]])
         key, text, frame, drafts = self.o["extended"]
-        self.assertEqual((key, text, frame), ("m1#1-5", "Onaylıyorum", [[1, 2, 3, 4, 5]]))
-        self.assertEqual(drafts, [["m1#1-4", ""], ["m1#1-5", "Onaylıyorum"]])  # the old key's draft goes, the new one holds it
+        self.assertEqual((key, text, frame), ("m1#1-5", "", [[1, 2, 3, 4, 5], [1, 2, 3, 4]]))
+        self.assertEqual(drafts, [])  # the answer stays under its own key, where it was typed
+        self.assertEqual(self.o["outerLeft"], [[[1, 2, 3, 4]], "Onaylıyorum", "2 answers · sent"])
 
     def test_emptied_and_left_it_goes_with_its_frame(self):
         self.assertEqual(self.o["emptied"], [[], 0, "1 answer"])
@@ -3181,13 +3189,13 @@ const pinOf = k => document.querySelector(`#replies .apin[data-for="${k}"]`);  /
   // a newer prompt: its new reply sends the chip's view back to Latest; the chip still shows the part with its answer
   showView("m1#1-5");
   await later(30);
-  const kept = {"m1#1-5": {text: "Konuşalım", passage: ""}};
+  const kept = {"m1#1-4": {text: "Konuşalım", passage: ""}};
   reply.show(st(kept, [{id: "m2", when: "10:20", text: "A newer reply."}]));
   await later(50);
   o.latest = [drawn(), frame(), document.getElementById("whole").hidden];
   showView("m1#1-5");
   await later(30);
-  o.afterPrompt = {drawn: drawn(), frame: frame(), answer: box("m1#1-5").firstChild.value};
+  o.afterPrompt = {drawn: drawn(), frame: frame(), answer: box("m1#1-4").firstChild.value};
   pinDo("unpin", document.querySelector('#chips .chip.area .x').dataset.unpin);  // the chip's x
   await later(50);
   o.unpinned = {view: shownReplies().map(r => r.id), chips: chips(), call: T.pinCalls.slice(-1)[0].slice(1, 3)};
@@ -3250,14 +3258,14 @@ class AreaPinPage(unittest.TestCase):
         self.assertEqual(self.o["latestFrame"], [[1, 2, 3, 4]])  # framed under Latest too
         m = self.o["moved"]
         self.assertEqual((m["call"][1], m["call"][2], m["call"][4]), ("m1#1-5", "move", "m1#1-4"))
-        self.assertEqual((m["frame"], m["answer"]), ([[1, 2, 3, 4, 5]], "Konuşalım"))
-        self.assertEqual(m["drafts"], [["m1#1-4", ""], ["m1#1-5", "Konuşalım"]])
+        self.assertEqual((m["frame"], m["answer"]), ([[1, 2, 3, 4, 5], [1, 2, 3, 4]], ""))  # its answer stays inside
+        self.assertEqual(m["drafts"], [])
         self.assertEqual(len(m["chips"]), 2)
 
     def test_a_newer_prompt_keeps_the_part_and_its_answer(self):
         self.assertEqual(self.o["latest"], [[0], [], False])  # its new reply: Latest at once, its whole box
         a = self.o["afterPrompt"]
-        self.assertEqual((a["drawn"], a["frame"], a["answer"]), ([1, 2, 3, 4, 5], [[1, 2, 3, 4, 5]], "Konuşalım"))
+        self.assertEqual((a["drawn"], a["frame"], a["answer"]), ([1, 2, 3, 4, 5], [[1, 2, 3, 4, 5], [1, 2, 3, 4]], "Konuşalım"))
 
     def test_unpinned_from_its_chip_latest_shows_again(self):
         u = self.o["unpinned"]
@@ -8158,13 +8166,175 @@ class RowsPinPage(unittest.TestCase):
         self.assertEqual(m["call"][1:3], ["m1#1.2-4", "move"])
         self.assertEqual(m["call"][4], "m1#1.2-3")
         self.assertTrue(m["call"][3].endswith("| 11 | Collateral | Kept |"), m["call"][3])
-        self.assertEqual(m["framed"], ["m1#1.2", "own", "m1#1.3", "m1#1.4", "box"])
-        self.assertEqual((m["answer"], m["pins"]), ("Both need a test.", ["m1#1.2-4"]))
+        self.assertEqual(m["framed"], ["m1#1.2", "own", "m1#1.3", "box", "m1#1.4", "box"])  # the rows' answer stays
+        self.assertEqual((m["answer"], m["pins"]), ("", ["m1#1.2-4"]))
         self.assertEqual(self.o["grown"], ["m1#1.2", "m1#1.3", "m1#1.4"])
 
     def test_unpinned_from_its_chip_back_to_latest(self):
         u = self.o["unpinned"]
         self.assertEqual((u["view"], u["chips"], u["call"]), (["m1"], [], ["m1#1.2-4", "unpin"]))
+
+
+# An answer stays where it was typed (the maintainer, 2026-12-08: "it moves my answer under another question"): every
+# block's own box and every smaller answered area keep their text and place after any later drag, the grown area adds
+# one box at its end, and what Copy and Send take stands in the order the page shows; the same for a table's rows and
+# for such a send read back in the History list.
+AREA_KEPT_REPLY = ("1. First question?\n2. Second question?\n3. Third question?\n\nClosing paragraph.\n\n"
+                   "| # | Item |\n|---|---|\n| 1 | One |\n| 2 | Two |\n| 3 | Three |\n| 4 | Four |")
+AREA_KEPT_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+const o = {}, errs = [];
+addEventListener("error", e => errs.push(e.message));
+const mk = (type, x, y) => new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, {bubbles: true, cancelable: true,
+  composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse", isPrimary: true,
+  clientX: x, clientY: y, detail: 1});
+const E = s => document.querySelector("#replies " + s);
+const item = n => E(`[data-n="${n}"]`), tr = r => E(`tr.row[data-key="m1#4.${r}"]`);
+async function tDrag(a, b) {
+  a.scrollIntoView({block: "nearest"});
+  const p = a.getBoundingClientRect(), x = p.left + 40, y = p.top + 5;
+  a.dispatchEvent(mk("pointerdown", x, y)); a.dispatchEvent(mk("mousedown", x, y));
+  await later(20);
+  const y1 = b.getBoundingClientRect().top + 8;
+  for (let k = 1; k <= 5; k++) a.dispatchEvent(mk("pointermove", x + 12 * k, y + (y1 - y) * k / 5));
+  a.dispatchEvent(mk("pointerup", x + 60, y1)); a.dispatchEvent(mk("mouseup", x + 60, y1));
+  await later(60);
+}
+async function tClick(el) {
+  const q = el.getBoundingClientRect(), x = q.left + 60, y = q.top + q.height / 2;
+  for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) el.dispatchEvent(mk(t, x, y));
+  await later(40);
+}
+const tType = async s => { document.execCommand("insertText", false, s); await later(400); };
+const tLeave = async () => { document.activeElement.blur(); await later(60); };
+const seen = () => [...document.querySelectorAll("#replies .para, #replies .ansrow")].filter(e => !e.matches(".table")).map(e =>
+  e.classList.contains("ansrow") ? e.dataset.for.slice(3) + "=" + e.firstChild.value : e.matches("tr") ? "r" + e.dataset.key.split(".")[1] : e.dataset.n);
+const goes = () => ordered().map(a => [a.key.slice(3), a.text]);
+let sid = 0;
+const state = (answers, more) => ({sid: "s" + sid, name: "x", replies: [{id: "m1", when: "10:00", text: %s}].concat(more || []),
+  answers, selections: [], note: "", pins: []});
+async function fresh() {
+  if (document.activeElement) document.activeElement.blur();
+  sid++;
+  T.drafts = []; T.area = [];
+  reply.show(state({}));
+  await later(80);
+}
+async function redraw() {  // the page drawn again from the stored drafts alone
+  await tLeave();
+  const kept = {};
+  for (const [, k, passage, text] of T.drafts) { if (text) kept[k] = {text, passage}; else delete kept[k]; }
+  for (const k of Object.keys(answers)) delete answers[k];
+  reply.show(state(kept, [{id: "m2", when: "10:05", text: "Another reply."}]));
+  await later(80);
+}
+(async () => {
+  T_API.copy_area = (text, list) => { T.area.push((list || []).map(a => [a.key.slice(3), a.text])); return Promise.resolve(text); };
+  await fresh();
+  await tClick(item(0)); await tType("A"); await tClick(item(2)); await tType("B");
+  await tDrag(item(0), item(3));
+  o.own = {seen: seen(), goes: goes()};
+  await tType("W");
+  await tDrag(item(0), item(3));
+  o.area = {seen: seen(), goes: goes(), copied: T.area.slice(-1)[0]};
+  await redraw();
+  o.areaAgain = seen();
+  await fresh();
+  await tDrag(item(0), item(1)); await tType("X"); await tLeave();
+  await tClick(item(2)); await tType("B"); await tLeave();
+  await tDrag(item(0), item(2));
+  o.nested = {seen: seen(), goes: goes(), copied: T.area.slice(-1)[0], frames: [...document.querySelectorAll(".agroup")].map(g => getComputedStyle(g, "::before").display)};
+  await tType("Y");
+  await tDrag(item(1), item(3));
+  o.larger = {seen: seen(), goes: goes()};
+  await redraw();
+  o.largerAgain = seen();
+  await fresh();
+  await tDrag(tr(1), tr(2)); await tType("X"); await tLeave();
+  await tDrag(tr(1), tr(4)); await tType("Y");
+  o.rows = {seen: seen(), goes: goes(), copied: T.area.slice(-1)[0],
+    framed: [...document.querySelectorAll("#replies tr[data-rf]")].map(e => e.dataset.rf.slice(3)).filter((v, i, a) => a.indexOf(v) === i),
+    bottoms: document.querySelectorAll("#replies tr.rfz").length,
+    pins: [...document.querySelectorAll("#replies .apin:not(.own)")].filter(p => getComputedStyle(p).display !== "none").map(p => p.dataset.for.slice(3))};
+  await redraw();
+  o.rowsAgain = seen();
+  const pv = document.createElement("div");
+  document.getElementById("prompt").append(pv);
+  sentDraw(pv, sentView(SENT_KEPT));
+  o.sentView = [...pv.querySelectorAll(".para, .ansrow")].filter(e => !e.matches(".table")).map(e =>
+    e.classList.contains("ansrow") ? "=" + e.textContent.trim() : e.matches("tr") ? "r" : e.textContent.slice(0, 2));
+  o.sentFrames = [pv.querySelectorAll(".agroup").length, pv.querySelectorAll("tr.rfz").length];
+  o.errs = errs;
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+""" % json.dumps(AREA_KEPT_REPLY)
+
+
+def area_kept_sent():
+    """What a send pastes with a smaller area inside a larger one, in blocks and in rows."""
+    L = AREA_KEPT_REPLY.splitlines()
+    rows = lambda a, b: chr(10).join(L[a:b])
+    return ar.answer_block(AREA_KEPT_REPLY, "10:00", [
+        (1, rows(0, 2), "X", 2), (2, L[2], "B", 0), (2, rows(0, 3), "Y", 3),
+        (9, rows(8, 10), "P", ar.ROWS), (11, rows(8, 12), "Q", ar.ROWS)])
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class AreaKeptPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        test = AREA_KEPT_TEST.replace("<script>", "<script>const SENT_KEPT = %s;" % json.dumps(area_kept_sent()), 1)
+        cls.o = page_run(test, size="900,900", budget=30000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["errs"], [])
+
+    def test_blocks_own_answers_stay_and_the_areas_box_is_the_one_more_at_the_end(self):
+        o = self.o["own"]
+        self.assertEqual(o["seen"][:7], ["0", "0=A", "1", "2", "2=B", "3", "0-3="])
+        self.assertEqual(o["goes"], [["0", "A"], ["2", "B"]])
+        a = self.o["area"]
+        self.assertEqual(a["seen"][:7], ["0", "0=A", "1", "2", "2=B", "3", "0-3=W"])
+        self.assertEqual(a["goes"], [["0", "A"], ["2", "B"], ["0-3", "W"]])
+        self.assertEqual(a["copied"], a["goes"])
+        self.assertEqual(self.o["areaAgain"][:7], a["seen"][:7])
+
+    def test_a_smaller_answered_area_keeps_its_answer_where_it_was_typed(self):
+        n = self.o["nested"]
+        self.assertEqual(n["seen"][:7], ["0", "1", "0-1=X", "2", "2=B", "0-2=", "3"])
+        self.assertEqual(n["goes"], [["0-1", "X"], ["2", "B"]])
+        self.assertEqual(n["copied"], n["goes"])
+        self.assertEqual(n["frames"], ["block", "none"])  # no frame inside a frame
+        g = self.o["larger"]
+        self.assertEqual(g["seen"][:8], ["0", "1", "0-1=X", "2", "2=B", "0-2=Y", "3", "0-3="])
+        self.assertEqual(g["goes"], [["0-1", "X"], ["2", "B"], ["0-2", "Y"]])
+        self.assertEqual(self.o["largerAgain"][:7], ["0", "1", "0-1=X", "2", "2=B", "0-2=Y", "3"])
+
+    def test_rows_answered_as_a_whole_keep_theirs_too(self):
+        r = self.o["rows"]
+        want = ["r1", "r2", "4.1-2=X", "r3", "r4", "4.1-4=Y"]
+        self.assertEqual(r["seen"][-6:], want)
+        self.assertEqual(r["goes"], [["4.1-2", "X"], ["4.1-4", "Y"]])
+        self.assertEqual(r["copied"], r["goes"])
+        self.assertEqual((r["framed"], r["bottoms"], r["pins"]), (["4.1-4"], 1, ["4.1-4"]))
+        self.assertEqual([x for x in self.o["rowsAgain"] if x.startswith(("r", "4."))], want)
+
+    def test_a_send_read_back_shows_each_answer_where_it_was(self):
+        self.assertEqual(self.o["sentView"], ["1.", "2.", "=X", "3.", "=B", "=Y", "Cl", "r", "r", "=P", "r", "r", "=Q"])
+        self.assertEqual(self.o["sentFrames"], [2, 1])
+
+    def test_the_paste_puts_each_answer_after_its_own_block(self):
+        goes = [(1, "0-1", "X"), (2, "2", "B"), (2, "0-2", "Y")]
+        lines = AREA_KEPT_REPLY.split("\n")
+        text = ar.answer_block(AREA_KEPT_REPLY, "", [(n, "\n".join(lines[:n + 1]) if "-" in k else lines[n], t, ar.span_of(k))
+                                                     for n, k, t in goes], head=False)
+        self.assertLess(text.index("as a whole: X"), text.index("> 3. Third question?"))
+        self.assertLess(text.index('"3. Third question?": B'), text.index("as a whole: Y"))
+        self.assertLess(text.index("as a whole: Y"), text.index("> Closing paragraph."))
 
 
 class TableRowsText(unittest.TestCase):

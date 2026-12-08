@@ -523,7 +523,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 .bgroup { position: relative; z-index: 0; }
 .bgroup::before { content: ""; position: absolute; z-index: -1; inset: -4px -10px; border: 1px solid var(--sel-line);
   border-radius: var(--r-ctl); background: rgba(27, 77, 245, .025); pointer-events: none; }
-.agroup .bgroup::before { display: none; }
+.agroup .bgroup::before, .agroup .agroup::before { display: none; }  /* no frame inside a frame */
 .agroup tr.of > td { box-shadow: none; }
 /* Pin of a frame (asked 2026-12-06): a tab on the frame's top-right corner, never in the answer row; its top and right
    edges are the frame's own 1 px edge, its outer corner the frame's, its inner corner small; blue filled when on. On
@@ -533,7 +533,7 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
 td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 .rpin.apin:not(.on):hover { border-color: var(--sel-line); background: var(--sel-bg); }
 .rpin.apin.on { border-color: var(--blue); }
-.agroup .bgroup > .apin, .agroup tr .apin, tr[data-rf] > td > .apin.own { display: none; }
+.agroup .bgroup > .apin, .agroup .agroup > .apin, .agroup tr .apin, tr[data-rf] > td > .apin.own, .rpin.apin[hidden] { display: none; }
 /* the tab's room is kept in the frame's first line (and a code block's head, a table's last header cell), so it never
    covers text: --pinr, the tab's width past the frame's 10 px side, and a 4 px gap */
 :root { --pinr: 26px; }
@@ -965,9 +965,9 @@ function addPaths(have, more) {
   return out.slice(0, FILES_MAX);
 }
 function areaRange(key) { const m = /^(.*)#(\d+)-(\d+)$/.exec(String(key || "")); return m ? {rid: m[1], a: +m[2], b: +m[3]} : null; }
-// Two areas never overlap: a rectangle over blocks a..b of reply rid takes in every answered area it touches, and
+// Two frames never overlap: a rectangle over blocks a..b of reply rid takes in every answered area it touches, and
 // those the grown range then touches, so one frame holds them all (extend, never replace). keys: the answered
-// areas. Answers {key, a, b, from}: from, the areas whose answers join in the new one, in reading order. Rows of a
+// areas. Answers {key, a, b, from}: from, the areas taken in, in reading order (areaSync() says which keep their box). Rows of a
 // table the same way: parse rowScope, make rowKey, rid the table ("<message id>#<table>"), a and b its rows.
 function areaMerge(keys, rid, a, b, parse = areaRange, make = areaKey) {
   let lo = a, hi = b, grew = true;
@@ -1001,6 +1001,11 @@ function areaClip(key, reply, answers) {
   for (let n = a; n <= b; n++) {
     const k = rid + "#" + n;
     if (has(k) && bs[n].src !== undefined) list.push({key: k, passage: bs[n].src, text: answers[k].text || "", files: files(k), line: bs[n].last - from});
+    for (const q of g ? Object.keys(answers) : []) {  // a smaller area inside, ending here: after its last block's own
+      const h = areaRange(q);
+      if (h && q !== key && h.rid === rid && h.a >= a && h.b === n && has(q))
+        list.push({key: q, passage: areaMarkdown([reply], [[0, span(h.a, h.b)]]), text: answers[q].text || "", files: files(q), line: bs[n].to - from});
+    }
   }
   if (g && has(key)) list.push({key, passage: text, text: answers[key].text || "", files: files(key), line: bs[b].to - from});
   return {text, answers: list};
@@ -1016,6 +1021,11 @@ function rowClip(key, w, reply, answers) {
   for (let r = w.a; r <= w.b; r++) {
     const k = `${w.rid}#${w.n}.${r}`;
     if (has(k)) list.push({key: k, passage: t.rowSrc[r - 1], text: answers[k].text || "", files: files(k), line: 2 + r - w.a});
+    for (const q of w.many ? Object.keys(answers) : []) {  // smaller rows answered as a whole inside, ending here
+      const h = rowRange(q);
+      if (h && h.many && q !== key && h.rid === w.rid && h.n === w.n && h.a >= w.a && h.b === r && has(q))
+        list.push({key: q, passage: t.rowSrc.slice(h.a - 1, h.b).join("\n"), text: answers[q].text || "", files: files(q), line: 2 + r - w.a});
+    }
   }
   if (w.many && has(key)) list.push({key, passage: rows.join("\n"), text: answers[key].text || "", files: files(key), line: 1 + rows.length});
   return {text: head.concat(rows).join("\n"), answers: list};
@@ -1312,10 +1322,13 @@ function firstCell(row) {
 // (blocks a to b framed), rowAreas [{n, a, b, ans}] (rows a to b of table n framed), whole [answers] (after the
 // reply), plain {block: [lines it could not read]} and loose [answers whose block is not found] (after the reply, as
 // plain text). A block is found by the line its answer was put after (the block's last line, as answer_block() puts
-// it), else by its name; frames never overlap (a second one over the same blocks is loose).
+// it), else by its name; a smaller area may stand inside a larger one that ends later, any other overlap (a second one
+// over the same blocks too) is loose.
 function sentPlace(part) {
   const bs = blocks(part.text), out = {bs, own: {}, rows: {}, areas: [], rowAreas: [], whole: [], plain: {}, loose: []};
   const add = (o, k, v) => (o[k] = o[k] || []).push(v), taken = [], rowsTaken = [];
+  // a to b and c to d cross: they overlap and neither holds the other with an end of its own
+  const clash = (a, b, c, d) => a <= d && c <= b && !((a <= c && d < b) || (c <= a && b < d));
   const named = (b, name) => b.src !== undefined && leadName(b.src) === name;
   for (const a of part.answers) {
     if (a.kind === "whole") { out.whole.push(a); continue; }
@@ -1331,7 +1344,7 @@ function sentPlace(part) {
       if (r < 0) { out.loose.push(a); continue; }
       if (a.kind === "row") { add(out.rows, j + "." + (r + 1), a); continue; }
       const g = {n: j, a: r + 1, b: r + a.n, ans: a};
-      if (g.b > names.length || rowsTaken.some(x => x.n === j && g.a <= x.b && x.a <= g.b)) { out.loose.push(a); continue; }
+      if (g.b > names.length || rowsTaken.some(x => x.n === j && clash(g.a, g.b, x.a, x.b))) { out.loose.push(a); continue; }
       rowsTaken.push(g);
       out.rowAreas.push(g);
       continue;
@@ -1343,7 +1356,7 @@ function sentPlace(part) {
     }
     let s = j < 0 ? -1 : j - a.n + 1;  // an area: its last block, then as many blocks up as it says
     if (j >= 0 && !(s >= 0 && named(bs[s], a.name))) { for (let k = j; k >= 0; k--) if (named(bs[k], a.name)) { s = k; break; } }
-    if (j < 0 || s < 0 || taken.some(x => s <= x[1] && x[0] <= j)) { out.loose.push(a); continue; }
+    if (j < 0 || s < 0 || taken.some(x => clash(s, j, x[0], x[1]))) { out.loose.push(a); continue; }
     taken.push([s, j]);
     out.areas.push({a: s, b: j, ans: a});
   }
@@ -1708,11 +1721,10 @@ function openRowArea(key, text, animate, files) {
     row.innerHTML = boxHtml("Your answer to the rows in the frame. Hold Space to speak it.");
     boxify(row.firstChild);
     const b = boxTr(last, row);
-    b.classList.add("rarea", "rfz");
+    b.classList.add("rarea");
     (own ? own.closest(".boxtr") : last).after(b);
-    for (let el = trs[0]; el; el = el.nextElementSibling) { el.dataset.rf = key; if (el === b) break; }
-    trs[0].classList.add("rf1");
     trs[0].lastElementChild.insertAdjacentHTML("beforeend", areaPinHtml(key));  // Pin on the frame's top-right corner
+    rowFrames(b.closest("table"));
     quickFit(row);
   }
   const t = row.firstChild;
@@ -1721,6 +1733,21 @@ function openRowArea(key, text, animate, files) {
   t.classList.toggle("has", boxFilled(row));
   grow(t);
   return t;
+}
+// The frames of the rows answered as a whole in table tb, the larger over the smaller: an area inside another keeps
+// its box (its answer stays where it was typed) but draws no frame and shows no Pin of its own
+function rowFrames(tb) {
+  tb.querySelectorAll("tr[data-rf]").forEach(el => delete el.dataset.rf);
+  tb.querySelectorAll("tr.rf1, tr.rfz").forEach(el => el.classList.remove("rf1", "rfz"));
+  const len = r => { const g = rowRange(r.dataset.for); return g.b - g.a; };
+  for (const row of [...tb.querySelectorAll("tr.rarea .ansrow.area")].sort((x, y) => len(x) - len(y))) {
+    const g = rowRange(row.dataset.for), z = row.closest("tr");
+    const first = tb.querySelector(`tr.row[data-key="${CSS.escape(`${g.rid}#${g.n}.${g.a}`)}"]`);
+    for (let el = first; el; el = el.nextElementSibling) { el.dataset.rf = row.dataset.for; el.classList.remove("rf1", "rfz"); if (el === z) break; }
+    first.classList.add("rf1");
+    z.classList.add("rfz");
+  }
+  for (const pin of tb.querySelectorAll(".apin:not(.own)")) pin.hidden = pin.closest("tr").dataset.rf !== pin.dataset.for;
 }
 // Pinned rows shown alone (their chip): the table keeps its header row and those rows; the rest go, and the table is
 // no block of its own here (its header row opens no box: the pin keeps the rows, not the table)
@@ -1749,12 +1776,13 @@ function openAreaBox(key, text, animate, files) {
   if (!row) {
     const els = [...rep.querySelectorAll("[data-n]")].filter(el => +el.dataset.n >= g.a && +el.dataset.n <= g.b);
     if (!els.length) return null;
-    const top = el => el.parentElement.classList.contains("bgroup") ? el.parentElement : el;  // a block framed with its box
-    let end = els[els.length - 1];
-    end = top(ownRow(end) || end);  // the last block's own box
+    // what stands for a block in this frame: the block framed with its own box (.bgroup), and the frame of a smaller
+    // area inside this one (one that does not hold the other end)
+    const top = (el, other) => { while (el.parentElement.matches(".bgroup") || (el.parentElement.matches(".agroup") && !el.parentElement.contains(other))) el = el.parentElement; return el; };
+    const end = top(els[els.length - 1], els[0]);
     const box = document.createElement("div");
     box.className = "agroup";
-    top(els[0]).before(box);
+    top(els[0], els[els.length - 1]).before(box);
     for (let el = box.nextElementSibling; el; ) { const next = el.nextElementSibling; box.append(el); if (el === end) break; el = next; }
     row = document.createElement("div");
     row.className = "ansrow area" + (animate ? " new" : "");
@@ -1805,8 +1833,9 @@ function unframe(row) {  // an area's box goes, and its frame: the blocks stand 
   if (pin) pin.remove();
   const tr = row.closest(".boxtr");
   if (tr) {  // rows framed as a whole: the frame is on their cells
-    tr.closest("table").querySelectorAll(`[data-rf="${CSS.escape(row.dataset.for)}"]`).forEach(el => { delete el.dataset.rf; el.classList.remove("rf1"); });
+    const tb = tr.closest("table");
     tr.remove();
+    rowFrames(tb);
     size();
     return;
   }
@@ -3051,20 +3080,22 @@ function sentDraw(pv, sent) {
       let at = tr;
       for (const a of as) { const b = boxTr(tr, roBox(a)); at.after(b); at = b; }
     }
-    for (const g of pl.rowAreas) {  // rows answered as a whole: their frame, their box under the last row's own
+    for (const g of [...pl.rowAreas].sort((x, y) => (x.b - x.a) - (y.b - y.a))) {  // rows answered as a whole: their frame, their box under the last row's own
       const trs = [...els[g.n].querySelectorAll("tr.row")].slice(g.a - 1, g.b), last = trs[trs.length - 1];
       let at = last;
       while (at.nextElementSibling && at.nextElementSibling.classList.contains("boxtr")) at = at.nextElementSibling;
       const b = boxTr(last, roBox(g.ans, true));
-      b.classList.add("rarea", "rfz");
+      b.classList.add("rarea");
       at.after(b);
-      for (let el = trs[0]; el; el = el.nextElementSibling) { el.dataset.rf = "1"; if (el === b) break; }
+      for (let el = trs[0]; el; el = el.nextElementSibling) { el.dataset.rf = "1"; el.classList.remove("rf1", "rfz"); if (el === b) break; }
       trs[0].classList.add("rf1");
+      b.classList.add("rfz");
     }
-    for (const g of pl.areas) {  // an area: its blocks and the boxes under them in one frame, its own box last
-      const box = document.createElement("div"), stop = end[g.b];
+    for (const g of [...pl.areas].sort((x, y) => (x.b - x.a) - (y.b - y.a))) {  // an area: its blocks and the boxes under them in one frame, its own box last
+      const top = el => { while (el.parentElement !== rep) el = el.parentElement; return el; };  // a smaller area's frame
+      const box = document.createElement("div"), stop = top(end[g.b]);
       box.className = "agroup";
-      els[g.a].before(box);
+      top(els[g.a]).before(box);
       for (let el = box.nextElementSibling; el; ) { const next = el.nextElementSibling; box.append(el); if (el === stop) break; el = next; }
       box.append(roBox(g.ans, true));
     }
@@ -3598,7 +3629,7 @@ function areaCopied(els, failed) {
 }
 // The rectangle let go over bs: the blocks it touches get one frame and one answer box under them, caret in it.
 // One paragraph alone opens that paragraph's own box. An answered area it touches is taken in (areaMerge()), its
-// answer kept. An empty area box still open (the window lost the keyboard while it waited) goes first, so frames
+// answer kept where it was typed. An empty area box still open (the window lost the keyboard while it waited) goes first, so frames
 // never nest. Across two replies only the copy: an area's answer goes inside one quoted reply. Answers the box's row.
 // Rows of one table (rw: areaRows()) the same way: one row opens its own box, several get one frame inside the table
 // and one box under the last, taking in the rows answered as a whole that they touch.
@@ -3615,11 +3646,15 @@ function areaSync(bs, rw) {
   const done = [...new Set(Object.keys(answers).filter(k => area(k) && filled(answers[k])).concat(pins))];  // a pinned part is kept as an answered one
   const m = areaMerge(done, scope, Math.min(...ns), Math.max(...ns), parse, rw ? rowKey : areaKey);
   const areas = m.from.filter(k => area(k));
-  const text = areas.map(k => answers[k] ? String(answers[k].text || "").trim() : "").filter(Boolean).join("\n\n");
+  // an answer stays where it was typed (the maintainer, 2026-12-08: "it moves my answer under another question"): only
+  // the areas ending where the grown one ends, whose box stands where its box does, become one with it; an answered
+  // area ending earlier keeps its box and answer, inside the new frame
+  const joined = areas.filter(k => area(k).b === m.b || !filled(answers[k]));
+  const text = joined.map(k => answers[k] ? String(answers[k].text || "").trim() : "").filter(Boolean).join("\n\n");
   const first = rw ? rw.rows[0] : bs[0].el;
   const lone = m.a === m.b && !text && !areas.length && first.classList.contains("para") ? first : null;
   const key = lone ? lone.dataset.key : m.key;
-  for (const k of areas) if (k !== key) dropArea(k);  // taken in
+  for (const k of joined) if (k !== key) dropArea(k);  // taken in
   let t;
   if (lone) {
     if (!ownRow(lone)) aopened.add(key);
@@ -3646,7 +3681,7 @@ function areaSync(bs, rw) {
   t.parentElement.scrollIntoView({block: "nearest"});
   return t.parentElement;
 }
-function dropArea(k) {  // an area taken into another: its answer, draft and box go (its text lives on in the other)
+function dropArea(k) {  // an area that became one with another: its answer, draft and box go (its text lives on in the other)
   clearTimeout(saveJob[k]);
   if (answers[k]) { delete answers[k]; api().draft(S.sid, k, "", ""); }
   if (S && S.answers) delete S.answers[k];
