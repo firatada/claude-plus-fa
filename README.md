@@ -6,6 +6,26 @@ We add to [Claude Code](https://code.claude.com) on Windows, so you never lose a
 
 An independent project, not made or endorsed by Anthropic.
 
+## How to install
+
+You need Windows 10 or 11, [Claude Code](https://code.claude.com) and Python 3.8 or newer on `PATH`. It installs for your user only, with no administrator rights.
+
+Paste this into Claude Code:
+
+```
+Install claude-plus-fa on this PC. Go to the latest release at
+github.com/firatada/claude-plus-fa/releases/latest, download the attached zip
+whose name starts with claude-plus-fa-v (not the source code), unzip it and
+run python install.py in the unzipped folder. If that download does not work,
+clone github.com/firatada/claude-plus-fa and run python install.py there instead.
+```
+
+That is all. Restart any open Claude Code session afterwards.
+
+The same prompt works wherever Claude Code runs on your PC: the terminal, the **Code** tab of the Claude Desktop app, and the VS Code or JetBrains extensions. A chat on claude.ai in the browser cannot do it, because it cannot run commands on your PC.
+
+Or download the `claude-plus-fa-v...zip` file from the [latest release](https://github.com/firatada/claude-plus-fa/releases/latest)'s Assets, extract it, and double-click `install.cmd` in the claude-plus-fa folder.
+
 ## What you get
 
 ### Status line in your terminal
@@ -68,17 +88,7 @@ We start Google Drive for desktop after 30 minutes with Claude Code idle and qui
 
 Before the prompt cache of a large idle session expires, we refresh it in the background, so your next prompt does not pay for the whole context again. Turn it on in Field Agents' **Settings**.
 
-## Install
-
-Needs Windows 10 or 11, with [Claude Code](https://code.claude.com) and Python 3.8 or newer on `PATH`.
-
-Ask Claude Code:
-
-```
-Install claude-plus-fa: download the file claude-plus-fa-v<version>.zip attached to the latest release at github.com/firatada/claude-plus-fa/releases/latest (not the source code), unzip it and run python install.py in the unzipped folder. If that download does not work, clone github.com/firatada/claude-plus-fa instead.
-```
-
-Or download `claude-plus-fa-v<version>.zip` from the latest release's Assets, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session.
+## Updates and removal
 
 To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your own hooks, a shipped skill you changed, `claude-plus.local.json` and your screenshots stay.
 
