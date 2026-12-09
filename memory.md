@@ -177,6 +177,11 @@ This file is an index: before changing or answering anything about a topic that 
 ## Reply to passages and the reply window
 - The ":N" reply (markers, quoted text, the numbered lists, attribution) and the reply window beside the strip (tabs, the tab following the terminal in front, replies from the transcript, markdown with tables, answer boxes and the pictures and files pasted or dropped into them at the caret, the box answering the whole reply, drafts, the quick answers in an empty box): [`memory/reply.md`](./memory/reply.md); pinned replies and pinned framed parts, their chips: [`memory/pins.md`](./memory/pins.md); Copy, each reply's own Send to Session at its foot and Send All to Session sending the answered replies as one answer: [`memory/send.md`](./memory/send.md); the area that copies part of the replies or answers it as a whole: [`memory/area.md`](./memory/area.md); dictation with Space held: [`memory/dictation.md`](./memory/dictation.md); the history list at its left (a session's earlier exchanges, read back from the transcript's end, an older one shown with its own prompt over its replies, Latest with its prompt under them): [`memory/history.md`](./memory/history.md).
 
+## Sign-up and counter server
+- `server/`: a Cloudflare Worker `claude-plus-api` with the D1 database of the same name (maintainer's `firatada.com` Cloudflare account, free plan), live at https://claude-plus-api.firatada-com.workers.dev. Sign-up with consent records, e-mail verification, the anonymous counter (`/ping`, gated by counter consent in the EU), `/consent`, `/delete`, `/health`. What it stores, the endpoints, retention constants (top of `src/worker.js`), deploy: `server/README.md`. Not in the release zip (the zip is an allowlist: `ALWAYS` plus `MANIFEST`), never installed; tested by `python -I tools/test-server.py`.
+- Verification mail goes through Resend with the Worker secret `RESEND_API_KEY`, from `MAIL_FROM`; the secret is not set yet, so `/signup` answers `mail: "disabled"` and sends nothing. The app does not call the server yet.
+- Deploy needs `CLOUDFLARE_ACCOUNT_ID` in the shell (the login has three accounts); nothing about the account is in the repo except the D1 id in `server/wrangler.toml`.
+
 ## Tests
 - Every unit test, page check and window check, what each covers and how it runs: [`memory/tests.md`](./memory/tests.md).
 
