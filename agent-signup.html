@@ -12,8 +12,10 @@
      under it, an empty required one at the press; the button looks disabled but a press says what is missing and
      shakes it), mobile-design.md (no sideways scroll at the panel's 280 px), design.md (in a narrow card an action
      spans its width; no word alone on a last line; what appears is animated), the sign-up consent rules (nothing
-     pre-ticked, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates the
-     button), user-facing-text.md, mascot.md (frame 0 only under reduced motion, as every hero here). -->
+     pre-ticked in the EU, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates
+     the button), user-facing-text.md (say each thing once; the long text stays closed until asked), design.md "What
+     opens... is animated" and "Nothing moves after it is drawn", mascot.md (frame 0 only under reduced motion, as every
+     hero here). The Privacy Notice and the Terms open in place, under the line that names them, never in a browser. -->
 <style>
 body.signup :is(#find, #list, #prefs, #drop, #upd, #sizes, #spend, #note, #foot, #footer, #status, #gear, #usage,
   #count, #replyw, #shots) { display: none !important; }
@@ -62,7 +64,21 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 #signup .su-why { margin-top: 4px; font-size: 11px; color: var(--red); animation: su-drop .16s var(--ease); }
 #signup .su-why[hidden] { display: none; }
 #su-email-note { margin-top: 4px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
-#su-notice { margin-top: 8px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
+/* the Privacy Notice and the Terms, read in place: grows open, scrolls inside its own box, so the button below stays near */
+#signup .su-read { display: grid; grid-template-rows: 0fr; visibility: hidden;
+  transition: grid-template-rows .14s var(--ease), visibility 0s .14s; }
+#signup .su-read.open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .2s var(--ease); }
+#signup .su-read > div { min-height: 0; overflow: hidden; }
+#signup .su-card { margin: 6px 0; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel); }
+#signup .su-text { max-height: min(280px, 40vh); overflow-y: auto; padding: 8px 10px; font-size: 11px;
+  user-select: text; cursor: auto; }
+#signup .su-text h3, #signup .su-text h4 { font-size: 12px; font-weight: 600; text-wrap: balance; }
+#signup .su-text h4 { margin-top: 10px; }
+#signup .su-text p { margin-top: 4px; text-wrap: pretty; }
+#signup .su-text p.li { padding-left: 10px; text-indent: -10px; }
+#signup .su-text p.row { margin-top: 8px; font-weight: 600; }
+#signup .su-foot { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 11px;
+  color: var(--muted); border-top: 1px solid var(--line); }
 #signup .su-link { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); text-decoration: underline; }
 #signup .su-link:hover { filter: brightness(.85); }
 #su-optional { margin: 14px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-wrap: balance; }
@@ -85,9 +101,14 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 #signup .su-chk.opt:hover .su-t b { color: var(--text); }
 #signup .su-chk.on .su-t b { color: var(--text); font-weight: 600; }
 #signup .su-chk:hover { background: var(--hover-bg); }
-#su-counter-info { margin-bottom: 6px; padding: 8px 10px; font-size: 11px; color: var(--muted);
-  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel); text-wrap: pretty; }
-#su-counter-info[hidden] { display: none; }
+/* outside the EU the counter starts on: the same box as a switch (the panel's .sw look), at the row's end */
+#signup .su-chk.switch .su-box { order: 1; margin-left: auto; position: relative; width: 36px; height: 20px; border: 0;
+  border-radius: 10px; background: var(--thumb); transition: background-color .16s; }
+#signup .su-chk.switch .su-box::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--on-accent); transition: transform .16s var(--ease); }
+#signup .su-chk.switch .su-box svg { display: none; }
+#signup .su-chk.switch input:checked + .su-box { background: var(--blue); }
+#signup .su-chk.switch input:checked + .su-box::before { transform: translateX(16px); }
 #su-terms-row { margin-top: 12px; }
 #su-go {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; margin-top: 8px;
@@ -134,21 +155,27 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     </div>
     <div class="su-why" id="su-email-w" role="alert" hidden></div>
     <p id="su-email-note"></p>
-    <p id="su-notice"></p>
+    <div class="su-read" id="su-privacy" role="region"><div><div class="su-card">
+      <div class="su-text" id="su-privacy-text" tabindex="0"></div>
+      <div class="su-foot"><span id="su-privacy-v"></span><button class="su-link" id="su-privacy-hide" type="button"></button></div>
+    </div></div></div>
 
     <h3 id="su-optional"></h3>
     <label class="su-chk opt" id="su-marketing-row"><input type="checkbox" id="su-marketing"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
       <span class="su-t"><b id="su-marketing-b"></b><span id="su-marketing-s"></span></span></label>
-    <label class="su-chk opt" id="su-counter-row" hidden><input type="checkbox" id="su-counter"><span class="su-box"><svg viewBox="0 0 12 12"
+    <label class="su-chk opt" id="su-counter-row"><input type="checkbox" id="su-counter"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
-      <span class="su-t"><b id="su-counter-b"></b><span id="su-counter-s"></span></span></label>
-    <p id="su-counter-info" hidden></p>
+      <span class="su-t"><b id="su-counter-b"></b><span id="su-counter-s"></span><span id="su-counter-off"></span></span></label>
 
     <label class="su-chk" id="su-terms-row"><input type="checkbox" id="su-terms" aria-describedby="su-terms-w"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
       <span class="su-t"><b id="su-terms-b"></b></span></label>
     <div class="su-why" id="su-terms-w" role="alert" hidden></div>
+    <div class="su-read" id="su-terms-read" role="region"><div><div class="su-card">
+      <div class="su-text" id="su-terms-read-text" tabindex="0"></div>
+      <div class="su-foot"><span id="su-terms-read-v"></span><button class="su-link" id="su-terms-read-hide" type="button"></button></div>
+    </div></div></div>
 
     <button id="su-go" type="submit" aria-disabled="true"></button>
     <div id="su-err" role="alert"></div>
@@ -165,15 +192,52 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   let W = null, tried = false, busy = false, left = false;
   const api = () => window.pywebview.api;
 
-  // a sentence with {link}: the words around it, the link text as a button that opens the page outside the panel
-  function withLink(el, template, linkText, which) {
+  // a sentence with {link}: the words around it, the link text as a button that opens and closes the text `read`
+  function withLink(el, template, linkText, read) {
     const [a, b] = template.split("{link}");
     el.textContent = "";
     el.append(document.createTextNode(a || ""));
     const l = document.createElement("button");
     l.type = "button"; l.className = "su-link"; l.textContent = linkText;
-    l.onclick = e => { e.preventDefault(); e.stopPropagation(); api().signup_link(which); };
+    l.setAttribute("aria-controls", "su-" + read);
+    l.setAttribute("aria-expanded", "false");
+    l.onclick = e => { e.preventDefault(); e.stopPropagation(); unfold(read, !$(read).classList.contains("open")); };
     el.append(l, document.createTextNode(b || ""));
+  }
+  const opener = read => view.querySelector('[aria-controls="su-' + read + '"]');
+  function unfold(read, open) {
+    // the form is centred: its top is held where it stands, so the pressed link does not slide away
+    const inner = view.querySelector(".su-in");
+    if (open && !inner.style.marginTop) inner.style.marginTop = getComputedStyle(inner).marginTop;
+    $(read).classList.toggle("open", open);
+    opener(read).setAttribute("aria-expanded", String(open));
+  }
+  // a legal text from its lines: "## " the title, "### " a heading, "- " a point, "|" a table (each row as its name,
+  // then one line per column), anything else a paragraph
+  function legal(el, lines) {
+    el.textContent = "";
+    const add = (tag, text, cls) => {
+      const e = document.createElement(tag);
+      e.textContent = text;
+      if (cls) e.className = cls;
+      el.append(e);
+    };
+    let head = null;
+    for (const line of lines) {
+      if (line.startsWith("|")) {
+        const cells = line.split("|").slice(1, -1).map(c => c.trim());
+        if (cells.every(c => /^-+$/.test(c))) continue;
+        if (!head) { head = cells; continue; }
+        add("p", cells[0], "row");
+        cells.slice(1).forEach((c, i) => add("p", head[i + 1] + (head[i + 1].endsWith("?") ? " " : ": ") + c));
+        continue;
+      }
+      head = null;
+      if (line.startsWith("### ")) add("h4", line.slice(4));
+      else if (line.startsWith("## ")) add("h3", line.slice(3));
+      else if (line.startsWith("- ")) add("p", "• " + line.slice(2), "li");
+      else add("p", line);
+    }
   }
   function button(text, spinning) {
     $("go").textContent = "";
@@ -196,19 +260,29 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("heading").textContent = W.heading;
     $("email-l").textContent = W.email_label;
     $("email").placeholder = W.email_placeholder;
-    $("email-note").textContent = W.email_note;
+    withLink($("email-note"), W.email_note, W.notice_link, "privacy");
     $("email-x").setAttribute("aria-label", W.clear || "Clear");
-    withLink($("notice"), W.notice, W.notice_link, "privacy");
     $("optional").textContent = W.optional;
     $("marketing-b").textContent = W.marketing_label;
     $("marketing-s").textContent = W.marketing_text;
-    // the EU: a box of its own, unticked; elsewhere a line, and the counter on by default
-    $("counter-row").hidden = !v.eu;
-    $("counter-info").hidden = !!v.eu;
-    $("counter-b").textContent = v.eu ? W.counter_eu_label : "";
-    $("counter-s").textContent = v.eu ? W.counter_eu_text : "";
-    $("counter-info").textContent = v.eu ? "" : W.counter_notice;
-    withLink($("terms-b"), W.terms, W.terms_link, "terms");
+    // the EU: a box of its own, unticked; elsewhere a switch, on
+    $("counter-row").classList.toggle("switch", !v.eu);
+    $("counter").setAttribute("role", v.eu ? "checkbox" : "switch");
+    $("counter").checked = !v.eu;
+    $("counter-b").textContent = W.counter_label;
+    $("counter-s").textContent = v.eu ? W.counter_consent : "";
+    $("counter-s").hidden = !v.eu;
+    $("counter-off").textContent = W.counter_off;
+    withLink($("terms-b"), W.terms, W.terms_link, "terms-read");
+    for (const [read, title, lines] of [["privacy", W.notice_link, W.privacy_text], ["terms-read", W.terms_link, W.terms_text]]) {
+      legal($(read + "-text"), lines);
+      $(read).setAttribute("aria-label", title);
+      $(read + "-v").textContent = W.text_foot;
+      $(read + "-hide").textContent = W.hide;
+      $(read + "-text").scrollTop = 0;
+      unfold(read, false);
+    }
+    view.querySelector(".su-in").style.marginTop = "";
     button(W.button);
     $("err").textContent = "";
     refresh();
@@ -239,6 +313,8 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   function shake(els) {
     for (const e of els) { e.classList.remove("su-shake"); void e.offsetWidth; e.classList.add("su-shake"); }
   }
+  for (const read of ["privacy", "terms-read"])
+    $(read + "-hide").onclick = () => { unfold(read, false); opener(read).focus(); };
   $("email").addEventListener("input", () => { $("err").textContent = ""; refresh(); });
   $("email").addEventListener("blur", () => { if ($("email").value.trim()) { left = true; refresh(); } });
   $("email-x").addEventListener("mousedown", e => e.preventDefault());
@@ -280,9 +356,11 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     const h = $("hero"), cs = getComputedStyle(view);
     h.hidden = false;
     h.style.width = h.style.height = "0px";
+    view.querySelector(".su-in").style.marginTop = "";
     // on top the form is as tall as its content, up to its max-height
     const room = onTop() ? parseFloat(cs.maxHeight) : view.clientHeight;
-    const free = room - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - view.querySelector(".su-in").offsetHeight;
+    const read = [...view.querySelectorAll(".su-read")].reduce((n, e) => n + e.offsetHeight, 0);  // an open text may scroll
+    const free = room - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - view.querySelector(".su-in").offsetHeight + read;
     h.style.width = h.style.height = Math.max(HERO_MIN, Math.min(HERO, Math.floor(free) || HERO)) + "px";
     sprite(h, IDLE);
   }

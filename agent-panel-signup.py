@@ -14,9 +14,6 @@
 import ctypes, json, os, re, sys, time, urllib.error, urllib.request, uuid
 
 SERVER = "https://claude-plus-api.firatada-com.workers.dev"
-# the pages are not published yet: held here, the one place that names them
-TERMS_URL = "https://firatada.com/claude-plus-fa/terms"
-PRIVACY_URL = "https://firatada.com/claude-plus-fa/privacy"
 NET_WAIT = 15          # seconds a call to the server may take
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.path.join(HERE, "agent-panel-signup-texts.json")
@@ -243,8 +240,8 @@ def call(path, body):
 
 # ----- sign-up -----
 def signup(email, terms, marketing, counter):
-    """The Continue press. `counter` is the EU box's tick, ignored elsewhere (there the counter starts on, announced
-    by the notice line). {"ok": True} once the account is kept, else {"err": key} with key one of no_email, bad_email,
+    """The Continue press. `counter` is the counter's control: in the EU a box (its tick is the consent), elsewhere a
+    switch that starts on (left on: null is sent; turned off: false). {"ok": True} once the account is kept, else {"err": key} with key one of no_email, bad_email,
     no_terms, local, offline, server, too_many; nothing is kept on a failure, so the screen stays as it was."""
     if not enabled():
         return {"err": "disabled"}
@@ -261,7 +258,7 @@ def signup(email, terms, marketing, counter):
     reg, version = region(), text_version()
     marketing = marketing is True
     body = {"email": email, "install_id": iid, "terms_version": version, "notice_version": version,
-            "marketing_consent": marketing, "counter_consent": (counter is True) if reg == "eu" else None,
+            "marketing_consent": marketing, "counter_consent": (counter is True) if reg == "eu" else (False if counter is False else None),
             "counter_region": reg, "app_version": app_version(), "locale": locale_name()}
     try:
         got = call("/signup", body)
@@ -411,11 +408,3 @@ def page(html):
     data = json.dumps({"view": view(), "due": due}).replace("</", "<\\/")
     html = html.replace("<!--signup-->", "<script>window.SIGNUP = %s;</script>\n%s" % (data, part), 1)
     return html.replace("\n<body>\n", '\n<body class="signup">\n', 1) if due else html
-
-
-def open_link(which):
-    """The form's two links, opened in the browser, never inside the panel."""
-    try:
-        os.startfile({"terms": TERMS_URL, "privacy": PRIVACY_URL}[which])
-    except (KeyError, OSError):
-        pass

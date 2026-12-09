@@ -23,8 +23,8 @@
 #     search, foot or window button beside it, no sideways scroll, the panel's hero big over the title (smaller at a small height, gone with the form), Continue in sight at the usual height, at a small
 #     height the form's own area scrolls and not the window; after Continue the cards are there; after Delete My Data
 #     the form is back at once; on the top dock the form drops under the strip;
-#   - the form: nothing pre-ticked, the EU variant (a box) and the other (a notice line), the
-#     Privacy Notice link has no box, Continue looks unavailable until the e-mail looks right and the Terms are ticked
+#   - the form: the EU variant (an unticked box) and the other (a switch, on), the Privacy Notice and the Terms open
+#     and close in place under their links, the notice link has no box, Continue looks unavailable until the e-mail looks right and the Terms are ticked
 #     and a press then marks the fields and calls nothing, a wrong e-mail is marked with its reason, an optional box
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
 #   - the texts: English and Turkish hold the same keys, and the page carries none of the words.
@@ -281,7 +281,7 @@ class InstallId(Base):
 
 
 class Signup(Base):
-    def go(self, email="Me@Example.invalid", terms=True, marketing=False, counter=False):
+    def go(self, email="Me@Example.invalid", terms=True, marketing=False, counter=True):
         return S.signup(email, terms, marketing, counter)
 
     def test_the_body_is_the_servers_fields_and_nothing_else(self):
@@ -301,15 +301,18 @@ class Signup(Base):
         self.assertRegex(body["app_version"], r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
         self.assertRegex(body["locale"], r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,2}$")
 
-    def test_eu_counter_is_the_boxes_tick_and_elsewhere_it_is_null(self):
+    def test_eu_counter_is_the_boxes_tick_and_elsewhere_null_unless_switched_off(self):
         self.on()
         self.region_is("eu")
         self.go(counter=False)
         self.assertIs(Stub.calls[-1][2]["counter_consent"], False)  # a refusal is recorded, and Continue still works
         self.region_is("other")
-        self.go(counter=True)  # no box there: whatever the page sent is ignored, the notice line says it is on
+        self.go(counter=True)  # the switch left on: no consent is asked there
         self.assertIsNone(Stub.calls[-1][2]["counter_consent"])
         self.assertEqual(Stub.calls[-1][2]["counter_region"], "other")
+        self.go(counter=False)  # switched off: recorded, and the counter does not run
+        self.assertIs(Stub.calls[-1][2]["counter_consent"], False)
+        self.assertFalse(S.counter_on(S.account(), "other"))
 
     def test_account_is_kept_and_never_the_marketing_box_gate(self):
         self.on()
@@ -575,7 +578,7 @@ def api_of(ns):
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Api")
-    fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("signup_submit", "signup_link")]
+    fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("signup_submit",)]
     space = {}
     exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
     return type("A", (), space)()
@@ -590,15 +593,15 @@ class Texts(Base):
         self.assertEqual(keys(t["en"]), keys(t["tr"]))
         self.assertTrue(t["version"])
         for lang in ("en", "tr"):
-            self.assertIn("{link}", t[lang]["notice"])
+            self.assertIn("{link}", t[lang]["email_note"])
             self.assertIn("{link}", t[lang]["terms"])
-            for k in ("counter_eu_label", "counter_notice", "marketing_text", "button"):
+            for k in ("counter_label", "counter_consent", "counter_off", "marketing_text", "button", "hide", "text_foot"):
                 self.assertTrue(t[lang][k].strip(), (lang, k))
         # no word of the sign-up text may sit in the page: it comes from the file
         with open(os.path.join(ROOT, "agent-signup.html"), encoding="utf-8") as f:
             page = f.read()
         for lang in ("en", "tr"):
-            for k in ("heading", "email_note", "optional", "marketing_label", "counter_notice", "button"):
+            for k in ("heading", "email_note", "optional", "marketing_label", "counter_off", "button"):
                 self.assertNotIn(t[lang][k], page, (lang, k))
 
     def test_a_missing_turkish_key_falls_back_to_english(self):
@@ -606,9 +609,13 @@ class Texts(Base):
         self.assertEqual(w["heading"], "Hesabınızı oluşturun")
         self.assertEqual(S.words("zz")["heading"], "Create your account")
 
-    def test_the_links_are_held_as_constants(self):
-        self.assertEqual(S.TERMS_URL, "https://firatada.com/claude-plus-fa/terms")
-        self.assertEqual(S.PRIVACY_URL, "https://firatada.com/claude-plus-fa/privacy")
+    def test_the_legal_texts_are_data_with_their_headings(self):
+        t = S.texts()
+        for lang in ("en", "tr"):
+            for k in ("privacy_text", "terms_text"):
+                self.assertTrue(t[lang][k][0].startswith("## "), (lang, k))
+                self.assertTrue(any(l.startswith("### ") for l in t[lang][k]), (lang, k))
+        self.assertIn("[contact e-mail]", "".join(t["en"]["privacy_text"]))  # the draft's open facts stay visible
 
 
 # ---------- the panel's page with the form in it, in headless Edge ----------
@@ -654,12 +661,34 @@ MEASURE = r"""<script>
   if (window.__only === "layout") { parent.document.getElementById("tout").textContent = JSON.stringify(o); return; }
   o.start = {heading: q("heading").textContent, lang: el("signup").lang, pageLang: document.documentElement.lang,
              ticked: [...el("signup").querySelectorAll("input[type=checkbox]")].map(c => c.checked),
-             counterBox: !q("counter-row").hidden, counterInfo: q("counter-info").hidden ? "" : q("counter-info").textContent,
-             emailNote: q("email-note").textContent, noticeText: q("notice").textContent, noticeLink: q("notice").querySelector(".su-link").textContent,
-             noticeBoxes: q("notice").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
+             counterSwitch: q("counter-row").classList.contains("switch"), counterRole: q("counter").getAttribute("role"),
+             counterText: [...q("counter-row").querySelectorAll(".su-t > *")].filter(e => !e.hidden).map(e => e.textContent),
+             emailNote: q("email-note").textContent, noticeLink: q("email-note").querySelector(".su-link").textContent,
+             noticeBoxes: q("email-note").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
              buttons: [...el("signup").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
              termsText: q("terms-b").textContent, focus: document.activeElement.id,
              order: [...q("form").children].map(e => e.id.replace("su-", "") || e.tagName)};
+  // each legal link opens its text in place, under it; Hide or the link again closes it
+  // headless virtual time draws no frames, so a transition would stay at its start
+  document.head.insertAdjacentHTML("beforeend", "<style>#signup .su-read { transition: none !important; }</style>");
+  const reading = async (read, link) => {
+    const box = q(read), l = q(link).querySelector(".su-link"), text = q(read + "-text");
+    const state = () => ({expanded: l.getAttribute("aria-expanded"), seen: getComputedStyle(box).visibility === "visible",
+                          height: Math.round(box.getBoundingClientRect().height)});
+    const r = {shut: state(), top: l.getBoundingClientRect().top};
+    l.click(); await wait(400);
+    r.open = state(); r.moved = l.getBoundingClientRect().top - r.top;
+    r.scrolls = text.scrollHeight > text.clientHeight; r.title = text.querySelector("h3").textContent;
+    r.headings = text.querySelectorAll("h4").length; r.foot = q(read + "-v").textContent;
+    r.wide = text.scrollWidth - text.clientWidth; r.ticked = q("terms").checked;
+    q(read + "-hide").click(); await wait(400);
+    r.hidden = state(); r.focusBack = document.activeElement === l;
+    l.click(); await wait(400); l.click(); await wait(400);
+    r.again = state();
+    return r;
+  };
+  o.privacy = await reading("privacy", "email-note");
+  o.terms = await reading("terms-read", "terms-b");
   // a press with nothing filled marks the fields and calls nothing
   q("go").click(); await wait(30);
   o.empty = mark();
@@ -668,7 +697,8 @@ MEASURE = r"""<script>
   type("me@example.invalid"); await wait(30);
   o.good = mark();
   // an optional box never gates it, the Terms do
-  tick("marketing", true); tick("marketing", false); tick("counter", false);
+  const was = q("counter").checked;
+  tick("marketing", true); tick("marketing", false); tick("counter", !was); tick("counter", was);
   await wait(10);
   o.optionalAlone = mark();
   q("go").click(); await wait(30);
@@ -723,7 +753,7 @@ def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, on
         raise unittest.SkipTest("Microsoft Edge is not installed")
     page = panel_with_form(eu, lang)
     stub = ("<script>onerror = (m, f, l, c) => { window.__err = m + ' @' + l + ':' + c; }; window.__calls = []; window.__next = null; window.__setting = null; window.__only = %s; %s"
-            "const stubApi = {signup_link: () => {}, "
+            "const stubApi = {"
             "set_setting: () => Promise.resolve(window.__setting), settings: () => Promise.resolve([]), "
             "signup_submit: (...a) => { window.__calls.push(a); return Promise.resolve(window.__next || {err: 'server'}); }};"
             "window.pywebview = {api: new Proxy(stubApi, {get: (t, k) => t[k] || (() => Promise.resolve(null))})};"
@@ -746,7 +776,7 @@ def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, on
         with open(path, "w", encoding="utf-8") as f:
             f.write(page)
         r = subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                            "--user-data-dir=" + os.path.join(d, "profile"), "--virtual-time-budget=5000", "--dump-dom",
+                            "--user-data-dir=" + os.path.join(d, "profile"), "--virtual-time-budget=15000", "--dump-dom",
                             "--window-size=%d,%d" % (max(width, 500) + 40, height + 200), "--force-device-scale-factor=1"] +
                            (["--force-prefers-reduced-motion"] if reduced else []) + ["file:///" + path.replace("\\", "/")],
                            capture_output=True, text=True, encoding="utf-8", timeout=90)
@@ -839,24 +869,42 @@ class Page(unittest.TestCase):
 
     def test_the_first_look_has_nothing_ticked_and_the_right_variant(self):
         for o in (self.eu, self.other):
-            self.assertEqual(o["start"]["ticked"], [False, False, False])
             self.assertEqual(o["start"]["go"], "true")
             self.assertEqual(o["start"]["buttons"], ["Continue"])  # one button, no Skip
-            self.assertEqual(o["start"]["emailNote"], S.words("en")["email_note"])
+            self.assertEqual(o["start"]["emailNote"], S.words("en")["email_note"].replace("{link}", "Privacy Notice"))
             self.assertEqual(o["start"]["noticeLink"], "Privacy Notice")
             self.assertEqual(o["start"]["noticeBoxes"], 0)  # a link, never a box
-            self.assertEqual(o["start"]["noticeText"], "How we handle your data is explained in the Privacy Notice.")
             self.assertEqual(o["start"]["termsText"], "I accept the Terms of Use.")
             self.assertEqual(o["start"]["focus"], "su-email")
-        self.assertTrue(self.eu["start"]["counterBox"])
-        self.assertEqual(self.eu["start"]["counterInfo"], "")
-        self.assertFalse(self.other["start"]["counterBox"])
-        self.assertTrue(self.other["start"]["counterInfo"].startswith("Usage counter is on."))
+        # the EU: an unticked consent box; elsewhere a switch, on
+        eu, other = self.eu["start"], self.other["start"]
+        self.assertEqual(eu["ticked"], [False, False, False])
+        self.assertEqual(other["ticked"], [False, True, False])
+        self.assertEqual((eu["counterSwitch"], eu["counterRole"]), (False, "checkbox"))
+        self.assertEqual((other["counterSwitch"], other["counterRole"]), (True, "switch"))
+        self.assertEqual(eu["counterText"], ["Usage counter", "Count my install.", "Turn it off any time in Settings."])
+        self.assertEqual(other["counterText"], ["Usage counter", "Turn it off any time in Settings."])
+
+    def test_the_legal_texts_open_in_place(self):
+        for key, title in (("privacy", "Privacy Notice for claude-plus-fa"), ("terms", "Terms of Use for claude-plus-fa")):
+            r = self.eu[key]
+            self.assertEqual(r["shut"], {"expanded": "false", "seen": False, "height": 0})
+            self.assertEqual((r["open"]["expanded"], r["open"]["seen"]), ("true", True))
+            self.assertTrue(100 < r["open"]["height"] <= 330, r["open"])  # its own box: Continue stays near
+            self.assertTrue(r["scrolls"])
+            self.assertEqual(r["wide"], 0)
+            self.assertTrue(r["title"].startswith(title), r["title"])
+            self.assertGreater(r["headings"], 5)
+            self.assertEqual(r["foot"], "Version v1")
+            self.assertEqual((r["hidden"], r["again"]), (r["shut"], r["shut"]))
+            self.assertTrue(r["focusBack"])
+            self.assertFalse(r["ticked"])  # opening the Terms does not tick them
+        self.assertAlmostEqual(self.eu["privacy"]["moved"], 0, delta=1)  # the pressed link stays where it was
 
     def test_notice_comes_before_the_optional_boxes_and_terms_last(self):
         order = self.eu["start"]["order"]
-        self.assertEqual(order.index("email-note") + 1, order.index("notice"))
-        self.assertLess(order.index("notice"), order.index("optional"))
+        self.assertEqual(order.index("email-note") + 1, order.index("privacy"))
+        self.assertLess(order.index("privacy"), order.index("optional"))
         self.assertLess(order.index("optional"), order.index("marketing-row"))
         self.assertLess(order.index("counter-row"), order.index("terms-row"))
         self.assertLess(order.index("terms-row"), order.index("go"))
@@ -890,6 +938,7 @@ class Page(unittest.TestCase):
         self.assertEqual(o["goText"], "Continue")
         self.assertEqual(o["go"], "false")  # it can be pressed again
         self.assertEqual(self.eu["failedArgs"], ["me@example.invalid", True, False, False])
+        self.assertEqual(self.other["failedArgs"], ["me@example.invalid", True, False, True])  # the switch left on
 
     def test_the_second_press_does_nothing_and_the_button_spins(self):
         o = self.eu["busy"]
@@ -897,13 +946,14 @@ class Page(unittest.TestCase):
         self.assertTrue(o["spin"])
         self.assertEqual(o["goText"], "Continuing")
         self.assertEqual(self.eu["busyArgs"], ["me@example.invalid", True, True, True])
-        self.assertEqual(self.other["busyArgs"], ["me@example.invalid", True, True, True])  # the server ignores a tick there
+        self.assertEqual(self.other["busyArgs"], ["me@example.invalid", True, True, True])
 
     def test_turkish_and_reduced_motion(self):
         tr = edge_page(True, "tr")
         self.assertEqual((tr["start"]["lang"], tr["start"]["pageLang"]), ("tr", "en"))
         self.assertEqual(tr["start"]["heading"], "Hesabınızı oluşturun")
-        self.assertEqual(tr["start"]["noticeText"], "Verilerinizi nasıl işlediğimiz Aydınlatma Metni'nde anlatılır.")
+        self.assertEqual(tr["start"]["noticeLink"], "Gizlilik Bildirimi")
+        self.assertEqual(tr["privacy"]["foot"], "Sürüm v1")
         self.assertEqual(tr["start"]["buttons"], ["Devam"])
         rm = edge_page(True, reduced=True)
         self.assertEqual(rm["empty"]["calls"], 0)

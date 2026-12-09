@@ -5535,11 +5535,6 @@ class Api:
             append_log(PANEL_LOG, "sign-up failed: %s" % type(e).__name__)
             return {"err": "server"}
 
-    def signup_link(self, which):
-        mod = signup_py()
-        if mod:
-            mod.open_link(which)
-
     def update_now(self):
         self._p.used = time.time()
         self._p.update_now()

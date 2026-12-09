@@ -43,7 +43,7 @@ def main():
         result["module_loaded"] = bool(mod)
         result["screen_due_before"] = mod.screen_due()
         email = "claudeplus-test-%s@example.invalid" % uuid.uuid4().hex[:10]
-        r = mod.signup(email, True, False, False)  # what the form's Continue calls
+        r = mod.signup(email, True, False, True)  # what the form's Continue calls
         result["signup"] = {k: v for k, v in r.items() if k != "token"}
         result["account_kept"] = bool(mod.account())
         result["screen_due_after"] = mod.screen_due()
