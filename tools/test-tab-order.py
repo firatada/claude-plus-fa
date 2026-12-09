@@ -180,6 +180,21 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   up(at);
   await later(300);
   o.released = [ids() === "n" + kept, T.tabs.slice(-1)[0]];
+  // working tabs breathe (asked 2026-12-09): only the ones whose head dot is "work", in step, no size change, not restarted by a redraw
+  const wk = (w, on) => ({tabs: [..."abcde"].map(i => ({sid: i, name: "session " + i, dot: w.includes(i) ? "work" : "open", on: i === on, full: i})),
+    meta: {where: "", line: ""}, open: true});
+  reply.head(wk("", "a")); await later(50);
+  const w0 = tab("b").getBoundingClientRect().width;
+  reply.head(wk("ad", "a")); await later(700);
+  const anim = id => tab(id).getAnimations().find(a => a.animationName === "unsent");
+  const t1 = anim("d").currentTime;
+  reply.head(wk("ad", "a")); await later(30);
+  o.work = [tabs().map(t => t.classList.contains("work") ? t.dataset.sid : "").join(""), !!anim("a"), !anim("b"),
+    anim("a").currentTime === anim("d").currentTime, anim("d").currentTime >= t1, tab("b").getBoundingClientRect().width === w0,
+    getComputedStyle(tab("a")).animationDuration];
+  reply.head(wk("d", "a")); await later(50);
+  o.workOff = [!anim("a"), !!anim("d")];
+  reply.head(head([..."abcde"], "a")); await later(50);
   // two rows: a tab of the second dragged into the first
   const many = [..."ABCDEFGHIJKLMN"];
   reply.head(head(many, "A"));
@@ -229,6 +244,10 @@ class TabsPage(unittest.TestCase):
     def test_a_head_waits_for_the_release(self):
         self.assertTrue(self.o["held"])
         self.assertEqual(self.o["released"], [True, "c"])
+
+    def test_working_tabs_breathe_in_step_and_a_redraw_does_not_restart_it(self):
+        self.assertEqual(self.o["work"], ["ad", True, True, True, True, True, "2s"])
+        self.assertEqual(self.o["workOff"], [True, True])
 
     def test_a_tab_of_the_second_row_goes_into_the_first(self):
         self.assertGreater(self.o["rows"], 1)

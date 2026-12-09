@@ -222,6 +222,11 @@ body.sizing { user-select: none; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
 .tab .nm.cut { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
   -webkit-line-clamp: 2; }
+/* a tab whose session works (head dot "work": the turn runs, as #working says for the shown one) breathes with the History
+   unsent row's own keyframes and period, its face only (asked 2026-12-09); drawHead() syncs the start so a redraw does not restart it.
+   Reduced motion: the steady tint and a dotted underline of the name, so the mark is not colour alone */
+.tab.work { animation: unsent 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .tab.work { animation: none; background: var(--hit); } .tab.work .nm { text-decoration: underline dotted; text-underline-offset: 2px; } }
 .tab .dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ask { background: var(--red); }
 @keyframes turn { to { transform: rotate(360deg); } }
@@ -4044,7 +4049,8 @@ function drawHead(h) {
     else h = {...h, tabs: [...h.tabs].sort((a, b) => at(a.sid) - at(b.sid))};
   }
   const before = tabRects();
-  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
+  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}${t.dot === "work" ? " work" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
+  for (const a of $("tabs").getAnimations({subtree: true})) if (a.animationName === "unsent") a.startTime = 0;  // one beat for every tab, kept across redraws
   tabFit();
   glide(before);
   const f = $("fold");
