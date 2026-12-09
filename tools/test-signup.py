@@ -20,7 +20,7 @@
 #     set_setting(), send_ping(), signup_page(), the page's signup_submit, and show_at_start() (a form that is due shows
 #     the panel and brings it forward, even one that was hidden before an update);
 #   - the panel's real page in headless Edge at its 280 px: the form in the cards' place and centred in it, no card,
-#     search, foot or window button beside it, no sideways scroll, Continue in sight at the usual height, at a small
+#     search, foot or window button beside it, no sideways scroll, the panel's hero big over the title (smaller at a small height, gone with the form), Continue in sight at the usual height, at a small
 #     height the form's own area scrolls and not the window; after Continue the cards are there; after Delete My Data
 #     the form is back at once; on the top dock the form drops under the strip;
 #   - the form: nothing pre-ticked, the EU variant (a box) and the other (a notice line), the
@@ -29,7 +29,7 @@
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
 #   - the texts: English and Turkish hold the same keys, and the page carries none of the words.
 # Run: python -I tools/test-signup.py   (the page tests need Microsoft Edge)
-import ast, html, http.server, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
+import ast, base64, html, http.server, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -626,6 +626,12 @@ MEASURE = r"""<script>
                        shaking: document.querySelectorAll(".su-shake").length});
   const seen = id => !!el(id) && el(id).getClientRects().length > 0 && getComputedStyle(el(id)).visibility !== "hidden";
   const AROUND = ["find", "q", "new", "list", "bottom", "footer", "status", "gear", "usage", "count", "replyw", "shots", "prefs"];
+  const heroBox = () => {
+    const e = q("hero"), r = e.getBoundingClientRect(), t = q("heading").getBoundingClientRect(),
+          a = el("signup").getBoundingClientRect();
+    return {seen: seen("su-hero"), w: r.width, h: r.height, gap: t.top - r.bottom, off: (r.left + r.right - a.left - a.right) / 2,
+            strip: e.style.backgroundImage.slice(0, 20)};
+  };
   const layout = () => {
     const a = el("signup"), b = a.getBoundingClientRect(), i = a.querySelector(".su-in").getBoundingClientRect(),
           g = q("go").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect();
@@ -634,7 +640,7 @@ MEASURE = r"""<script>
             above: i.top - b.top, below: b.bottom - i.bottom, leftGap: i.left - b.left, rightGap: b.right - i.right,
             wide: [document.documentElement.scrollWidth, innerWidth, a.scrollWidth, a.clientWidth],
             tall: [document.documentElement.scrollHeight, innerHeight, a.scrollHeight, a.clientHeight],
-            go: [g.top, g.bottom], headerTop: h.top,
+            go: [g.top, g.bottom], headerTop: h.top, hero: heroBox(),
             hideRight: innerWidth - el("hide").getBoundingClientRect().right,
             past: [...a.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + .5 && e.type !== "checkbox").length};
   };
@@ -684,7 +690,7 @@ MEASURE = r"""<script>
   o.busyArgs = calls[1];
   // success: the cards where the form was
   answer({ok: true}); await wait(400);
-  o.after = {form: seen("signup"), cards: [...document.querySelectorAll("#list .card[data-id]")].filter(c => c.getClientRects().length).length,
+  o.after = {hero: seen("su-hero"), form: seen("signup"), cards: [...document.querySelectorAll("#list .card[data-id]")].filter(c => c.getClientRects().length).length,
              visible: AROUND.filter(seen)};
   // Delete My Data in Settings: the form again, at once, empty
   window.__setting = {rows: [], t: "Deleted.", err: false, signup: window.SIGNUP.view};
@@ -724,6 +730,12 @@ def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, on
             "addEventListener('DOMContentLoaded', () => dispatchEvent(new Event('pywebviewready')));</script>"
             % (json.dumps(only), "window.DOCK = 'top';" if top else ""))
     page = page.replace("<head>", "<head>" + stub, 1)
+    # the hero's idle strips, as the panel inlines them
+    strips = {}
+    for name in ("hero-idle", "hero-idle@2x"):
+        with open(os.path.join(ROOT, "mascot", name + ".webp"), "rb") as f:
+            strips[name] = "data:image/webp;base64," + base64.b64encode(f.read()).decode("ascii")
+    page = page.replace("/*MASCOT*/", "window.MASCOT = %s;" % json.dumps(strips), 1)
     at = page.rindex("</body>")
     page = page[:at] + MEASURE + page[at:]
     page = ('<meta charset="utf-8"><pre id="tout"></pre><iframe id="f" width="%d" height="%d" style="border:0"></iframe><script>'
@@ -781,6 +793,18 @@ class Page(unittest.TestCase):
             for lang in ("en", "tr"):
                 v = edge_page(True, lang, height=height, only="layout")["layout"]
                 self.assertLessEqual(v["go"][1], height, (height, lang, v))
+
+    def test_the_hero_stands_big_over_the_title(self):
+        for o in (self.eu, self.other):
+            h = o["layout"]["hero"]
+            self.assertTrue(h["seen"])
+            self.assertEqual((h["w"], h["h"]), (112, 112))  # 40 % of the panel's width
+            self.assertEqual(h["gap"], 8)  # above the title, never over it
+            self.assertAlmostEqual(h["off"], 0, delta=1)
+            self.assertTrue(h["strip"].startswith('url("data:image'))
+            self.assertFalse(o["after"]["hero"])  # gone with the form
+        low = edge_page(True, height=420, only="layout")["layout"]["hero"]
+        self.assertEqual((low["w"], low["gap"]), (32, 8))  # smaller where there is no room
 
     def test_a_low_panel_scrolls_the_form_not_the_window(self):
         v = edge_page(True, height=420, only="layout")["layout"]

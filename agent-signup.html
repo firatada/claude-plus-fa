@@ -2,7 +2,8 @@
      own: agent-panel-signup.py page() puts this part into agent-panel.html at its "signup" mark, only when
      "signup_screen" is true in claude-plus.local.json; with the switch off none of it is in the page. While
      <body> carries "signup" the cards, the search, the foot and the header's count and window buttons are not shown;
-     the header (its drag and the hide button) stays. The class is on <body> before the first draw when no account is
+     the header (its drag and the hide button) stays. Over the heading stands the panel's own hero (its sprite(), the
+     idle strip), HERO px, smaller only where the form would not fit otherwise. The class is on <body> before the first draw when no account is
      kept, so the cards never flash first. None of the form's words are here: every string comes from
      agent-panel-signup-texts.json through window.SIGNUP. Rules followed (mindmap/design.md and its children):
      login.md (a centred heading and nothing else centred, the button spins from the press until the form is gone, a
@@ -12,7 +13,7 @@
      shakes it), mobile-design.md (no sideways scroll at the panel's 280 px), design.md (in a narrow card an action
      spans its width; no word alone on a last line; what appears is animated), the sign-up consent rules (nothing
      pre-ticked, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates the
-     button), user-facing-text.md. -->
+     button), user-facing-text.md, mascot.md (frame 0 only under reduced motion, as every hero here). -->
 <style>
 body.signup :is(#find, #list, #prefs, #drop, #upd, #sizes, #spend, #note, #foot, #footer, #status, #gear, #usage,
   #count, #replyw, #shots) { display: none !important; }
@@ -33,6 +34,8 @@ body.top.signup #signup {
 }
 #signup.su-new .su-in { animation: su-drop .16s var(--ease); }
 body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
+/* the panel's hero, over the heading; its size is set by hero() */
+#su-hero:not([hidden]) { display: block; margin: 0 auto 8px; }
 /* the arrival surface: the heading and the line under it are centred, nothing else (login.md) */
 #su-heading { font-size: 16px; line-height: 22px; font-weight: 600; text-align: center; text-wrap: balance; }
 #su-lead { margin-top: 4px; color: var(--muted); text-align: center; text-wrap: balance; }
@@ -117,6 +120,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 <section id="signup" aria-labelledby="su-heading">
 <div class="su-in">
   <p id="su-done" role="status" hidden></p>
+  <span class="mascot" id="su-hero" aria-hidden="true" hidden></span>
   <h2 id="su-heading"></h2>
   <p id="su-lead"></p>
   <form id="su-form" novalidate autocomplete="on">
@@ -268,6 +272,22 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     else $("err").textContent = W.errors[k] || W.errors.server;
     refresh();
   });
+  // the hero over the heading: HERO px (40 % of the panel's 280), less where the form would then have to scroll,
+  // never under HERO_MIN. sprite() and IDLE are the panel's own script's, further down the page.
+  const HERO = 112, HERO_MIN = 32;
+  function hero() {
+    if (!document.body.classList.contains("signup") || typeof sprite !== "function") return;
+    const h = $("hero"), cs = getComputedStyle(view);
+    h.hidden = false;
+    h.style.width = h.style.height = "0px";
+    // on top the form is as tall as its content, up to its max-height
+    const room = onTop() ? parseFloat(cs.maxHeight) : view.clientHeight;
+    const free = room - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - view.querySelector(".su-in").offsetHeight;
+    h.style.width = h.style.height = Math.max(HERO_MIN, Math.min(HERO, Math.floor(free) || HERO)) + "px";
+    sprite(h, IDLE);
+  }
+  addEventListener("resize", hero);
+  addEventListener("DOMContentLoaded", hero);  // before the first paint, once the panel's script has run
   // the cards come back where the form was
   function close() {
     document.body.classList.remove("signup");
@@ -283,6 +303,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("done").hidden = !deleted;
     view.classList.toggle("su-new", !!deleted);  // there at the start: no motion
     document.body.classList.add("signup");
+    hero();
     view.scrollTop = 0;
     $("email").focus({preventScroll: true});
   }
