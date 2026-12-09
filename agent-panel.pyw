@@ -5954,9 +5954,9 @@ class ReplyApi:
         except Exception:
             return False
 
-    def send(self, sid, answers):
+    def send(self, sid, answers, quiet=False):
         try:
-            return self._p.reply_send(str(sid), answers)
+            return self._p.reply_send(str(sid), answers, bool(quiet))
         except Exception as e:
             return err("Could not type it: %s. Use Copy and paste it yourself." % e)
 
@@ -9575,17 +9575,18 @@ class Panel:
             groups.append((text, mod.when_of(at), by[rid]))
         return mod.image_tail(mod.format_answered_replies(groups), num)
 
-    def reply_send(self, sid, answers):
+    def reply_send(self, sid, answers, quiet=False):
         """Send to Session (a reply's own, or Send All to Session): one paste at a time (send_lock: a second send while
-        one runs is refused, never interleaved), the session's card saying "Pasting…" meanwhile and how it ended
-        after (card_say()); the paste itself is paste_reply()."""
+        one runs is refused, never interleaved), the session's card saying "Pasting…" meanwhile (not for a reply's own
+        button: quiet) and how it failed after (card_say()); the paste itself is paste_reply()."""
         s = next((o for o in self.sessions if o["id"] == sid), None)
         name = (s or {}).get("name") or (s or {}).get("title") or "the session"
         if not self.send_lock.acquire(blocking=False):
             return err("A paste into %s is still running. Press again once it is done." % (self.send_to or name))
         try:
             self.send_to = name
-            self.card_say(sid, ok("Pasting…"), stay=True)
+            if not quiet:
+                self.card_say(sid, ok("Pasting…"), stay=True)
             base = self.prompt_id(s)  # the latest prompt before the paste: a different one later is the Enter
             self.keep_answers(sid, answers)  # as pasted, also one typed less than 300 ms ago
             r = self.paste_reply(sid, answers)

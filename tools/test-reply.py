@@ -1105,6 +1105,14 @@ class SendOnce(unittest.TestCase):
         self.assertTrue(said[0].endswith(', "s1")'))
         self.assertEqual(p.marked, [("s1", "gameclub", "u0")])  # marked with the prompt before the paste
 
+    def test_a_reply_own_send_says_nothing_on_the_card_while_it_runs(self):
+        p, said = self.panel(lambda p: {"t": "Pasted", "err": False})
+        p.reply_send("s1", [], True)
+        self.assertEqual([json.loads(js[len("app.say("):js.rindex(", ")]) for js in said], [{"gone": True, "stay": False, "card": True}])
+        p, said = self.panel(lambda p: {"t": "Could not paste it.", "err": True})
+        p.reply_send("s1", [], True)
+        self.assertEqual(len(said), 1)  # the failure still shows
+
     def test_a_failure_shows_on_the_card(self):
         p, said = self.panel(lambda p: {"t": "Could not paste it: the terminal left the front. Use Copy.", "err": True})
         self.assertTrue(p.reply_send("s1", [])["err"])
@@ -5786,7 +5794,7 @@ SEND_BUSY_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   T.sends = [];
-  T_API.send = (sid, list) => new Promise(r => { T.sends.push([sid, list]); T.release = r; });
+  T_API.send = (sid, list, quiet) => new Promise(r => { T.sends.push([sid, list, quiet]); T.release = r; });
   const st = t2 => ({sid: "s1", name: "gameclub", replies: [{id: "m1", when: "10:01", text: "Plan A."}, {id: "m2", when: "10:05", text: t2}],
     answers: {}, selections: [], note: "", pins: []});
   reply.show(st("Done."));
@@ -5798,6 +5806,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const o = {w0: look(own(0)).w};
   own(0).click();
   await later(30);
+  o.quietOwn = T.sends[0][2];
   o.run = {mine: look(own(0)), other: look(own(1)), all: look($("send")), note: rsay(0).textContent, say: $("say").textContent, sends: T.sends.length,
     noteRun: rsay(0).classList.contains("run"),
     tip: $("send").dataset.tip};
@@ -5824,6 +5833,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await later(50);
   $("send").click();
   await later(30);
+  o.quietAll = T.sends[T.sends.length - 1][2];
   o.allRun = {all: look($("send")), say: $("say").textContent, run: $("say").classList.contains("run")};
   T.release({t: "Pasted into gameclub: 1 answer inside the reply. Press Enter there to send it.", err: false});
   await later(30);
@@ -5836,9 +5846,11 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class SendBusy(unittest.TestCase):
-    """One paste at a time (asked 2026-12-06): the button pressed says "Pasting…" with a ring and keeps its width, every
-    send button looks unavailable (aria-disabled, never disabled), a second press pastes nothing and says why where it
-    was pressed, a redraw keeps all that; then "Pasted. Press Enter" for a few seconds, or the failure at the button."""
+    """One paste at a time (asked 2026-12-06): a reply's own button goes straight to "Pasted. Press Enter" (no ring, no
+    "Pasting…", no green line, no dimmed buttons; asked 2026-12-09) and keeps its width, every send button is
+    aria-disabled (never disabled) while it runs, a second press pastes nothing and says why where it was pressed, a
+    redraw keeps all that; then its own words again after a few seconds, or the failure at the button. Send All to
+    Session keeps its ring, "Pasting…" and green line."""
     o = None
 
     @classmethod
@@ -5851,12 +5863,13 @@ class SendBusy(unittest.TestCase):
     def test_while_it_runs(self):
         r = self.o["run"]
         self.assertEqual({k: r["mine"][k] for k in ("text", "ring", "busy", "off", "aria", "disabled")},
-                         {"text": "Pasting…", "ring": True, "busy": True, "off": False, "aria": "true", "disabled": False})
-        self.assertEqual(r["mine"]["w"], self.o["w0"])  # the button keeps its width
+                         {"text": "Pasted. Press Enter", "ring": False, "busy": False, "off": False, "aria": "true", "disabled": False})
+        self.assertGreaterEqual(r["mine"]["w"], self.o["w0"])  # the button never gets narrower
         for b in (r["other"], r["all"]):
-            self.assertEqual((b["off"], b["aria"], b["disabled"], b["ring"]), (True, "true", False, False))
+            self.assertEqual((b["off"], b["aria"], b["disabled"], b["ring"]), (False, "true", False, False))  # no dimming: too short
         self.assertEqual((r["other"]["text"], r["all"]["text"]), ("Send to Session", "Send All to Session"))
-        self.assertEqual((r["note"], r["noteRun"], r["say"], r["sends"]), ("Pasting into gameclub…", True, "", 1))  # muted: not yet a success
+        self.assertEqual((r["note"], r["say"], r["sends"]), ("", "", 1))  # nothing said at the foot while it runs
+        self.assertEqual((self.o["quietOwn"], self.o["quietAll"]), (True, False))  # the card's "Pasting…" only for Send All
         self.assertEqual(r["tip"], "Pasting into gameclub now. Press again once it is done.")
 
     def test_a_second_press_is_refused_where_it_was_pressed(self):
@@ -5866,14 +5879,14 @@ class SendBusy(unittest.TestCase):
 
     def test_a_redraw_keeps_it(self):
         r = self.o["redrawn"]
-        self.assertEqual((r["mine"]["text"], r["mine"]["ring"], r["other"]["off"], r["note"]), ("Pasting…", True, True, "Pasting into gameclub…"))
+        self.assertEqual((r["mine"]["text"], r["mine"]["ring"], r["other"]["off"], r["note"]), ("Pasted. Press Enter", False, False, ""))
 
     def test_then_pasted_press_enter_for_a_few_seconds(self):
         d = self.o["done"]
         self.assertEqual((d["mine"]["text"], d["mine"]["ring"], d["mine"]["aria"]), ("Pasted. Press Enter", False, None))
         self.assertEqual((d["other"]["off"], d["other"]["aria"], d["all"]["off"]), (False, None, False))
-        self.assertEqual(d["note"], "Pasted into gameclub: 0 answers inside the reply. Press Enter there to send it.")
-        self.assertEqual(d["say"], "")  # its outcome at its own button, not in the bottom bar
+        self.assertEqual(d["note"], "")  # no green line after a success
+        self.assertEqual(d["say"], "")
         a = self.o["after"]
         self.assertEqual((a["mine"]["text"], a["all"]["text"]), ("Send to Session", "Send All to Session"))
 
