@@ -338,10 +338,11 @@ body.sizing { user-select: none; }
 /* its outcome line, beside the button pressed (the bottom bar's #say is Send All to Session's) */
 .rsay { flex: 1; min-width: 0; text-align: right; color: var(--green); font: 400 12px/16px "Segoe UI", system-ui, sans-serif; }
 .rsay.err { color: var(--red-deep); }
+.rsay.run { color: var(--muted); }
 .rsay:empty { display: none; }
 /* Send to Session while a paste runs (asked 2026-12-06; mindmap login.md "The button spins from the press"): the button
-   pressed says "Pasted. Press Enter" at once (Send All to Session turns a ring before "Pasting…" first) and keeps
-   its width; every send button is aria-disabled while it runs (never disabled: a press says why where it was pressed) */
+   pressed turns a ring before "Pasting…" and keeps its width, then says "Pasted. Press Enter"; every other send
+   button looks unavailable (aria-disabled, never disabled: a press says why where it was pressed) */
 .spin { flex: none; width: 9px; height: 9px; border: 1.5px solid currentColor; border-right-color: transparent;
   border-radius: 50%; animation: turn .8s linear infinite; }
 .rsend.busy, .rsend.done { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
@@ -3348,9 +3349,8 @@ function sendSync() {
   const run = sendRunning();
   for (const b of [$("send"), ...$("replies").querySelectorAll(".rsend")]) {
     const all = b.id === "send", from = all ? "" : b.closest(".reply").dataset.id;
-    const mine = !!sendState && !!S && sendState.sid === S.sid && sendState.from === from, ring = mine && run && all;
-    // a reply's own press goes straight to the pasted state: no ring, no "Pasting…" (Send All to Session keeps both)
-    const text = mine ? (run && all ? "Pasting…" : "Pasted. Press Enter") : all ? "Send All to Session" : "Send to Session";
+    const mine = !!sendState && !!S && sendState.sid === S.sid && sendState.from === from, ring = mine && run;
+    const text = mine ? (run ? "Pasting…" : "Pasted. Press Enter") : all ? "Send All to Session" : "Send to Session";
     if (all && !b.icon) b.icon = b.querySelector("svg");  // Send All to Session's arrow, put back after
     if (b.textContent !== text || !!b.querySelector(".spin") !== ring) {
       if (mine && !b.style.minWidth) b.style.minWidth = b.offsetWidth + "px";  // the button keeps its width
@@ -3361,8 +3361,8 @@ function sendSync() {
     }
     if (!mine) b.style.minWidth = "";
     b.classList.toggle("busy", ring);
-    b.classList.toggle("done", mine && !ring);
-    b.classList.toggle("off", run && !mine && !sendState.from);  // no dimming for a reply's own paste: it is too short
+    b.classList.toggle("done", mine && !run);
+    b.classList.toggle("off", run && !mine);
     if (run) {
       b.setAttribute("aria-disabled", "true");
       b.dataset.tip = `Pasting into ${sendState.name} now. Press again once it is done.`;
@@ -3372,10 +3372,12 @@ function sendSync() {
   for (const rep of $("replies").querySelectorAll(".reply")) {
     const n = rep.querySelector(".rsay");
     if (!n) continue;
-    // only a failure or a refusal said at it; a success and a running paste say nothing
-    const said = !!sendNote && !!S && sendNote.sid === S.sid && sendNote.from === rep.dataset.id ? sendNote : null;
+    // its outcome or a refusal said at it, else, while its own paste runs, what runs
+    const said = !!sendNote && !!S && sendNote.sid === S.sid && sendNote.from === rep.dataset.id ? sendNote
+      : run && S && sendState.sid === S.sid && sendState.from === rep.dataset.id ? {t: "Pasting into " + sendState.name + "…", run: true} : null;
     n.textContent = said ? said.t : "";
     n.classList.toggle("err", !!said && !!said.err);
+    n.classList.toggle("run", !!said && said.run === true);
   }
 }
 function paste(list, from) {
@@ -3387,7 +3389,7 @@ function paste(list, from) {
   // what runs is said where it was pressed: a reply's own foot draws it from sendState (sendSync()), the bottom bar here
   if (from) { sendNote = null; say(""); } else note("", "Pasting into " + name + "…", false, true);
   sendSync();
-  api().send(sid, list, !!from).then(r => {
+  api().send(sid, list).then(r => {
     if (r && !r.err) {
       const of = sentAs[sid] = sentAs[sid] || {};
       for (const id of new Set(list.map(a => replyOf(a.key)))) of[id] = sig(list.filter(a => replyOf(a.key) === id));
@@ -3396,7 +3398,7 @@ function paste(list, from) {
     } else sendState = null;
     sendNote = null;  // a "Still pasting" said meanwhile at another button is over
     if (from) say("");
-    if (S && S.sid === sid) note(from, from && r && !r.err ? "" : r ? r.t : "", !r || r.err);  // a reply's own success says nothing
+    if (S && S.sid === sid) note(from, r ? r.t : "", !r || r.err);
     count();
   }, () => { sendState = null; if (S && S.sid === sid) note(from, "Could not paste it. Use Copy.", true); count(); });
 }
