@@ -2,8 +2,8 @@
 # (agent-panel-signup.py, agent-signup.html, their parts of agent-panel.pyw and agent-panel.html), against a local
 # stand-in for the server (claude-plus-api, server/README.md): nothing here reaches the real one.
 #   - THE SWITCH: "signup_screen" is false when absent or anything but true; with it false there is no network call
-#     (urlopen is a tripwire), no screen is started, no Account row, no ping, no module loaded, from every entry point
-#     the panel has; the installer, the updater's list and the repo never set it;
+#     (urlopen is a tripwire), no form in the panel's page, no Account row, no ping, no module loaded, from every entry
+#     point the panel has; the installer, the updater's list and the repo never set it;
 #   - the region rule: the EU, the EEA, the UK and Switzerland are "eu", elsewhere "other", a region that cannot be
 #     read is "eu";
 #   - the install id: a random uuid made once and kept beside the user's other keys; a file that is not JSON is left alone;
@@ -12,13 +12,18 @@
 #     empty or wrong e-mail or an unticked Terms; a server that is down, slow to answer, too busy or wrong leaves nothing kept;
 #   - consent changes: a Settings switch is a call to /consent and is kept only once the server took it; the EU's
 #     counter is off until a yes, elsewhere on until a no;
-#   - Delete My Data: /delete with the token, then the account and the install id are gone here and the screen is due
-#     again; a refusal clears nothing; a server that no longer knows the token clears here too;
+#   - Delete My Data: /delete with the token, then the account and the install id are gone here and the form is due
+#     again, handed to the page at once; a refusal clears nothing; a server that no longer knows the token clears here too;
 #   - the ping: nothing without the switch, an account, or the region's consent; the body is the four fields only;
 #     a failure is silent;
 #   - the panel's side: Settings rows (none with the switch off, four with an account), the changes through
-#     set_setting(), send_ping(), signup_start();
-#   - the page in headless Edge: nothing pre-ticked, the EU variant (a box) and the other (a notice line), the
+#     set_setting(), send_ping(), signup_page(), the page's signup_submit, and show_at_start() (a form that is due shows
+#     the panel and brings it forward, even one that was hidden before an update);
+#   - the panel's real page in headless Edge at its 280 px: the form in the cards' place and centred in it, no card,
+#     search, foot or window button beside it, no sideways scroll, Continue in sight at the usual height, at a small
+#     height the form's own area scrolls and not the window; after Continue the cards are there; after Delete My Data
+#     the form is back at once; on the top dock the form drops under the strip;
+#   - the form: nothing pre-ticked, the EU variant (a box) and the other (a notice line), the
 #     Privacy Notice link has no box, Continue looks unavailable until the e-mail looks right and the Terms are ticked
 #     and a press then marks the fields and calls nothing, a wrong e-mail is marked with its reason, an optional box
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
@@ -32,6 +37,8 @@ ROOT = os.path.dirname(HERE)
 EDGE = next((p for p in (os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
                          os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe")) if os.path.exists(p)), None)
 TOKEN = "T" * 43
+with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as _f:
+    PANEL_HTML = _f.read()
 
 
 def load(name, path):
@@ -141,7 +148,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "signup_start")]
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start")]
         space = {}
         exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
         return type("P", (), space)
@@ -191,7 +198,7 @@ class Switch(Base):
             self.assertEqual(S.ping(), "off")
             self.assertEqual(S.account_rows(), [])
             self.assertFalse(S.screen_due())
-            self.assertEqual(S.screen(), 0)  # returns before any window or mutex
+            self.assertEqual(S.page(PANEL_HTML), PANEL_HTML)  # the panel's page as it was
         # even with an account file left over, the switch off keeps every entry point quiet
         S.save_account({"email": "a@example.invalid", "token": TOKEN, "region": "eu", "counter": True})
         self.assertEqual(S.ping(), "off")
@@ -204,8 +211,8 @@ class Switch(Base):
         self.assertEqual(ns["account_rows"](), [])
         Panel = self.methods(ns)
         Panel.send_ping(self.fake_self)
-        Panel.signup_start(self.fake_self)
-        self.assertEqual(ns["procs"], [])  # no screen
+        self.assertEqual(ns["signup_page"](PANEL_HTML), (PANEL_HTML, False))  # no form
+        self.assertEqual(api_of(ns).signup_submit("a@example.invalid", True, False, False), {"err": "disabled"})
         self.assertEqual(ns["logged"], [])  # nothing even logged
         out = ns["set_setting"]("account_delete", True)
         self.assertTrue(out["err"])
@@ -418,7 +425,7 @@ class Delete(Base):
         self.assertEqual(Stub.calls[-1][2], {"account_token": TOKEN})
         self.assertIsNone(S.account())
         self.assertEqual(self.read_local(), {"signup_screen": True, "keepalive": True})  # the other keys stay
-        self.assertTrue(S.screen_due())  # the screen comes back at the next start
+        self.assertTrue(S.screen_due())  # the form is due again
         new = S.install_id()
         self.assertNotEqual(new, self.read_id)  # and the next account has a new id
 
@@ -446,12 +453,13 @@ class Delete(Base):
         ns = self.panel_ns()
         out = ns["set_setting"]("account_delete", True)
         self.assertFalse(out["err"])
-        self.assertIn("comes back the next time", out["t"])
+        self.assertEqual(out["signup"]["words"]["button"], S.view()["words"]["button"])  # the form, at once
         self.assertFalse([r for r in out["rows"] if r["key"].startswith("account")])
         Stub.mode["status"] = 500
         self.signed_up()
         out = ns["set_setting"]("account_delete", True)
         self.assertTrue(out["err"])
+        self.assertNotIn("signup", out)  # a refusal keeps the settings
         self.assertIn("Not changed", out["t"])
         self.assertTrue([r for r in out["rows"] if r["key"] == "account_delete"])  # the button stays
 
@@ -513,31 +521,64 @@ class Ping(Base):
         self.assertNotIn(self.read_id, repr(ns["logged"]))
 
 
-class Screen(Base):
-    def test_started_only_with_the_switch_on_and_no_account(self):
+class InPanel(Base):
+    def test_the_form_goes_into_the_panels_page_before_the_first_draw(self):
         ns = self.panel_ns()
-        P = self.methods(ns)
         self.local()
-        P.signup_start(self.fake_self)
-        self.assertEqual(ns["procs"], [])
+        self.assertEqual(ns["signup_page"](PANEL_HTML), (PANEL_HTML, False))
         self.on()
-        P.signup_start(self.fake_self)
-        self.assertEqual(len(ns["procs"]), 1)
-        self.assertEqual(ns["procs"][0][1:], [os.path.join(ROOT, "agent-panel-signup.py"), "screen"])
-        self.signed_up()
-        P.signup_start(self.fake_self)
-        self.assertEqual(len(ns["procs"]), 1)  # answered: it does not come back
+        page, due = ns["signup_page"](PANEL_HTML)
+        self.assertTrue(due)
+        self.assertIn('<body class="signup">', page)
+        self.assertIn('id="signup"', page)
+        self.assertLess(page.index('id="signup"'), page.index('<div id="bottom">'))
+        self.signed_up()  # answered: the form is there for Delete My Data, not shown
+        page, due = ns["signup_page"](PANEL_HTML)
+        self.assertFalse(due)
+        self.assertNotIn('<body class="signup">', page)
+        self.assertIn('id="signup"', page)
 
-    def test_the_page_api(self):
+    def test_a_due_form_shows_the_panel_whatever_hid_it(self):
+        ns = self.panel_ns()
+        shown = []
+        ns["user32"] = type("U", (), {"ShowWindow": staticmethod(lambda h, n: shown.append(n))})
+        P = self.methods(ns)
+
+        def start(restoring, due):
+            p = P()
+            p.restoring, p.signup_due, p.visible, p.hwnd, p.raised = restoring, due, True, 1, 0
+            p.raise_panel = lambda: setattr(p, "raised", p.raised + 1)
+            del shown[:]
+            p.show_at_start()
+            return p.visible, list(shown), p.raised
+
+        self.assertEqual(start(None, False), (True, [4], 0))  # as always: shown, no keyboard taken
+        self.assertEqual(start({"visible": False}, False), (False, [], 0))  # hidden stays hidden
+        self.assertEqual(start(None, True), (True, [4], 1))  # the form: shown and brought forward
+        self.assertEqual(start({"visible": False}, True), (True, [4], 1))
+
+    def test_the_pages_calls(self):
         self.on()
         self.region_is("eu")
-        api = S.ScreenApi()
-        i = api.init()
-        self.assertTrue(i["eu"])
-        self.assertEqual(i["words"]["button"], S.words(i["lang"])["button"])
+        self.assertTrue(S.view()["eu"])
+        self.assertEqual(S.view()["words"]["button"], S.words(S.view()["lang"])["button"])
         self.region_is("other")
-        self.assertFalse(api.init()["eu"])
-        self.assertEqual(api.submit("a@example.invalid", False, False, False), {"err": "no_terms"})
+        self.assertFalse(S.view()["eu"])
+        api = api_of(self.panel_ns())
+        self.assertEqual(api.signup_submit("a@example.invalid", False, False, False), {"err": "no_terms"})
+        self.assertEqual(api.signup_submit("a@example.invalid", True, False, False), {"ok": True})
+        self.assertFalse(S.screen_due())
+
+
+def api_of(ns):
+    """The panel's page calls for the sign-up form, taken out of agent-panel.pyw's Api."""
+    with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Api")
+    fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("signup_submit", "signup_link")]
+    space = {}
+    exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
+    return type("A", (), space)()
 
 
 class Texts(Base):
@@ -570,11 +611,11 @@ class Texts(Base):
         self.assertEqual(S.PRIVACY_URL, "https://firatada.com/claude-plus-fa/privacy")
 
 
-# ---------- the page, in headless Edge ----------
+# ---------- the panel's page with the form in it, in headless Edge ----------
 MEASURE = r"""<script>
 (async () => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const q = id => document.getElementById(id), calls = window.__calls, o = {};
+  const el = id => document.getElementById(id), q = id => el("su-" + id), calls = window.__calls, o = {};
   const type = v => { const e = q("email"); e.focus(); e.value = v; e.dispatchEvent(new Event("input", {bubbles: true})); };
   const leave = () => q("email").dispatchEvent(new Event("blur"));
   const tick = (id, v) => { const c = q(id); if (c.checked !== v) c.click(); };
@@ -582,15 +623,37 @@ MEASURE = r"""<script>
                        terms: q("terms-row").className, termsWhy: q("terms-w").hidden ? "" : q("terms-w").textContent,
                        go: q("go").getAttribute("aria-disabled"), err: q("err").textContent, calls: calls.length,
                        goText: q("go").textContent.trim(), value: q("email").value,
-                       shaking: [...document.querySelectorAll(".shake")].length});
+                       shaking: document.querySelectorAll(".su-shake").length});
+  const seen = id => !!el(id) && el(id).getClientRects().length > 0 && getComputedStyle(el(id)).visibility !== "hidden";
+  const AROUND = ["find", "q", "new", "list", "bottom", "footer", "status", "gear", "usage", "count", "replyw", "shots", "prefs"];
+  const layout = () => {
+    const a = el("signup"), b = a.getBoundingClientRect(), i = a.querySelector(".su-in").getBoundingClientRect(),
+          g = q("go").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect();
+    return {shown: seen("signup"), cards: document.querySelectorAll("#list .card[data-id]").length,
+            visible: AROUND.filter(seen), header: seen("hide") && h.height > 0, area: [b.left, b.top, b.right, b.bottom],
+            above: i.top - b.top, below: b.bottom - i.bottom, leftGap: i.left - b.left, rightGap: b.right - i.right,
+            wide: [document.documentElement.scrollWidth, innerWidth, a.scrollWidth, a.clientWidth],
+            tall: [document.documentElement.scrollHeight, innerHeight, a.scrollHeight, a.clientHeight],
+            go: [g.top, g.bottom], headerTop: h.top,
+            hideRight: innerWidth - el("hide").getBoundingClientRect().right,
+            past: [...a.querySelectorAll("*")].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + .5 && e.type !== "checkbox").length};
+  };
+  const card = id => ({id, title: "invoice check " + id, folder: "demo", path: "C:\\demo", status: null, waiting: false,
+    ctx: 12, hidden: false, turn: null, bgSince: null, here: true, away: null, keep: null, distro: null, age: "2 h",
+    headless: false, cache: null, via: null, viaOpen: false, credit: null, lead: false, bg: [], agents: []});
+  app.update({sessions: [card("a"), card("b")], limits: {}, scanned: true, error: null, dbl: 500, claude: null,
+              strip: true, reply: true, update: null, about: null, sizes: null, spend: null, paste: null, models: null});
   await wait(100);
-  o.start = {heading: q("heading").textContent, lang: document.documentElement.lang, ticked: [...document.querySelectorAll("input[type=checkbox]")].map(c => c.checked),
+  o.layout = layout();
+  if (window.__only === "layout") { parent.document.getElementById("tout").textContent = JSON.stringify(o); return; }
+  o.start = {heading: q("heading").textContent, lang: el("signup").lang, pageLang: document.documentElement.lang,
+             ticked: [...el("signup").querySelectorAll("input[type=checkbox]")].map(c => c.checked),
              counterBox: !q("counter-row").hidden, counterInfo: q("counter-info").hidden ? "" : q("counter-info").textContent,
-             noticeText: q("notice").textContent, noticeLink: q("notice").querySelector(".link").textContent,
+             noticeText: q("notice").textContent, noticeLink: q("notice").querySelector(".su-link").textContent,
              noticeBoxes: q("notice").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
-             buttons: [...document.querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("clr") && !b.classList.contains("link")).map(b => b.textContent.trim()),
+             buttons: [...el("signup").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
              termsText: q("terms-b").textContent, focus: document.activeElement.id,
-             order: [...document.querySelectorAll("#form > *")].map(e => e.id || e.tagName)};
+             order: [...q("form").children].map(e => e.id.replace("su-", "") || e.tagName)};
   // a press with nothing filled marks the fields and calls nothing
   q("go").click(); await wait(30);
   o.empty = mark();
@@ -611,42 +674,68 @@ MEASURE = r"""<script>
   q("go").click(); await wait(60);
   o.failed = mark();
   o.failedArgs = calls[0];
-  // success: the spinner stays; a second press does nothing
-  window.__next = "hang";
+  // the call under way: the button spins; a second press does nothing
+  let answer;
+  window.__next = new Promise(r => { answer = r; });
   tick("marketing", true); tick("counter", true);
   q("go").click(); await wait(30);
   q("go").click(); q("go").click(); await wait(30);
-  o.busy = Object.assign(mark(), {cls: q("go").className, spin: !!q("go").querySelector(".spin")});
+  o.busy = Object.assign(mark(), {cls: q("go").className, spin: !!q("go").querySelector(".su-spin")});
   o.busyArgs = calls[1];
+  // success: the cards where the form was
+  answer({ok: true}); await wait(400);
+  o.after = {form: seen("signup"), cards: [...document.querySelectorAll("#list .card[data-id]")].filter(c => c.getClientRects().length).length,
+             visible: AROUND.filter(seen)};
+  // Delete My Data in Settings: the form again, at once, empty
+  window.__setting = {rows: [], t: "Deleted.", err: false, signup: window.SIGNUP.view};
+  el("gear").click(); await wait(30);
+  saveSetting("account_delete", true); await wait(60);
+  o.deleted = {form: seen("signup"), visible: AROUND.filter(seen), done: q("done").hidden ? "" : q("done").textContent,
+               value: q("email").value, ticked: q("terms").checked, goText: q("go").textContent.trim()};
   parent.document.getElementById("tout").textContent = JSON.stringify(o);
-})().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+})().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e) + " / " + window.__err}); });
 </script>"""
 
 
-def edge_page(eu, lang="en", reduced=False):
+def panel_with_form(eu, lang):
+    """agent-panel.html as the panel serves it with the switch on and no account."""
+    d = tempfile.mkdtemp(prefix="claude-plus-test-signup-")
+    real = S.HOME, S.region, S.ui_language
+    try:
+        os.makedirs(os.path.join(d, ".claude"))
+        S.HOME, S.region, S.ui_language = d, lambda: "eu" if eu else "other", lambda: lang
+        with open(S.local_path(), "w") as f:
+            json.dump({"signup_screen": True}, f)
+        return S.page(PANEL_HTML)
+    finally:
+        S.HOME, S.region, S.ui_language = real
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, only=""):
     if not EDGE:
         raise unittest.SkipTest("Microsoft Edge is not installed")
-    with open(os.path.join(ROOT, "agent-signup.html"), encoding="utf-8") as f:
-        page = f.read()
-    stub = ("<script>window.__calls = []; window.__next = null; window.pywebview = {api: {"
-            "init: () => Promise.resolve(%s), link: () => {}, "
-            "submit: (...a) => { window.__calls.push(a); const n = window.__next; "
-            "return n === 'hang' ? new Promise(() => {}) : Promise.resolve(n || {err: 'server'}); }}};"
+    page = panel_with_form(eu, lang)
+    stub = ("<script>onerror = (m, f, l, c) => { window.__err = m + ' @' + l + ':' + c; }; window.__calls = []; window.__next = null; window.__setting = null; window.__only = %s; %s"
+            "const stubApi = {signup_link: () => {}, "
+            "set_setting: () => Promise.resolve(window.__setting), settings: () => Promise.resolve([]), "
+            "signup_submit: (...a) => { window.__calls.push(a); return Promise.resolve(window.__next || {err: 'server'}); }};"
+            "window.pywebview = {api: new Proxy(stubApi, {get: (t, k) => t[k] || (() => Promise.resolve(null))})};"
             "addEventListener('DOMContentLoaded', () => dispatchEvent(new Event('pywebviewready')));</script>"
-            % json.dumps({"words": S.words(lang), "lang": lang, "eu": eu}))
-    page = page.replace("<script>\nconst $", stub + "<script>\nconst $", 1)
+            % (json.dumps(only), "window.DOCK = 'top';" if top else ""))
+    page = page.replace("<head>", "<head>" + stub, 1)
     at = page.rindex("</body>")
     page = page[:at] + MEASURE + page[at:]
-    page = ('<pre id="tout"></pre><iframe id="f" width="440" height="900" style="border:0"></iframe><script>'
-            'document.getElementById("f").srcdoc = %s;</script>' % json.dumps(page).replace("</", r"<\/"))
+    page = ('<meta charset="utf-8"><pre id="tout"></pre><iframe id="f" width="%d" height="%d" style="border:0"></iframe><script>'
+            'document.getElementById("f").srcdoc = %s;</script>' % (width, height, json.dumps(page).replace("</", r"<\/")))
     d = tempfile.mkdtemp(prefix="claude-plus-test-signup-page-")
     try:
         path = os.path.join(d, "page.html")
         with open(path, "w", encoding="utf-8") as f:
             f.write(page)
         r = subprocess.run([EDGE, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                            "--user-data-dir=" + os.path.join(d, "profile"), "--virtual-time-budget=4000", "--dump-dom",
-                            "--window-size=500,1000", "--force-device-scale-factor=1"] +
+                            "--user-data-dir=" + os.path.join(d, "profile"), "--virtual-time-budget=5000", "--dump-dom",
+                            "--window-size=%d,%d" % (max(width, 500) + 40, height + 200), "--force-device-scale-factor=1"] +
                            (["--force-prefers-reduced-motion"] if reduced else []) + ["file:///" + path.replace("\\", "/")],
                            capture_output=True, text=True, encoding="utf-8", timeout=90)
         m = re.search(r'<pre id="tout">(.*?)</pre>', r.stdout, re.S)
@@ -665,6 +754,65 @@ class Page(unittest.TestCase):
     def setUpClass(cls):
         cls.eu, cls.other = edge_page(True), edge_page(False)
 
+    def test_the_form_stands_where_the_cards_are_and_nothing_else(self):
+        for o in (self.eu, self.other):
+            v = o["layout"]
+            self.assertTrue(v["shown"])
+            self.assertEqual(v["visible"], [])  # no search, list, foot, count or window button
+            self.assertTrue(v["header"])
+            self.assertEqual(v["hideRight"], 16)  # the hide button stays at the header's edge
+            self.assertEqual(v["area"][1], 52)  # right under the header ...
+            self.assertEqual(v["area"][3], 900)  # ... to the panel's bottom
+
+    def test_it_is_centred_in_that_area(self):
+        for o in (self.eu, self.other):
+            v = o["layout"]
+            self.assertAlmostEqual(v["leftGap"], v["rightGap"], delta=1)
+            self.assertAlmostEqual(v["above"] - 8, v["below"] - 16, delta=1)  # the area's own padding aside
+            self.assertGreater(v["above"], 20)
+
+    def test_it_fits_the_narrow_panel(self):
+        for o in (self.eu, self.other, edge_page(True, "tr", only="layout")):
+            v = o["layout"]
+            self.assertEqual(v["wide"], [280, 280, 280, 280])
+            self.assertEqual(v["past"], 0)
+        # Continue in sight without scrolling, on a 1080 and on a 768 high screen's panel, either language
+        for height in (1040, 728):
+            for lang in ("en", "tr"):
+                v = edge_page(True, lang, height=height, only="layout")["layout"]
+                self.assertLessEqual(v["go"][1], height, (height, lang, v))
+
+    def test_a_low_panel_scrolls_the_form_not_the_window(self):
+        v = edge_page(True, height=420, only="layout")["layout"]
+        page, window, content, area = v["tall"]
+        self.assertEqual(page, window)
+        self.assertGreater(content, area)
+        self.assertGreaterEqual(v["above"], 0)  # its top is not cut off
+        self.assertEqual(v["headerTop"], 0)
+
+    def test_on_the_top_dock_it_drops_under_the_strip(self):
+        v = edge_page(True, width=1280, height=486, top=True, only="layout")["layout"]
+        self.assertTrue(v["shown"])
+        self.assertEqual(v["visible"], [])
+        left, top, right, bottom = v["area"]
+        self.assertEqual((top, right - left), (52, 320))
+        self.assertAlmostEqual(left, 1280 - right, delta=1)
+        self.assertLessEqual(bottom, 486)
+
+    def test_after_continue_the_cards_are_there(self):
+        for o in (self.eu, self.other):
+            self.assertFalse(o["after"]["form"])
+            self.assertEqual(o["after"]["cards"], 2)
+            for need in ("find", "list", "bottom", "gear", "count"):
+                self.assertIn(need, o["after"]["visible"])
+
+    def test_after_delete_my_data_the_form_is_back_at_once(self):
+        d = self.eu["deleted"]
+        self.assertTrue(d["form"])
+        self.assertEqual(d["visible"], [])
+        self.assertEqual(d["done"], "Your data is deleted.")
+        self.assertEqual((d["value"], d["ticked"], d["goText"]), ("", False, "Continue"))
+
     def test_the_first_look_has_nothing_ticked_and_the_right_variant(self):
         for o in (self.eu, self.other):
             self.assertEqual(o["start"]["ticked"], [False, False, False])
@@ -674,7 +822,7 @@ class Page(unittest.TestCase):
             self.assertEqual(o["start"]["noticeBoxes"], 0)  # a link, never a box
             self.assertEqual(o["start"]["noticeText"], "How we handle your data is explained in the Privacy Notice.")
             self.assertEqual(o["start"]["termsText"], "I accept the Terms of Use.")
-            self.assertEqual(o["start"]["focus"], "email")
+            self.assertEqual(o["start"]["focus"], "su-email")
         self.assertTrue(self.eu["start"]["counterBox"])
         self.assertEqual(self.eu["start"]["counterInfo"], "")
         self.assertFalse(self.other["start"]["counterBox"])
@@ -727,7 +875,7 @@ class Page(unittest.TestCase):
 
     def test_turkish_and_reduced_motion(self):
         tr = edge_page(True, "tr")
-        self.assertEqual(tr["start"]["lang"], "tr")
+        self.assertEqual((tr["start"]["lang"], tr["start"]["pageLang"]), ("tr", "en"))
         self.assertEqual(tr["start"]["heading"], "Hesabınızı oluşturun")
         self.assertEqual(tr["start"]["noticeText"], "Verilerinizi nasıl işlediğimiz Aydınlatma Metni'nde anlatılır.")
         self.assertEqual(tr["start"]["buttons"], ["Devam"])

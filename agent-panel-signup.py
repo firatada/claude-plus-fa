@@ -2,11 +2,11 @@
 #
 # EVERYTHING here is behind one switch: "signup_screen": true in ~/.claude/claude-plus.local.json. It is false when
 # absent, anything but true counts as false, and nothing in the repo, the installer or the release sets it. With it
-# false no function here opens a connection, shows a window or writes a file (enabled() is the first line of each).
+# false no function here opens a connection, shows anything or writes a file (enabled() is the first line of each).
 #
-# Used three ways: agent-panel.pyw loads it as a module (the Settings > Account rows, their changes, the daily ping,
-# starting the screen); `pythonw agent-panel-signup.py screen` runs the sign-up window in a process of its own (the
-# page is agent-signup.html); the unit tests import it. The words are in agent-panel-signup-texts.json, nowhere else.
+# agent-panel.pyw loads it as a module: the sign-up form drawn inside the panel where the cards are (page() puts
+# agent-signup.html into the panel's page, view() is what it draws), the Settings > Account rows, their changes and the
+# daily ping; the unit tests import it. The words are in agent-panel-signup-texts.json, nowhere else.
 #
 # Local state: install_id (a random uuid, made once, never derived from the machine) in claude-plus.local.json; the
 # account (e-mail, account_token, the choices as last sent) in ~/.claude/state/agent-panel/account.json. The token is
@@ -123,7 +123,7 @@ def save_account(a):
 
 
 def screen_due():
-    """The sign-up screen shows at the start: the switch is on and no account is kept."""
+    """The sign-up form takes the cards' place: the switch is on and no account is kept."""
     return enabled() and account() is None
 
 
@@ -304,7 +304,7 @@ def set_consent(which, value):
 
 def delete_account():
     """Delete My Data: /delete with the token, then the account and the install id are cleared here, so the screen
-    comes back at the next start. {"ok": True, "gone": bool} (gone: the server no longer knew the account) or
+    is due again. {"ok": True, "gone": bool} (gone: the server no longer knew the account) or
     {"err": key}; nothing is cleared here unless the server answered."""
     a = account()
     if not enabled() or not a:
@@ -393,57 +393,29 @@ def account_change(key, value):
     return errors.get(r.get("err"), errors.get("server", "Not changed.")), True
 
 
-# ----- the sign-up window: a process of its own -----
-class ScreenApi:
-    """What the sign-up page may call."""
-
-    def __init__(self):
-        self.window = None
-
-    def init(self):
-        """What the page draws: its words, the region's variant, the two links."""
-        lang = ui_language()
-        return {"words": words(lang), "lang": lang, "eu": region() == "eu"}
-
-    def submit(self, email, terms, marketing, counter):
-        r = signup(email, terms, marketing, counter)
-        if r.get("ok") and self.window:
-            threading_close(self.window)
-        return r
-
-    def link(self, which):
-        try:
-            os.startfile({"terms": TERMS_URL, "privacy": PRIVACY_URL}[which])  # the browser, never inside the window
-        except (KeyError, OSError):
-            pass
+# ----- the form inside the panel -----
+def view():
+    """What the form draws: its words, their language, the region's variant."""
+    lang = ui_language()
+    return {"words": words(lang), "lang": lang, "eu": region() == "eu"}
 
 
-def threading_close(window):
-    import threading
-    threading.Timer(0.2, window.destroy).start()  # after the answer has reached the page
-
-
-def screen():
-    """Runs the sign-up window until it is answered or closed. One at a time (a named mutex)."""
+def page(html):
+    """The panel's page with the sign-up form in it, at its <!--signup--> mark. With no account kept, <body> already
+    says so, so the first draw is the form and never the cards. With the switch off, the page as it was."""
     if not enabled():
-        return 0
-    k = ctypes.windll.kernel32
-    mutex = k.CreateMutexW(None, False, "Local\\claude-plus-fa-signup")
-    if not mutex or k.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        return 0
-    try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_ssize_t(-4))  # per-monitor v2, before any window
-    except Exception:
-        pass
-    import webview
+        return html
     with open(PAGE, encoding="utf-8") as f:
-        html = f.read()
-    api = ScreenApi()
-    api.window = webview.create_window(words().get("title", "claude-plus-fa"), html=html, js_api=api, width=440,
-                                       height=700, min_size=(380, 520), background_color="#f9f9f9")
-    webview.start(gui="edgechromium", private_mode=True)
-    return 0
+        part = f.read()
+    due = screen_due()
+    data = json.dumps({"view": view(), "due": due}).replace("</", "<\\/")
+    html = html.replace("<!--signup-->", "<script>window.SIGNUP = %s;</script>\n%s" % (data, part), 1)
+    return html.replace("\n<body>\n", '\n<body class="signup">\n', 1) if due else html
 
 
-if __name__ == "__main__":
-    sys.exit(screen() if sys.argv[1:] == ["screen"] else 2)
+def open_link(which):
+    """The form's two links, opened in the browser, never inside the panel."""
+    try:
+        os.startfile({"terms": TERMS_URL, "privacy": PRIVACY_URL}[which])
+    except (KeyError, OSError):
+        pass

@@ -896,6 +896,7 @@ body.top #drop.open {
   </section>
   <!--/about-->
 </section>
+<!--signup-->
 <div id="bottom">
   <div id="sizes" hidden></div>
   <div id="upd" hidden></div>
@@ -1010,7 +1011,7 @@ function tick(now) {
 // reported, at its laid-out place and corner radius, whenever it changes
 let regionKey = "", bridged = false;
 function syncRegion() {
-  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, .pbub:not([hidden]), #upd:not([hidden]), #sizes:not([hidden]), #spend:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs")].map(e => {
+  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, .pbub:not([hidden]), #upd:not([hidden]), #sizes:not([hidden]), #spend:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs, body.signup #signup")].map(e => {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     const t = e.classList.contains("pbub") ? 6 : 0;  // the bubble's tail stands above its box
     return [e.offsetLeft, e.offsetTop - t, e.offsetWidth, e.offsetHeight + t, r].map(Math.round);
@@ -3075,6 +3076,8 @@ function saveSetting(key, v) {
   api().set_setting(key, v).then(r => {
     if (!r) return;
     drawRows(r.rows);
+    // Delete My Data done: the settings close and the sign-up form takes the cards' place, saying so
+    if (r.signup && window.signupView) { closePrefs(false); signupView.show(r.signup, true); return; }
     pmsg(r.t, r.err, document.querySelector(`#prows .prow[data-key="${key}"], #pacctrows .prow[data-key="${key}"]`) || $("pacct"));
   });
 }

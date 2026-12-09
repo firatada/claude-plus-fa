@@ -1,255 +1,295 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>claude-plus-fa</title>
-<!-- The first-run sign-up screen, shown by agent-panel-signup.py in a window of its own, only when "signup_screen" is
-     true in claude-plus.local.json. The panel's look (its tokens, field, switch-less checkboxes and buttons), none of
-     its words: every string comes from agent-panel-signup-texts.json through api.init(). Rules followed
-     (mindmap/design.md and its children): login.md (a centred heading and nothing else centred, the button spins from
-     the press until the window is gone, a second press does nothing), design-forms.md (× inside the field, optional
-     boxes muted and the ticked one louder, the whole label is the hit area), design-form-validation.md (a wrong value
-     marked on the field with its reason under it, an empty required one at the press; the button looks disabled but
-     a press says what is missing and shakes it), the sign-up consent rules (nothing pre-ticked, nothing bundled, no box on the
-     notice, the Terms on their own line, a refusable box never gates the button), waiting.md, user-facing-text.md. -->
+<!-- The first-run sign-up form, drawn inside the Field Agents panel where the session cards are. Not a page of its
+     own: agent-panel-signup.py page() puts this part into agent-panel.html at its "signup" mark, only when
+     "signup_screen" is true in claude-plus.local.json; with the switch off none of it is in the page. While
+     <body> carries "signup" the cards, the search, the foot and the header's count and window buttons are not shown;
+     the header (its drag and the hide button) stays. The class is on <body> before the first draw when no account is
+     kept, so the cards never flash first. None of the form's words are here: every string comes from
+     agent-panel-signup-texts.json through window.SIGNUP. Rules followed (mindmap/design.md and its children):
+     login.md (a centred heading and nothing else centred, the button spins from the press until the form is gone, a
+     second press does nothing), design-forms.md (× inside the field, optional boxes muted and the ticked one louder,
+     the whole label is the hit area), design-form-validation.md (a wrong value marked on the field with its reason
+     under it, an empty required one at the press; the button looks disabled but a press says what is missing and
+     shakes it), mobile-design.md (no sideways scroll at the panel's 280 px), design.md (in a narrow card an action
+     spans its width; no word alone on a last line; what appears is animated), the sign-up consent rules (nothing
+     pre-ticked, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates the
+     button), user-facing-text.md. -->
 <style>
-:root {
-  --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
-  --faint: #687189; --blue: #1b4df5; --red: #e11d48; --red-deep: #be123c; --red-tint: #fde8ec; --on-accent: #ffffff;
-  --thumb: #dcdcdc; --shadow: 0 10px 30px rgba(10, 26, 64, .08);
-  --r-card: 14px; --r-ctl: 10px; --r-pill: 20px; --r-small: 6px; --edge: 16px;
-  --ease: cubic-bezier(.23, 1, .32, 1);
+body.signup :is(#find, #list, #prefs, #drop, #upd, #sizes, #spend, #note, #foot, #footer, #status, #gear, #usage,
+  #count, #replyw, #shots) { display: none !important; }
+body.signup:not(.top) #bottom { display: none; }
+body.signup:not(.top) header #hide { margin-left: auto; }  /* the window buttons gone, it stays at the edge */
+#signup { display: none; }
+/* the cards' area: the form centred in it both ways; too low for it, the form scrolls here, never the window */
+body.signup #signup {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  padding: 8px var(--edge) 16px; overflow-wrap: break-word;
 }
-*, *::before, *::after { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; }
-body { background: var(--bg); color: var(--text); font: 400 13px/1.4 "Segoe UI", system-ui, sans-serif; cursor: default; }
-button { font: inherit; cursor: pointer; }
-/* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
-   selected chip read as a ballpoint pen line). A selected or active control keeps its own 1 px border, drawn in
-   --sel-line, a blue lighter than the accent (3.1:1 on the tint, 3.4:1 on white, 3.3:1 on #f9f9f9), with the light
-   accent tint, and its words semibold where it has words; no outline, shadow or second line on it, so nothing moves.
-   Keyboard focus is a 2 px ring 2 px out; hover a quiet tint. A frame round answered blocks (an area, table rows) is
-   the same 1 px edge over its own see-through tint. tools/test-states.py keeps this block the same in every page. */
-:root { --sel-line: #6383f5; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5; --focus-w: 2px;
-  --focus-gap: 2px; }
-:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
-/* } states */
-
-main { max-width: 408px; margin: 0 auto; padding: 28px var(--edge) 24px; }
+#signup .su-in { flex: none; width: 100%; max-width: 360px; margin: auto; }
+/* on top the strip has no room for a form: it drops under the strip, as the settings do */
+body.top.signup #signup {
+  position: fixed; z-index: 4; top: calc(var(--strip) + 6px); left: calc(50% - 160px); width: 320px;
+  max-height: calc(100vh - var(--strip) - 12px); flex: none; padding: 14px var(--edge);
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-card);
+}
+#signup.su-new .su-in { animation: su-drop .16s var(--ease); }
+body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 /* the arrival surface: the heading and the line under it are centred, nothing else (login.md) */
-h1 { font-size: 20px; line-height: 26px; font-weight: 600; text-align: center; text-wrap: balance; }
-.lead { margin-top: 4px; color: var(--muted); text-align: center; text-wrap: balance; }
-form { margin-top: 20px; }
-label.fl { display: block; font-weight: 600; margin-bottom: 4px; }
-.field {
-  display: flex; align-items: center; height: 38px; padding: 0 4px 0 12px; background: var(--panel);
+#su-heading { font-size: 16px; line-height: 22px; font-weight: 600; text-align: center; text-wrap: balance; }
+#su-lead { margin-top: 4px; color: var(--muted); text-align: center; text-wrap: balance; }
+#su-done { margin-bottom: 10px; padding: 6px 10px; text-align: center; background: var(--green-tint);
+  border-radius: var(--r-ctl); }
+#su-done[hidden] { display: none; }
+#su-form { margin-top: 14px; }
+#signup .su-fl { display: block; font-weight: 600; margin-bottom: 4px; }
+#signup .su-field {
+  display: flex; align-items: center; height: 34px; padding: 0 4px 0 10px; background: var(--panel);
   border: 1px solid var(--line); border-radius: var(--r-ctl); cursor: text;
 }
-.field:focus-within { border-color: var(--sel-line); }
-.field input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; font: inherit; color: var(--text); }
-.field input::placeholder { color: var(--faint); }
-.field.bad, .chk.bad .box { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
-.clr {
+#signup .su-field:focus-within { border-color: var(--sel-line); }
+#signup .su-field input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; font: inherit;
+  color: var(--text); }
+#signup .su-field input::placeholder { color: var(--faint); }
+#signup .su-field.bad, #signup .su-chk.bad .su-box { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
+#signup .su-clr {
   flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-small); background: none;
   color: var(--muted); display: grid; place-items: center;
 }
-.clr[hidden] { display: none; }
-.clr:hover { color: var(--blue); background: var(--surface2); }
-/* the reason, under its own field, out of the row's flow */
-.why { margin-top: 4px; font-size: 12px; color: var(--red); animation: rise .16s var(--ease); }
-.why[hidden] { display: none; }
-.notice { margin-top: 10px; color: var(--muted); }
-.link { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); text-decoration: underline; }
-.link:hover { filter: brightness(.85); }
-h2 { margin: 22px 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#signup .su-clr[hidden] { display: none; }
+#signup .su-clr:hover { color: var(--blue); background: var(--surface2); }
+/* the reason, under its own field */
+#signup .su-why { margin-top: 4px; font-size: 11px; color: var(--red); animation: su-drop .16s var(--ease); }
+#signup .su-why[hidden] { display: none; }
+#su-notice { margin-top: 8px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
+#signup .su-link { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); text-decoration: underline; }
+#signup .su-link:hover { filter: brightness(.85); }
+#su-optional { margin: 14px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-wrap: balance; }
 /* a tick box: the whole label is the hit area; optional ones muted until ticked, the required one in full strength */
-.chk { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: var(--r-card); cursor: pointer; }
-.chk[hidden] { display: none; }
-.chk input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.box { flex: none; width: 18px; height: 18px; margin-top: 1px; border: 1px solid var(--faint); border-radius: 5px;
+#signup .su-chk { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; margin-bottom: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); cursor: pointer; }
+#signup .su-chk[hidden] { display: none; }
+#signup .su-chk input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#signup .su-box { flex: none; width: 16px; height: 16px; border: 1px solid var(--faint); border-radius: 5px;
   background: var(--panel); display: grid; place-items: center; color: var(--on-accent); }
-.box svg { width: 12px; height: 12px; opacity: 0; transform: scale(.6); transition: opacity .12s, transform .16s var(--ease); }
-.chk input:checked + .box { background: var(--blue); border-color: var(--blue); }
-.chk input:checked + .box svg { opacity: 1; transform: none; }
-.chk input:focus-visible + .box { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
-.chk .t { min-width: 0; }
-.chk .t b { display: block; font-weight: 600; }
-.chk .t span { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
-.chk.opt:not(.on) .t b { color: var(--muted); font-weight: 400; }
-.chk.opt:hover .t b { color: var(--text); }
-.chk.on .t b { color: var(--text); font-weight: 600; }
-.chk:hover { background: var(--hover-bg); }
-.info { margin-bottom: 8px; padding: 10px 12px; font-size: 12px; color: var(--muted); border: 1px solid var(--line);
-  border-radius: var(--r-card); background: var(--panel); }
-#terms-row { margin-top: 16px; }
-.go {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 40px; margin-top: 12px;
+#signup .su-box svg { width: 11px; height: 11px; opacity: 0; transform: scale(.6);
+  transition: opacity .12s, transform .16s var(--ease); }
+#signup .su-chk input:checked + .su-box { background: var(--blue); border-color: var(--blue); }
+#signup .su-chk input:checked + .su-box svg { opacity: 1; transform: none; }
+#signup .su-chk input:focus-visible + .su-box { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+#signup .su-t { min-width: 0; }
+#signup .su-t b { display: block; font-weight: 600; text-wrap: pretty; }
+#signup .su-t span { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
+#signup .su-chk.opt:not(.on) .su-t b { color: var(--muted); font-weight: 400; }
+#signup .su-chk.opt:hover .su-t b { color: var(--text); }
+#signup .su-chk.on .su-t b { color: var(--text); font-weight: 600; }
+#signup .su-chk:hover { background: var(--hover-bg); }
+#su-counter-info { margin-bottom: 6px; padding: 8px 10px; font-size: 11px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel); text-wrap: pretty; }
+#su-counter-info[hidden] { display: none; }
+#su-terms-row { margin-top: 12px; }
+#su-go {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; margin-top: 8px;
   border: 1px solid var(--blue); border-radius: var(--r-ctl); background: var(--blue); color: var(--on-accent);
   font-weight: 600; transition: transform .16s ease-out, filter .16s;
 }
-.go:hover { filter: brightness(1.08); }
-.go:active { transform: scale(.97); }
+#su-go:hover { filter: brightness(1.08); }
+#su-go:active { transform: scale(.97); }
 /* not ready: looks unavailable, still takes the press and says what is missing (design.md "A blocked action must
    point at what is blocking it") */
-.go[aria-disabled="true"] { background: var(--thumb); border-color: var(--thumb); color: var(--muted); cursor: default; filter: none; transform: none; }
-.go.busy { cursor: default; filter: none; transform: none; }
-.spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
-  animation: spin 1s linear infinite; }
-#err { margin-top: 8px; font-size: 12px; color: var(--red); text-align: left; animation: rise .16s var(--ease); }
-#err:empty { display: none; }
-.shake { animation: shake .4s; }
-@keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
-@keyframes flash { from { background-color: var(--red-tint); } }
+#su-go[aria-disabled="true"] { background: var(--thumb); border-color: var(--thumb); color: var(--muted); cursor: default;
+  filter: none; transform: none; }
+#su-go.busy { cursor: default; filter: none; transform: none; }
+#signup .su-spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: su-spin 1s linear infinite; }
+#su-err { margin-top: 8px; font-size: 11px; color: var(--red); animation: su-drop .16s var(--ease); }
+#su-err:empty { display: none; }
+#signup .su-shake { animation: su-shake .4s; }
+@keyframes su-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+@keyframes su-spin { to { transform: rotate(360deg); } }
+@keyframes su-drop { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes su-flash { from { background-color: var(--red-tint); } }
+/* the panel stops every animation under reduced motion; these two still have to be seen */
 @media (prefers-reduced-motion: reduce) {
-  .shake { animation: flash .4s; }
-  .spin { animation-duration: 3s; }
-  .why, #err { animation: none; }
-  .box svg { transition: none; }
-  .go:active { transform: none; }
+  #signup .su-shake { animation: su-flash .4s !important; }
+  #signup .su-spin { animation: su-spin 3s linear infinite !important; }
+  #su-go:active { transform: none; }
 }
 </style>
-</head>
-<body>
-<main>
-  <h1 id="heading"></h1>
-  <p class="lead" id="lead"></p>
-  <form id="form" novalidate autocomplete="on">
-    <label class="fl" id="email-l" for="email"></label>
-    <div class="field" id="email-f">
-      <input id="email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off"
-        spellcheck="false" aria-describedby="email-w">
-      <button class="clr" id="email-x" type="button" tabindex="-1" hidden>
+<section id="signup" aria-labelledby="su-heading">
+<div class="su-in">
+  <p id="su-done" role="status" hidden></p>
+  <h2 id="su-heading"></h2>
+  <p id="su-lead"></p>
+  <form id="su-form" novalidate autocomplete="on">
+    <label class="su-fl" id="su-email-l" for="su-email"></label>
+    <div class="su-field" id="su-email-f">
+      <input id="su-email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off"
+        spellcheck="false" aria-describedby="su-email-w">
+      <button class="su-clr" id="su-email-x" type="button" tabindex="-1" hidden>
         <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor"
           stroke-width="1.6" stroke-linecap="round"/></svg>
       </button>
     </div>
-    <div class="why" id="email-w" role="alert" hidden></div>
-    <p class="notice" id="notice"></p>
+    <div class="su-why" id="su-email-w" role="alert" hidden></div>
+    <p id="su-notice"></p>
 
-    <h2 id="optional"></h2>
-    <label class="chk opt" id="marketing-row"><input type="checkbox" id="marketing"><span class="box"><svg viewBox="0 0 12 12"
+    <h3 id="su-optional"></h3>
+    <label class="su-chk opt" id="su-marketing-row"><input type="checkbox" id="su-marketing"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
-      <span class="t"><b id="marketing-b"></b><span id="marketing-s"></span></span></label>
-    <label class="chk opt" id="counter-row" hidden><input type="checkbox" id="counter"><span class="box"><svg viewBox="0 0 12 12"
+      <span class="su-t"><b id="su-marketing-b"></b><span id="su-marketing-s"></span></span></label>
+    <label class="su-chk opt" id="su-counter-row" hidden><input type="checkbox" id="su-counter"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
-      <span class="t"><b id="counter-b"></b><span id="counter-s"></span></span></label>
-    <p class="info" id="counter-info" hidden></p>
+      <span class="su-t"><b id="su-counter-b"></b><span id="su-counter-s"></span></span></label>
+    <p id="su-counter-info" hidden></p>
 
-    <label class="chk" id="terms-row"><input type="checkbox" id="terms" aria-describedby="terms-w"><span class="box"><svg viewBox="0 0 12 12"
+    <label class="su-chk" id="su-terms-row"><input type="checkbox" id="su-terms" aria-describedby="su-terms-w"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
-      <span class="t"><b id="terms-b"></b></span></label>
-    <div class="why" id="terms-w" role="alert" hidden></div>
+      <span class="su-t"><b id="su-terms-b"></b></span></label>
+    <div class="su-why" id="su-terms-w" role="alert" hidden></div>
 
-    <button class="go" id="go" type="submit" aria-disabled="true"><span id="go-t"></span></button>
-    <div id="err" role="alert"></div>
+    <button id="su-go" type="submit" aria-disabled="true"></button>
+    <div id="su-err" role="alert"></div>
   </form>
-</main>
+</div>
+</section>
 <script>
-const $ = id => document.getElementById(id);
-const EMAIL = /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;  // the server's own check
-let W = null, tried = false, busy = false, edited = false, left = false;
-const api = () => window.pywebview.api;
+// Kept inside a function: the panel's own script, further down the page, has its own $ and api.
+(() => {
+  const $ = id => document.getElementById("su-" + id);
+  const view = document.getElementById("signup");
+  const EMAIL = /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;  // the server's own check
+  const BOXES = ["marketing", "counter", "terms"];
+  let W = null, tried = false, busy = false, left = false;
+  const api = () => window.pywebview.api;
 
-// a sentence with {link}: the words around it, the link text as a button that opens the page outside the window
-function withLink(el, template, linkText, which) {
-  const [a, b] = template.split("{link}");
-  el.textContent = "";
-  el.append(document.createTextNode(a || ""));
-  const l = document.createElement("button");
-  l.type = "button"; l.className = "link"; l.textContent = linkText;
-  l.onclick = e => { e.preventDefault(); e.stopPropagation(); api().link(which); };
-  el.append(l, document.createTextNode(b || ""));
-}
-function boot(init) {
-  W = init.words;
-  document.documentElement.lang = init.lang;
-  document.title = W.title;
-  $("heading").textContent = W.heading;
-  $("lead").textContent = W.lead;
-  $("email-l").textContent = W.email_label;
-  $("email").placeholder = W.email_placeholder;
-  $("email-x").setAttribute("aria-label", W.clear || "Clear");
-  withLink($("notice"), W.notice, W.notice_link, "privacy");
-  $("optional").textContent = W.optional;
-  $("marketing-b").textContent = W.marketing_label;
-  $("marketing-s").textContent = W.marketing_text;
-  if (init.eu) {  // a box of its own, unticked; elsewhere a line and the counter on by default
-    $("counter-row").hidden = false;
-    $("counter-b").textContent = W.counter_eu_label;
-    $("counter-s").textContent = W.counter_eu_text;
-  } else {
-    $("counter-info").hidden = false;
-    $("counter-info").textContent = W.counter_notice;
+  // a sentence with {link}: the words around it, the link text as a button that opens the page outside the panel
+  function withLink(el, template, linkText, which) {
+    const [a, b] = template.split("{link}");
+    el.textContent = "";
+    el.append(document.createTextNode(a || ""));
+    const l = document.createElement("button");
+    l.type = "button"; l.className = "su-link"; l.textContent = linkText;
+    l.onclick = e => { e.preventDefault(); e.stopPropagation(); api().signup_link(which); };
+    el.append(l, document.createTextNode(b || ""));
   }
-  withLink($("terms-b"), W.terms, W.terms_link, "terms");
-  $("go-t").textContent = W.button;
-  $("email").focus();
-  refresh();
-}
-function emailState() {
-  const v = $("email").value.trim();
-  return !v ? "no_email" : EMAIL.test(v) && v.length <= 254 ? "" : "bad_email";
-}
-const ready = () => !emailState() && $("terms").checked;
-function show(id, text) {  // a reason under its own field
-  const w = $(id);
-  w.textContent = text || "";
-  w.hidden = !text;
-}
-// the field's mark follows its value; an empty required one is marked only after a press, a wrong one once it was left
-function refresh() {
-  const s = emailState(), bad = (s === "bad_email" && (left || tried)) || (s === "no_email" && tried);
-  $("email-f").classList.toggle("bad", bad);
-  $("email").setAttribute("aria-invalid", String(bad));
-  show("email-w", bad ? W.errors[s] : "");
-  const t = tried && !$("terms").checked;
-  $("terms-row").classList.toggle("bad", t);
-  show("terms-w", t ? W.errors.no_terms : "");
-  $("email-x").hidden = !$("email").value;
-  for (const id of ["marketing", "counter", "terms"]) $(id).closest(".chk").classList.toggle("on", $(id).checked);
-  if (!busy) $("go").setAttribute("aria-disabled", String(!ready()));
-}
-function shake(els) {
-  for (const e of els) { e.classList.remove("shake"); void e.offsetWidth; e.classList.add("shake"); }
-}
-$("email").addEventListener("input", () => { edited = true; $("err").textContent = ""; refresh(); });
-$("email").addEventListener("blur", () => { if ($("email").value.trim()) { left = true; refresh(); } });
-$("email-x").addEventListener("mousedown", e => e.preventDefault());
-$("email-x").onclick = () => { $("email").value = ""; $("email").focus(); refresh(); };
-$("email").addEventListener("keydown", e => { if (e.key === "Escape" && $("email").value) { e.preventDefault(); $("email").value = ""; refresh(); } });
-for (const id of ["marketing", "counter", "terms"]) $(id).addEventListener("change", () => { $("err").textContent = ""; refresh(); });
-$("form").addEventListener("submit", async e => {
-  e.preventDefault();
-  if (busy) return;  // the second press does nothing and restarts nothing
-  if (!ready()) {  // says what is missing, on the fields, and shakes them
-    tried = true; refresh();
-    const marked = [...document.querySelectorAll(".field.bad, .chk.bad")];
-    shake(marked);
-    (emailState() ? $("email") : $("terms")).focus();
-    return;
+  function button(text, spinning) {
+    $("go").textContent = "";
+    if (spinning) {
+      const s = document.createElement("span");
+      s.className = "su-spin"; s.setAttribute("aria-hidden", "true");
+      $("go").append(s);
+    }
+    const t = document.createElement("span");
+    t.textContent = text;
+    $("go").append(t);
+    $("go").classList.toggle("busy", !!spinning);
   }
-  busy = true;
-  $("go").classList.add("busy");
-  $("go").setAttribute("aria-disabled", "false");
-  $("go").innerHTML = `<span class="spin" aria-hidden="true"></span><span>${W.button_busy}</span>`;
-  $("err").textContent = "";
-  let r;
-  try { r = await api().submit($("email").value.trim(), $("terms").checked, $("marketing").checked, $("counter").checked); }
-  catch (x) { r = {err: "server"}; }
-  if (r && r.ok) return;  // the window closes; the spinner turns until it is gone
-  busy = false;  // the screen stays as typed, with the reason at the button
-  $("go").classList.remove("busy");
-  $("go").innerHTML = `<span id="go-t"></span>`;
-  $("go-t").textContent = W.button;
-  const k = r && r.err;
-  if (k === "bad_email" || k === "no_email" || k === "no_terms") { tried = true; refresh(); }
-  else $("err").textContent = W.errors[k] || W.errors.server;
-  refresh();
-});
-window.addEventListener("pywebviewready", () => api().init().then(boot));
+  // the form as new, in the words and the region's variant given
+  function fill(v) {
+    W = v.words;
+    tried = busy = left = false;
+    view.lang = v.lang;  // the panel around it stays English
+    $("form").reset();
+    $("heading").textContent = W.heading;
+    $("lead").textContent = W.lead;
+    $("email-l").textContent = W.email_label;
+    $("email").placeholder = W.email_placeholder;
+    $("email-x").setAttribute("aria-label", W.clear || "Clear");
+    withLink($("notice"), W.notice, W.notice_link, "privacy");
+    $("optional").textContent = W.optional;
+    $("marketing-b").textContent = W.marketing_label;
+    $("marketing-s").textContent = W.marketing_text;
+    // the EU: a box of its own, unticked; elsewhere a line, and the counter on by default
+    $("counter-row").hidden = !v.eu;
+    $("counter-info").hidden = !!v.eu;
+    $("counter-b").textContent = v.eu ? W.counter_eu_label : "";
+    $("counter-s").textContent = v.eu ? W.counter_eu_text : "";
+    $("counter-info").textContent = v.eu ? "" : W.counter_notice;
+    withLink($("terms-b"), W.terms, W.terms_link, "terms");
+    button(W.button);
+    $("err").textContent = "";
+    refresh();
+  }
+  function emailState() {
+    const v = $("email").value.trim();
+    return !v ? "no_email" : EMAIL.test(v) && v.length <= 254 ? "" : "bad_email";
+  }
+  const ready = () => !emailState() && $("terms").checked;
+  function why(id, text) {  // a reason under its own field
+    const w = $(id);
+    w.textContent = text || "";
+    w.hidden = !text;
+  }
+  // the field's mark follows its value; an empty required one is marked only after a press, a wrong one once it was left
+  function refresh() {
+    const s = emailState(), bad = (s === "bad_email" && (left || tried)) || (s === "no_email" && tried);
+    $("email-f").classList.toggle("bad", bad);
+    $("email").setAttribute("aria-invalid", String(bad));
+    why("email-w", bad ? W.errors[s] : "");
+    const t = tried && !$("terms").checked;
+    $("terms-row").classList.toggle("bad", t);
+    why("terms-w", t ? W.errors.no_terms : "");
+    $("email-x").hidden = !$("email").value;
+    for (const id of BOXES) $(id).closest(".su-chk").classList.toggle("on", $(id).checked);
+    if (!busy) $("go").setAttribute("aria-disabled", String(!ready()));
+  }
+  function shake(els) {
+    for (const e of els) { e.classList.remove("su-shake"); void e.offsetWidth; e.classList.add("su-shake"); }
+  }
+  $("email").addEventListener("input", () => { $("err").textContent = ""; refresh(); });
+  $("email").addEventListener("blur", () => { if ($("email").value.trim()) { left = true; refresh(); } });
+  $("email-x").addEventListener("mousedown", e => e.preventDefault());
+  $("email-x").onclick = () => { $("email").value = ""; $("email").focus(); refresh(); };
+  $("email").addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("email").value) { e.preventDefault(); $("email").value = ""; refresh(); }
+  });
+  for (const id of BOXES) $(id).addEventListener("change", () => { $("err").textContent = ""; refresh(); });
+  $("form").addEventListener("submit", async e => {
+    e.preventDefault();
+    if (busy) return;  // the second press does nothing and restarts nothing
+    if (!ready()) {  // says what is missing, on the fields, and shakes them
+      tried = true; refresh();
+      shake(view.querySelectorAll(".su-field.bad, .su-chk.bad"));
+      (emailState() ? $("email") : $("terms")).focus();
+      return;
+    }
+    busy = true;
+    $("go").setAttribute("aria-disabled", "false");
+    button(W.button_busy, true);
+    $("err").textContent = "";
+    $("done").hidden = true;
+    let r;
+    try { r = await api().signup_submit($("email").value.trim(), $("terms").checked, $("marketing").checked, $("counter").checked); }
+    catch (x) { r = {err: "server"}; }
+    if (r && r.ok) { close(); return; }  // the spinner turns until the form is gone
+    busy = false;  // the form stays as typed, with the reason at the button
+    button(W.button);
+    const k = r && r.err;
+    if (k === "bad_email" || k === "no_email" || k === "no_terms") tried = true;
+    else $("err").textContent = W.errors[k] || W.errors.server;
+    refresh();
+  });
+  // the cards come back where the form was
+  function close() {
+    document.body.classList.remove("signup");
+    document.body.classList.add("signed");
+    setTimeout(() => document.body.classList.remove("signed"), 300);
+    lastKey = null;  // the panel's list is drawn again, now that it has a size to be measured in
+    render();
+  }
+  // the form in place of the cards. deleted: right after Delete My Data, which it says
+  function show(v, deleted) {
+    fill(v);
+    $("done").textContent = deleted ? W.deleted : "";
+    $("done").hidden = !deleted;
+    view.classList.toggle("su-new", !!deleted);  // there at the start: no motion
+    document.body.classList.add("signup");
+    view.scrollTop = 0;
+    $("email").focus({preventScroll: true});
+  }
+  window.signupView = {show};
+  if (window.SIGNUP) {
+    fill(window.SIGNUP.view);
+    if (window.SIGNUP.due) show(window.SIGNUP.view);
+  }
+})();
 </script>
-</body>
-</html>

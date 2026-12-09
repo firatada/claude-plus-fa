@@ -34,7 +34,7 @@ def main():
         with open(p, "w", encoding="utf-8") as f:
             json.dump(d, f)
         assert os.environ["USERPROFILE"].startswith(base), "not the throwaway profile"
-        ns["Panel"].signup_start = lambda self: None  # no real sign-up window in a trial
+        ns["Panel"].raise_panel = lambda self: None  # the form is due: never take the foreground in a trial
 
     def act(panel, ns):
         time.sleep(args.wait)
@@ -43,7 +43,7 @@ def main():
         result["module_loaded"] = bool(mod)
         result["screen_due_before"] = mod.screen_due()
         email = "claudeplus-test-%s@example.invalid" % uuid.uuid4().hex[:10]
-        r = mod.ScreenApi().submit(email, True, False, False)  # the Continue press, as the page would make it
+        r = mod.signup(email, True, False, False)  # what the form's Continue calls
         result["signup"] = {k: v for k, v in r.items() if k != "token"}
         result["account_kept"] = bool(mod.account())
         result["screen_due_after"] = mod.screen_due()

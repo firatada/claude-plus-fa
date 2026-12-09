@@ -29,7 +29,7 @@ ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "setting_rows", "COMMANDS", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
          "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on",
-         "autostart_py", "autostart_row", "hidden_windows_on", "signup_on", "signup_py", "account_rows")
+         "autostart_py", "autostart_row", "hidden_windows_on", "signup_on", "signup_py", "signup_page", "account_rows")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os

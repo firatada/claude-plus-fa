@@ -362,7 +362,7 @@ COMMANDS = (
 
 
 # The first-run sign-up and the anonymous counter (agent-panel-signup.py), behind "signup_screen": true in
-# claude-plus.local.json, false unless set. With it false none of this runs: no row, no screen, no call to the server.
+# claude-plus.local.json, false unless set. With it false none of this runs: no row, no form, no call to the server.
 SIGNUP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-signup.py")
 
 
@@ -382,6 +382,19 @@ def signup_py():
         return mod
     except Exception:
         return None
+
+
+def signup_page(html):
+    """(the panel's page, whether the sign-up form is due): with "signup_screen" true the form is put into the page,
+    shown in the cards' place when no account is kept; with it false the page is returned as it was."""
+    mod = signup_py()
+    if not mod:
+        return html, False
+    try:
+        return mod.page(html), mod.screen_due()
+    except Exception as e:
+        append_log(PANEL_LOG, "sign-up form could not be drawn: %s" % e)
+        return html, False
 
 
 def account_rows():
@@ -621,6 +634,8 @@ def set_setting(key, value):
         else:
             text, failed = mod.account_change(key, value)
             out = err(text) if failed else ok(text)
+            if key == "account_delete" and not failed:
+                out["signup"] = mod.view()  # the form takes the cards' place at once
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -5511,6 +5526,20 @@ class Api:
         self._p.push(force=True)
         self._p.events.put("scale")  # a page up later than SCALE_WAIT sizes the windows by its scale now
 
+    def signup_submit(self, email, terms, marketing, counter):
+        """The sign-up form's Continue: {"ok": True} or {"err": key} (agent-panel-signup.py signup())."""
+        mod = signup_py()
+        try:
+            return mod.signup(email, terms, marketing, counter) if mod else {"err": "disabled"}
+        except Exception as e:
+            append_log(PANEL_LOG, "sign-up failed: %s" % type(e).__name__)
+            return {"err": "server"}
+
+    def signup_link(self, which):
+        mod = signup_py()
+        if mod:
+            mod.open_link(which)
+
     def update_now(self):
         self._p.used = time.time()
         self._p.update_now()
@@ -6374,6 +6403,7 @@ class Panel:
             with open(HTML, encoding="utf-8") as f:
                 html = f.read()
         html = html.replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s; window.VERSION = %s;" % (json.dumps(self.opts["dock"]), json.dumps(self.version)), 1)
+        html, self.signup_due = signup_page(html)
         # min_size=(0, 0) on every window: a minimum set as the form is made activates it (see quiet_forms())
         self.window = webview.create_window(TITLE, html=html, js_api=Api(self), width=WIDTH, height=600,
                                             min_size=(0, 0), frameless=True, easy_drag=False, background_color=BG)
@@ -6523,6 +6553,17 @@ class Panel:
         allow_microphone(REPLY_TITLE)
         webview.start(self.main, gui="edgechromium", private_mode=True)
 
+    def show_at_start(self):
+        """The panel's first show. With the sign-up form due it always shows, and comes to the front: it has to be
+        seen without Ctrl+Alt+C, even when it was hidden before an update. Else hidden stays hidden, and a shown panel
+        takes no keyboard."""
+        if self.restoring and self.restoring.get("visible") is False and not self.signup_due:
+            self.visible = False  # hidden before an update restarted it: it stays hidden (Ctrl+Alt+C, the tray)
+            return
+        user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
+        if self.signup_due:
+            self.raise_panel()
+
     def main(self):
         """Runs on its own thread once the window is up: placement, hotkey, tray, then the poll loop."""
         for _ in range(100):
@@ -6544,13 +6585,9 @@ class Panel:
         while self.rescale() is None and time.time() < until:  # sized by its page's own scale from the first show
             time.sleep(0.05)
         self.place()
-        if self.restoring and self.restoring.get("visible") is False:
-            self.visible = False  # hidden before an update restarted it: it stays hidden (Ctrl+Alt+C, the tray)
-        else:
-            user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
+        self.show_at_start()
         threading.Thread(target=self.follow_front, daemon=True).start()
         threading.Thread(target=self.watch_releases, daemon=True).start()
-        threading.Thread(target=self.signup_start, daemon=True).start()
         threading.Thread(target=self.watch_limits, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
@@ -8153,18 +8190,6 @@ class Panel:
             upd_log("counter:", mod.ping())
         except Exception as e:
             upd_log("counter failed:", repr(e)[:200])
-
-    def signup_start(self):
-        """The first-run sign-up screen: only with "signup_screen" true and no account kept, one window of its own
-        (agent-panel-signup.py screen, a process of its own so a fault in it never reaches the panel). Asked at every
-        start, so it comes back until it is answered, and after Delete My Data. It is never started otherwise."""
-        mod = signup_py()
-        try:
-            if mod and mod.screen_due():
-                subprocess.Popen([sys.executable, SIGNUP_PY, "screen"], creationflags=CREATE_NO_WINDOW, env=clean_env(),
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception as e:
-            append_log(PANEL_LOG, "sign-up screen could not start: %s" % e)
 
     def ask_github(self):
         """One ask for the latest release, the daily check's or Check for Updates', one at a time: the answer and the

@@ -19,6 +19,7 @@
     "terms_link": "Terms of Use",
     "button": "Continue",
     "button_busy": "Continuing",
+    "deleted": "Your data is deleted.",
     "errors": {
       "no_email": "Enter your e-mail.",
       "bad_email": "Check your e-mail. It should look like name@example.com.",
@@ -47,6 +48,7 @@
     "terms_link": "Kullanım Koşulları",
     "button": "Devam",
     "button_busy": "Devam ediliyor",
+    "deleted": "Verileriniz silindi.",
     "errors": {
       "no_email": "E-posta adresinizi girin.",
       "bad_email": "E-posta adresinizi kontrol edin. ornek@alanadi.com gibi görünmeli.",
@@ -81,8 +83,8 @@
     "delete_text": "We remove your e-mail, install id and choices from our server. We keep a minimal proof of what you chose, without your e-mail, as the Privacy Notice says. This cannot be undone.",
     "delete_ok": "Delete My Data",
     "delete_busy": "Deleting",
-    "delete_done": "Deleted. The sign-up screen comes back the next time Field Agents starts.",
-    "delete_gone": "Your data is not on our server any more. It is removed from this PC. The sign-up screen comes back the next time Field Agents starts.",
+    "delete_done": "Deleted. The sign-up form shows again.",
+    "delete_gone": "Your data is not on our server any more. It is removed from this PC.",
     "errors": {
       "offline": "Not changed: we could not reach the server. Check your connection and try again.",
       "server": "Not changed: something went wrong on our side. Try again in a few minutes.",
