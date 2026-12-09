@@ -900,6 +900,15 @@ MEASURE = r"""<script>
   };
   o.privacy = await reading("privacy", "email-note");
   o.terms = await reading("terms-read", "terms-b");
+  // ticking the Terms closes any open text; unticking opens nothing; a text opens again afterwards
+  const links = [q("email-note"), q("terms-b")].map(e => e.querySelector(".su-link"));
+  const open = () => ["privacy", "terms-read"].map((r, i) => [q(r).classList.contains("open"), links[i].getAttribute("aria-expanded")]);
+  links.forEach(l => l.click()); await wait(400);
+  o.accept = {before: open()};
+  tick("terms", true); await wait(400); o.accept.ticked = open();
+  tick("terms", false); await wait(400); o.accept.unticked = open();
+  links[0].click(); await wait(400); o.accept.again = open();
+  links[0].click(); await wait(400);
   // a press with nothing filled marks the fields and calls nothing
   q("go").click(); await wait(30);
   o.empty = mark();
@@ -1112,8 +1121,8 @@ class Page(unittest.TestCase):
         self.assertEqual(other["ticked"], [False, True, False])
         self.assertEqual((eu["counterSwitch"], eu["counterRole"]), (False, "checkbox"))
         self.assertEqual((other["counterSwitch"], other["counterRole"]), (True, "switch"))
-        self.assertEqual(eu["counterText"], ["Usage counter", "Count my install.", "Turn it off any time in Settings."])
-        self.assertEqual(other["counterText"], ["Usage counter", "Turn it off any time in Settings."])
+        self.assertEqual(eu["counterText"], ["Usage counter", "Count my install.", "Tells us roughly how many people use Field Agents and which versions, so we know what to fix. Turn it off any time in Settings."])
+        self.assertEqual(other["counterText"], ["Usage counter", "Tells us roughly how many people use Field Agents and which versions, so we know what to fix. Turn it off any time in Settings."])
 
     def test_the_legal_texts_open_in_place(self):
         for key, title in (("privacy", "Privacy Notice for claude-plus-fa"), ("terms", "Terms of Use for claude-plus-fa")):
@@ -1130,6 +1139,13 @@ class Page(unittest.TestCase):
             self.assertTrue(r["focusBack"])
             self.assertFalse(r["ticked"])  # opening the Terms does not tick them
         self.assertAlmostEqual(self.eu["privacy"]["moved"], 0, delta=1)  # the pressed link stays where it was
+
+    def test_ticking_the_terms_closes_an_open_text(self):
+        a, shown, shut = self.eu["accept"], [True, "true"], [False, "false"]
+        self.assertEqual(a["before"], [shown, shown])
+        self.assertEqual(a["ticked"], [shut, shut])
+        self.assertEqual(a["unticked"], [shut, shut])
+        self.assertEqual(a["again"], [shown, shut])
 
     def test_notice_comes_before_the_optional_boxes_and_terms_last(self):
         order = self.eu["start"]["order"]

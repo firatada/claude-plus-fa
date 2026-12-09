@@ -16,7 +16,8 @@
      pre-ticked in the EU, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates
      the button), user-facing-text.md (say each thing once; the long text stays closed until asked), design.md "What
      opens... is animated" and "Nothing moves after it is drawn", mascot.md (frame 0 only under reduced motion, as every
-     hero here). The Privacy Notice and the Terms open in place, under the line that names them, never in a browser. -->
+     hero here). The Privacy Notice and the Terms open in place, under the line that names them, never in a browser; ticking the Terms
+     closes an open one. -->
 <style>
 body.signup :is(#find, #list, #prefs, #drop, #upd, #sizes, #spend, #note, #foot, #footer, #status, #gear, #usage,
   #count, #replyw, #shots) { display: none !important; }
@@ -324,6 +325,8 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     if (e.key === "Escape" && $("email").value) { e.preventDefault(); $("email").value = ""; refresh(); }
   });
   for (const id of BOXES) $(id).addEventListener("change", () => { $("err").textContent = ""; refresh(); });
+  // accepting the Terms closes whichever text is open, as its Hide does (the focus stays on the box)
+  $("terms").addEventListener("change", () => { if ($("terms").checked) for (const read of ["privacy", "terms-read"]) unfold(read, false); });
   $("form").addEventListener("submit", async e => {
     e.preventDefault();
     if (busy) return;  // the second press does nothing and restarts nothing
