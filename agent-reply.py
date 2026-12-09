@@ -1217,7 +1217,7 @@ def holds_picture(user32):
     return any(user32.IsClipboardFormatAvailable(f) for f in (2, 8, 17, user32.RegisterClipboardFormatW("PNG")))
 
 
-def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=False):
+def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=False, since=None):
     """The one writer of every text Copy (the Reply window's and the screenshot strip's). Text alone on the clipboard
     (emptied first, then CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
     sequence number then (True when Windows gives none) only while it still holds that text; None when another
@@ -1225,7 +1225,8 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=Fals
     clipboard holds it, and nothing else a paste could take), False when another program keeps it busy or refuses. expect, the text this panel wrote there before: the clipboard is written
     only while it still holds that text and no picture (checked with the clipboard open, so nothing can come in
     between), else None and nothing changes (the area's copy following its answer never covers what the user copied
-    since). quick: QUICK tries and read back, for the copy made as the window is left. user32 and kernel32 stand in
+    since). since, a clipboard sequence number (a typed box's first write, the number at its first key): written only while
+    the clipboard's number is still that one, else None; what was there before it stands. quick: QUICK tries and read back, for the copy made as the window is left. user32 and kernel32 stand in
     for Windows' in tests."""
     user32, kernel32 = user32 or ctypes.windll.user32, kernel32 or ctypes.windll.kernel32
     kernel32.GlobalAlloc.restype = kernel32.GlobalLock.restype = ctypes.c_void_p
@@ -1242,6 +1243,8 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=Fals
     if not open_clipboard(user32, *pace):
         return False
     try:
+        if since is not None and user32.GetClipboardSequenceNumber() != since:
+            return None
         if expect is not None and (open_text(user32, kernel32) != expect.split("\0")[0] or holds_picture(user32)):
             return None
         if not user32.EmptyClipboard():  # never write beside what is there

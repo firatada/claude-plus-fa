@@ -5990,12 +5990,22 @@ class ReplyApi:
         except Exception:
             return False
 
-    def copy_area(self, text, answers=None, expect=None, quick=False):
+    def clip_seq(self):
+        # the clipboard's sequence number now (it changes with every copy by any program)
+        try:
+            f = ctypes.windll.user32.GetClipboardSequenceNumber
+            f.restype = ctypes.c_uint32
+            return int(f())
+        except Exception:
+            return None
+
+    def copy_area(self, text, answers=None, expect=None, quick=False, since=None):
         # the area's copy: the blocks the rectangle touches, as their markdown (the page's areaClip()), quoted with the
         # answers inside them once one has text (agent-reply.py area_copy()). expect: the text the last copy of this
         # area answered; the copy is made only while the clipboard still holds it (None: something else was copied
         # since). quick: the copy made as the window is left. Answers the text written, or False when the clipboard is
-        # busy.
+        # busy. since: the clipboard's sequence number at the first key typed in a box no drag copied (clip_seq()); written
+        # only while it is still that (None: something else was copied after the typing began).
         try:
             mod, rows = self._p.reply_mod, []
             num = mod.numbers()
@@ -6007,7 +6017,8 @@ class ReplyApi:
                 rows.append((line, str(a.get("passage") or ""), mod.with_files(str(a.get("text") or ""), a.get("files"), num),
                              mod.span_of(str(a.get("key") or "").rpartition("#")[2])))  # a table row too
             out = mod.image_tail(mod.area_copy(str(text or ""), rows), num)
-            done = bool(out) and mod.set_clipboard_text(out, None if expect is None else str(expect), quick=bool(quick))
+            done = bool(out) and mod.set_clipboard_text(out, None if expect is None else str(expect), quick=bool(quick),
+                                                    since=None if since is None else int(since))
             return out if done else done
         except Exception:
             return False

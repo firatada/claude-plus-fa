@@ -2698,6 +2698,7 @@ function changed(t) {
   // draft goes (S and sources belong to what is drawn when it fires)
   const sid = S.sid, passage = sources[key] || "", text = t.value;
   saveJob[key] = setTimeout(() => api().draft(sid, key, passage, text, files), 300);
+  clipTyped(t);
   clipFollow(t, false);
 }
 document.addEventListener("input", e => {
@@ -3522,6 +3523,7 @@ function areaEnd() {
 function areaCopy(text, list, els, key, blocks) {
   clearTimeout(clipJob);
   clip = null;
+  typedDead = null;
   if (!text) return;
   areaTint(blocks);
   boxNote(null);
@@ -3546,7 +3548,8 @@ const CLIP_MS = 300;
 // a copy not written (the clipboard busy) or no longer there when read back (another program put its own over it)
 const COPY_FAILED = "Not copied. Try again.";
 const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Drag over it again.";
-let clip = null, clipJob = null, uncopied = null, ctimer = null;  // uncopied: the key of the box saying "Not copied"
+const NOT_FOLLOWED_TYPED = "Not copied: something else was copied after you started typing. Use Copy, or type in another box.";
+let clip = null, clipJob = null, uncopied = null, ctimer = null, typedDead = null;  // uncopied: the key of the box saying "Not copied"
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   const rid = String(key).slice(0, String(key).lastIndexOf("#"));
   const rr = shownReplies().find(r => r.id === rid);
@@ -3573,8 +3576,10 @@ function boxNote(key, failed) {
 function clipPush(c, p, leaving) {
   c.ready = c.ready.then(() => {
     const src = JSON.stringify(p);
-    if (clip !== c || c.text === null || src === (leaving ? c.told : c.src)) return;
-    return Promise.resolve(api().copy_area(p.text, p.answers, c.text, leaving)).catch(() => false).then(out => {
+    if (clip !== c || (c.text === null && !c.typed) || src === (leaving ? c.told : c.src)) return;
+    if (c.typed && !p.answers.length) return;  // a click-opened box with no answer: nothing is written
+    const first = c.text === null;  // a typed box's first write: only while nothing was copied since its first key
+    return Promise.resolve(api().copy_area(p.text, p.answers, c.text, leaving, first ? c.since : null)).catch(() => false).then(out => {
       if (clip !== c) return;
       if (typeof out === "string") {
         c.text = out;
@@ -3583,10 +3588,25 @@ function clipPush(c, p, leaving) {
         return;
       }
       boxNote(c.key, true);
-      if (out === null) { clip = null; say(NOT_FOLLOWED, true); }  // something else was copied since: leave it
+      if (out === null) { clip = null; typedDead = c.sid + "|" + c.key; say(c.typed ? NOT_FOLLOWED_TYPED : NOT_FOLLOWED, true); }  // something else was copied since: leave it
       else say(COPY_FAILED, true);
     });
   });
+}
+// Typing in any answer box makes that box the live one (asked 2026-12-09: a click-opened box's answer was not on the
+// clipboard when pasted): typed {sid, key, since: the clipboard's sequence number at its first key}; the first one
+// before another box, which stops following. After a copy made by someone else (null) a box stays dead, typed in or dragged, until another
+// box is typed in or a drag copies.
+function clipTyped(t) {
+  const key = t.parentElement.dataset.for;
+  if (!key || !S || (clip && clip.key === key && clip.sid === S.sid) || !clipOf(key)) return;  // the whole reply's box has no blocks
+  if (typedDead === S.sid + "|" + key) return;
+  clearTimeout(clipJob);
+  clipJob = null;
+  typedDead = null;
+  const c = {sid: S.sid, key, text: null, src: null, told: null, typed: true, since: null};
+  c.ready = (() => { try { return Promise.resolve(api().clip_seq()); } catch (e) { return Promise.resolve(null); } })().catch(() => null).then(n => { c.since = typeof n === "number" ? n : null; });
+  clip = c;
 }
 function clipFollow(t, now) {  // t's box changed (now: at once, else after CLIP_MS of quiet)
   const key = t.parentElement && t.parentElement.dataset.for, c = clip;
