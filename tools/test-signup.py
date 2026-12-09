@@ -598,7 +598,7 @@ class Texts(Base):
         with open(os.path.join(ROOT, "agent-signup.html"), encoding="utf-8") as f:
             page = f.read()
         for lang in ("en", "tr"):
-            for k in ("heading", "lead", "optional", "marketing_label", "counter_notice", "button"):
+            for k in ("heading", "email_note", "optional", "marketing_label", "counter_notice", "button"):
                 self.assertNotIn(t[lang][k], page, (lang, k))
 
     def test_a_missing_turkish_key_falls_back_to_english(self):
@@ -655,7 +655,7 @@ MEASURE = r"""<script>
   o.start = {heading: q("heading").textContent, lang: el("signup").lang, pageLang: document.documentElement.lang,
              ticked: [...el("signup").querySelectorAll("input[type=checkbox]")].map(c => c.checked),
              counterBox: !q("counter-row").hidden, counterInfo: q("counter-info").hidden ? "" : q("counter-info").textContent,
-             noticeText: q("notice").textContent, noticeLink: q("notice").querySelector(".su-link").textContent,
+             emailNote: q("email-note").textContent, noticeText: q("notice").textContent, noticeLink: q("notice").querySelector(".su-link").textContent,
              noticeBoxes: q("notice").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
              buttons: [...el("signup").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
              termsText: q("terms-b").textContent, focus: document.activeElement.id,
@@ -842,6 +842,7 @@ class Page(unittest.TestCase):
             self.assertEqual(o["start"]["ticked"], [False, False, False])
             self.assertEqual(o["start"]["go"], "true")
             self.assertEqual(o["start"]["buttons"], ["Continue"])  # one button, no Skip
+            self.assertEqual(o["start"]["emailNote"], S.words("en")["email_note"])
             self.assertEqual(o["start"]["noticeLink"], "Privacy Notice")
             self.assertEqual(o["start"]["noticeBoxes"], 0)  # a link, never a box
             self.assertEqual(o["start"]["noticeText"], "How we handle your data is explained in the Privacy Notice.")
@@ -854,6 +855,7 @@ class Page(unittest.TestCase):
 
     def test_notice_comes_before_the_optional_boxes_and_terms_last(self):
         order = self.eu["start"]["order"]
+        self.assertEqual(order.index("email-note") + 1, order.index("notice"))
         self.assertLess(order.index("notice"), order.index("optional"))
         self.assertLess(order.index("optional"), order.index("marketing-row"))
         self.assertLess(order.index("counter-row"), order.index("terms-row"))

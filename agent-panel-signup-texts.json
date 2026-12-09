@@ -1,12 +1,12 @@
 {
-  "_note": "Every word of the first-run sign-up screen and of Settings > Account lives in this file, English and Turkish. DRAFT v1 (2026-12-09): not approved by the maintainer, not reviewed by a lawyer. A published version is never edited in place: a changed text gets a new `version` (it is sent with the sign-up and logged by the server). In a sentence, {link} is where the underlined link goes.",
-  "version": "2026-12-09.1",
+  "_note": "Every word of the first-run sign-up screen and of Settings > Account lives in this file, English and Turkish. DRAFT (2026-12-10): not approved by the maintainer, not reviewed by a lawyer. A published version is never edited in place: a changed text gets a new `version` (it is sent with the sign-up and logged by the server). In a sentence, {link} is where the underlined link goes.",
+  "version": "2026-12-10.1",
   "en": {
     "title": "claude-plus-fa",
     "heading": "Create your account",
-    "lead": "Enter your e-mail. We send you a link to confirm it.",
     "email_label": "E-mail",
     "email_placeholder": "you@example.com",
+    "email_note": "We use your e-mail only to stay in touch and to tell you about updates and news about this add-on.",
     "notice": "How we handle your data is explained in the {link}.",
     "notice_link": "Privacy Notice",
     "optional": "Optional. Your account works whatever you choose here.",
@@ -33,9 +33,9 @@
   "tr": {
     "title": "claude-plus-fa",
     "heading": "Hesabınızı oluşturun",
-    "lead": "E-posta adresinizi girin. Onaylamanız için size bir bağlantı göndeririz.",
     "email_label": "E-posta",
     "email_placeholder": "ornek@alanadi.com",
+    "email_note": "E-posta adresiniz yalnızca sizinle iletişimde kalmak ve bu eklentinin güncellemelerinden ve gelişmelerinden sizi haberdar etmek içindir.",
     "notice": "Verilerinizi nasıl işlediğimiz {link}'nde anlatılır.",
     "notice_link": "Aydınlatma Metni",
     "optional": "İsteğe bağlı. Hesabınız buradaki seçiminizden bağımsız çalışır.",

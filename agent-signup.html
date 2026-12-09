@@ -36,9 +36,8 @@ body.top.signup #signup {
 body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 /* the panel's hero, over the heading; its size is set by hero() */
 #su-hero:not([hidden]) { display: block; margin: 0 auto 8px; }
-/* the arrival surface: the heading and the line under it are centred, nothing else (login.md) */
+/* the arrival surface: the heading is centred, nothing else (login.md) */
 #su-heading { font-size: 16px; line-height: 22px; font-weight: 600; text-align: center; text-wrap: balance; }
-#su-lead { margin-top: 4px; color: var(--muted); text-align: center; text-wrap: balance; }
 #su-done { margin-bottom: 10px; padding: 6px 10px; text-align: center; background: var(--green-tint);
   border-radius: var(--r-ctl); }
 #su-done[hidden] { display: none; }
@@ -62,6 +61,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 /* the reason, under its own field */
 #signup .su-why { margin-top: 4px; font-size: 11px; color: var(--red); animation: su-drop .16s var(--ease); }
 #signup .su-why[hidden] { display: none; }
+#su-email-note { margin-top: 4px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
 #su-notice { margin-top: 8px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
 #signup .su-link { padding: 0; border: 0; background: none; font: inherit; color: var(--blue); text-decoration: underline; }
 #signup .su-link:hover { filter: brightness(.85); }
@@ -122,18 +122,18 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   <p id="su-done" role="status" hidden></p>
   <span class="mascot" id="su-hero" aria-hidden="true" hidden></span>
   <h2 id="su-heading"></h2>
-  <p id="su-lead"></p>
   <form id="su-form" novalidate autocomplete="on">
     <label class="su-fl" id="su-email-l" for="su-email"></label>
     <div class="su-field" id="su-email-f">
       <input id="su-email" type="text" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off"
-        spellcheck="false" aria-describedby="su-email-w">
+        spellcheck="false" aria-describedby="su-email-w su-email-note">
       <button class="su-clr" id="su-email-x" type="button" tabindex="-1" hidden>
         <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor"
           stroke-width="1.6" stroke-linecap="round"/></svg>
       </button>
     </div>
     <div class="su-why" id="su-email-w" role="alert" hidden></div>
+    <p id="su-email-note"></p>
     <p id="su-notice"></p>
 
     <h3 id="su-optional"></h3>
@@ -194,9 +194,9 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     view.lang = v.lang;  // the panel around it stays English
     $("form").reset();
     $("heading").textContent = W.heading;
-    $("lead").textContent = W.lead;
     $("email-l").textContent = W.email_label;
     $("email").placeholder = W.email_placeholder;
+    $("email-note").textContent = W.email_note;
     $("email-x").setAttribute("aria-label", W.clear || "Clear");
     withLink($("notice"), W.notice, W.notice_link, "privacy");
     $("optional").textContent = W.optional;
