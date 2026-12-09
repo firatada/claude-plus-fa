@@ -898,7 +898,8 @@ class Release(unittest.TestCase):
                 self.assertFalse(re.search(r"(^|/)(\.git|\.env|log\.txt|handoff\.md|trials\.md|memory\.md|tests?|tools|archive|docs)(/|$)", n), n)
             tree = U.verify(out, "1.5.0", os.path.join(d, "x"))  # and the updater accepts it as a release
             self.assertTrue(os.path.isfile(os.path.join(tree, "install.py")))
-            for _, src, _ in [(0, m[0], 0) for m in U.MANIFEST]:
+            # the tag's own MANIFEST (a file added since is in the zip of the next release, not of this old tag)
+            for src in R.manifest_sources(R.git("show", "v1.5.0:agent-panel-update.py")):
                 self.assertTrue(os.path.exists(os.path.join(tree, src)), src)
         finally:
             shutil.rmtree(d, ignore_errors=True)

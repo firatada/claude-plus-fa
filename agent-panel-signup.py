@@ -1,0 +1,449 @@
+# The first-run sign-up and the anonymous counter, the app's side of server/ (claude-plus-api).
+#
+# EVERYTHING here is behind one switch: "signup_screen": true in ~/.claude/claude-plus.local.json. It is false when
+# absent, anything but true counts as false, and nothing in the repo, the installer or the release sets it. With it
+# false no function here opens a connection, shows a window or writes a file (enabled() is the first line of each).
+#
+# Used three ways: agent-panel.pyw loads it as a module (the Settings > Account rows, their changes, the daily ping,
+# starting the screen); `pythonw agent-panel-signup.py screen` runs the sign-up window in a process of its own (the
+# page is agent-signup.html); the unit tests import it. The words are in agent-panel-signup-texts.json, nowhere else.
+#
+# Local state: install_id (a random uuid, made once, never derived from the machine) in claude-plus.local.json; the
+# account (e-mail, account_token, the choices as last sent) in ~/.claude/state/agent-panel/account.json. The token is
+# never logged, never printed, never in the repo. The server's calls: server/README.md.
+import ctypes, json, os, re, sys, time, urllib.error, urllib.request, uuid
+
+SERVER = "https://claude-plus-api.firatada-com.workers.dev"
+# the pages are not published yet: held here, the one place that names them
+TERMS_URL = "https://firatada.com/claude-plus-fa/terms"
+PRIVACY_URL = "https://firatada.com/claude-plus-fa/privacy"
+NET_WAIT = 15          # seconds a call to the server may take
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEXTS = os.path.join(HERE, "agent-panel-signup-texts.json")
+PAGE = os.path.join(HERE, "agent-signup.html")
+HOME = None            # tests put a temp folder here; None: the user's home
+
+# the EU, the EEA, the UK and Switzerland (ISO 3166 alpha-2)
+EU_REGION = frozenset("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE "
+                      "IS LI NO GB CH".split())
+# the server's own check of an address (server/src/worker.js is.email), so a slip is caught before the call
+EMAIL = re.compile(r"^[^\s@<>\"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$", re.I)
+
+
+def home():
+    return HOME or os.path.expanduser("~")
+
+
+def local_path():
+    return os.path.join(home(), ".claude", "claude-plus.local.json")
+
+
+def account_path():
+    return os.path.join(home(), ".claude", "state", "agent-panel", "account.json")
+
+
+# ----- the switch and the local json -----
+def read_local():
+    """claude-plus.local.json as a dict; {} when there is none; None when it is not valid JSON (left alone)."""
+    try:
+        with open(local_path(), encoding="utf-8") as f:
+            v = json.load(f)
+    except OSError:
+        return {}
+    except ValueError:
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def enabled():
+    """The safety switch: on only when claude-plus.local.json holds "signup_screen" as the value true."""
+    v = read_local()
+    return bool(v) and v.get("signup_screen") is True
+
+
+def replace(tmp, path):
+    """os.replace, tried again for a moment: Windows refuses it while another process has the file open."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def write_local(key, value=None, drop=False):
+    """One key of claude-plus.local.json set (or removed), the others kept; False when the file is not valid JSON."""
+    v = read_local()
+    if v is None:
+        return False
+    if drop:
+        v.pop(key, None)
+    else:
+        v[key] = value
+    os.makedirs(os.path.dirname(local_path()), exist_ok=True)
+    tmp = local_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(v, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    replace(tmp, local_path())
+    return True
+
+
+def install_id():
+    """The random install id: made once and kept in claude-plus.local.json; None when that file cannot be written."""
+    v = read_local()
+    if v is None:
+        return None
+    cur = v.get("install_id")
+    if isinstance(cur, str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cur):
+        return cur
+    new = str(uuid.uuid4())
+    return new if write_local("install_id", new) else None
+
+
+# ----- the account on this PC -----
+def account():
+    """{email, token, mail, region, marketing, counter} as kept after sign-up, or None (no account, unreadable)."""
+    try:
+        with open(account_path(), encoding="utf-8") as f:
+            a = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return a if isinstance(a, dict) and a.get("token") and a.get("email") else None
+
+
+def save_account(a):
+    os.makedirs(os.path.dirname(account_path()), exist_ok=True)
+    tmp = account_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(a, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    replace(tmp, account_path())
+
+
+def screen_due():
+    """The sign-up screen shows at the start: the switch is on and no account is kept."""
+    return enabled() and account() is None
+
+
+# ----- the words -----
+def ui_language():
+    """"tr" when Windows shows its own screens in Turkish, else "en"."""
+    try:
+        return "tr" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x1F else "en"
+    except Exception:
+        return "en"
+
+
+def texts():
+    """The texts file as a dict (empty sections when it is missing or unreadable)."""
+    try:
+        with open(TEXTS, encoding="utf-8") as f:
+            t = json.load(f)
+        return t if isinstance(t, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def words(lang=None):
+    """The sign-up screen's words in `lang`, English where a key is missing."""
+    t = texts()
+    en, own = t.get("en") or {}, t.get(lang or ui_language()) or {}
+    out = dict(en, **own)
+    out["errors"] = dict(en.get("errors") or {}, **(own.get("errors") or {}))
+    return out
+
+
+def text_version():
+    return str(texts().get("version") or "unknown")
+
+
+# ----- what this PC says about itself -----
+def region_iso2():
+    """The Windows region (Settings > Region > Country or region) as an ISO code, or None when it cannot be read."""
+    try:
+        k = ctypes.windll.kernel32
+        geo = k.GetUserGeoID(16)  # GEOCLASS_NATION
+        if geo in (0, -1, 0xFFFFFFFF):
+            return None
+        buf = ctypes.create_unicode_buffer(8)
+        return buf.value.upper() if k.GetGeoInfoW(geo, 4, buf, 8, 0) and len(buf.value) == 2 else None  # GEO_ISO2
+    except Exception:
+        return None
+
+
+def region_of(iso2):
+    """"eu" for the EU, the EEA, the UK and Switzerland, and when the region could not be read (None); else "other"."""
+    return "other" if iso2 and iso2.upper() not in EU_REGION and len(iso2) == 2 else "eu"
+
+
+def region():
+    return region_of(region_iso2())
+
+
+def os_name():
+    try:
+        v = sys.getwindowsversion()
+        return "Windows 11" if v.major == 10 and v.build >= 22000 else "Windows %d" % v.major
+    except Exception:
+        return "Windows"
+
+
+def locale_name():
+    try:
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85) and re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}", buf.value):
+            return buf.value
+    except Exception:
+        pass
+    return "en"
+
+
+def app_version():
+    for p in (os.path.join(HERE, "VERSION"), os.path.join(home(), ".claude", "claude-plus-fa.version")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                v = f.read().strip()
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,31}", v):
+                return v
+        except OSError:
+            pass
+    return "0.0.0"
+
+
+# ----- the server -----
+class Failed(Exception):
+    """A call that did not work; .kind is a key of the texts' errors: offline, server, too_many, unknown."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+def call(path, body):
+    """POST `body` as JSON to the server; the answer as a dict. Failed(kind) for anything else. Never logs a body."""
+    req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "claude-plus-fa"})
+    try:
+        with urllib.request.urlopen(req, timeout=NET_WAIT) as r:
+            raw = r.read(65536)
+    except urllib.error.HTTPError as e:
+        raise Failed({401: "unknown", 429: "too_many"}.get(e.code, "server"))
+    except (urllib.error.URLError, OSError, ValueError):
+        raise Failed("offline")
+    try:
+        out = json.loads(raw or b"{}")
+    except ValueError:
+        raise Failed("server")
+    if not isinstance(out, dict):
+        raise Failed("server")
+    return out
+
+
+# ----- sign-up -----
+def signup(email, terms, marketing, counter):
+    """The Continue press. `counter` is the EU box's tick, ignored elsewhere (there the counter starts on, announced
+    by the notice line). {"ok": True} once the account is kept, else {"err": key} with key one of no_email, bad_email,
+    no_terms, local, offline, server, too_many; nothing is kept on a failure, so the screen stays as it was."""
+    if not enabled():
+        return {"err": "disabled"}
+    email = (email or "").strip()
+    if not email:
+        return {"err": "no_email"}
+    if not EMAIL.match(email) or len(email) > 254:
+        return {"err": "bad_email"}
+    if terms is not True:
+        return {"err": "no_terms"}
+    iid = install_id()
+    if not iid:
+        return {"err": "local"}
+    reg, version = region(), text_version()
+    marketing = marketing is True
+    body = {"email": email, "install_id": iid, "terms_version": version, "notice_version": version,
+            "marketing_consent": marketing, "counter_consent": (counter is True) if reg == "eu" else None,
+            "counter_region": reg, "app_version": app_version(), "locale": locale_name()}
+    try:
+        got = call("/signup", body)
+    except Failed as e:
+        return {"err": e.kind if e.kind != "unknown" else "server"}
+    token = got.get("account_token")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return {"err": "server"}
+    try:
+        save_account({"email": email.lower(), "token": token, "mail": str(got.get("mail") or ""), "region": reg,
+                      "marketing": marketing, "counter": body["counter_consent"], "at": int(time.time())})
+    except OSError:
+        return {"err": "local"}
+    return {"ok": True}
+
+
+def counter_on(a, reg=None):
+    """Whether the counter may run for this account: in the EU only after a yes, elsewhere unless it was declined."""
+    eu = "eu" in (reg or region(), a.get("region"))
+    return a.get("counter") is True if eu else a.get("counter") is not False
+
+
+def set_consent(which, value):
+    """A Settings switch: "marketing" or "counter" to `value`, sent to /consent (the server writes a new record) and
+    kept here only once the server took it. {"ok": True} or {"err": key}."""
+    a = account()
+    if not enabled() or not a or which not in ("marketing", "counter") or not isinstance(value, bool):
+        return {"err": "disabled"}
+    try:
+        call("/consent", {"account_token": a["token"], which + "_consent": value})
+    except Failed as e:
+        return {"err": e.kind}
+    a[which] = value
+    try:
+        save_account(a)
+    except OSError:
+        return {"err": "local"}
+    return {"ok": True}
+
+
+def delete_account():
+    """Delete My Data: /delete with the token, then the account and the install id are cleared here, so the screen
+    comes back at the next start. {"ok": True, "gone": bool} (gone: the server no longer knew the account) or
+    {"err": key}; nothing is cleared here unless the server answered."""
+    a = account()
+    if not enabled() or not a:
+        return {"err": "disabled"}
+    gone = False
+    try:
+        call("/delete", {"account_token": a["token"]})
+    except Failed as e:
+        if e.kind != "unknown":
+            return {"err": e.kind}
+        gone = True  # nothing on the server answers to this token: nothing is left there to delete
+    try:
+        os.remove(account_path())
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return {"err": "local"}
+    if not write_local("install_id", drop=True):
+        return {"err": "local"}
+    return {"ok": True, "gone": gone}
+
+
+def ping():
+    """The daily counter call: only with the switch on, an account (so the screen was answered) and the counter's
+    consent as the region requires. Failures are silent and the next daily check tries again. A string for a log or a
+    test: what happened."""
+    if not enabled():
+        return "off"
+    a = account()
+    iid = install_id() if a else None
+    if not a or not iid:
+        return "no account"
+    reg = region()
+    if not counter_on(a, reg):
+        return "no consent"
+    try:
+        call("/ping", {"install_id": iid, "app_version": app_version(), "os": os_name(), "region": reg})
+    except Failed:
+        return "failed"
+    return "sent"
+
+
+# ----- Settings > Account -----
+def account_rows():
+    """The settings view's Account rows (kind "note" and "switch" as the page draws them, "button" for Delete My
+    Data), or [] with the switch off or no account kept: then Settings is as it always was."""
+    a = account() if enabled() else None
+    if not a:
+        return []
+    s = texts().get("settings") or {}
+    eu = "eu" in (region(), a.get("region"))
+    counter, marketing = counter_on(a), a.get("marketing") is True
+    mail = a.get("mail") == "sent"
+    return [
+        {"key": "account_email", "section": "account", "kind": "note", "label": s.get("email_label", "E-mail"),
+         "hint": a["email"] + (" · " + s.get("pending", "") if mail else ""), "value": None, "blocked": None, "why": None},
+        {"key": "account_counter", "section": "account", "kind": "switch", "label": s.get("counter_label", ""),
+         "hint": s.get("counter_hint", "") + ((" " + s.get("counter_eu_off", "")) if eu and not counter else ""),
+         "value": counter, "blocked": None, "why": None,
+         "tip": s.get("counter_tip_on" if counter else "counter_tip_off", "")},
+        {"key": "account_marketing", "section": "account", "kind": "switch", "label": s.get("marketing_label", ""),
+         "hint": s.get("marketing_hint", ""), "value": marketing, "blocked": None, "why": None,
+         "tip": s.get("marketing_tip_on" if marketing else "marketing_tip_off", "")},
+        {"key": "account_delete", "section": "account", "kind": "button", "label": s.get("delete_label", ""),
+         "hint": s.get("delete_hint", ""), "value": None, "blocked": None, "why": None, "tip": s.get("delete_tip", ""),
+         "button": s.get("delete_label", ""), "busy": s.get("delete_busy", ""), "title": s.get("delete_title", ""),
+         "text": s.get("delete_text", ""), "ok": s.get("delete_ok", ""), "outcome": s.get("delete_done", "")},
+    ]
+
+
+def account_change(key, value):
+    """A change from the Settings > Account rows: (text, failed) for the line under them. `key` is one of the rows'."""
+    s = texts().get("settings") or {}
+    errors = s.get("errors") or {}
+    if key == "account_delete":
+        r = delete_account()
+        if r.get("ok"):
+            return s.get("delete_gone" if r.get("gone") else "delete_done", ""), False
+    elif key in ("account_counter", "account_marketing") and isinstance(value, bool):
+        which = key.split("_", 1)[1]
+        r = set_consent(which, value)
+        if r.get("ok"):
+            return s.get("%s_msg_%s" % (which, "on" if value else "off"), ""), False
+    else:
+        return "Not saved: there is no such setting.", True
+    return errors.get(r.get("err"), errors.get("server", "Not changed.")), True
+
+
+# ----- the sign-up window: a process of its own -----
+class ScreenApi:
+    """What the sign-up page may call."""
+
+    def __init__(self):
+        self.window = None
+
+    def init(self):
+        """What the page draws: its words, the region's variant, the two links."""
+        lang = ui_language()
+        return {"words": words(lang), "lang": lang, "eu": region() == "eu"}
+
+    def submit(self, email, terms, marketing, counter):
+        r = signup(email, terms, marketing, counter)
+        if r.get("ok") and self.window:
+            threading_close(self.window)
+        return r
+
+    def link(self, which):
+        try:
+            os.startfile({"terms": TERMS_URL, "privacy": PRIVACY_URL}[which])  # the browser, never inside the window
+        except (KeyError, OSError):
+            pass
+
+
+def threading_close(window):
+    import threading
+    threading.Timer(0.2, window.destroy).start()  # after the answer has reached the page
+
+
+def screen():
+    """Runs the sign-up window until it is answered or closed. One at a time (a named mutex)."""
+    if not enabled():
+        return 0
+    k = ctypes.windll.kernel32
+    mutex = k.CreateMutexW(None, False, "Local\\claude-plus-fa-signup")
+    if not mutex or k.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        return 0
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_ssize_t(-4))  # per-monitor v2, before any window
+    except Exception:
+        pass
+    import webview
+    with open(PAGE, encoding="utf-8") as f:
+        html = f.read()
+    api = ScreenApi()
+    api.window = webview.create_window(words().get("title", "claude-plus-fa"), html=html, js_api=api, width=440,
+                                       height=700, min_size=(380, 520), background_color="#f9f9f9")
+    webview.start(gui="edgechromium", private_mode=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(screen() if sys.argv[1:] == ["screen"] else 2)

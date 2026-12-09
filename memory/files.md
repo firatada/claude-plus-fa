@@ -38,6 +38,7 @@ Owns: the table of the repo's files, each with where `install.py` puts it and it
 | `agent-panel-trust.py` | `~/.claude` | the trust flag for each folder a session is started in, in `~/.claude.json` ([`memory/settings.md`](./settings.md)) |
 | `agent-voice-host.py` | `~/.claude` | the hidden Claude Code that dictates in the answer boxes ([`dictation.md`](./dictation.md) § Voice host) |
 | `agent-panel-limits.py` | `~/.claude` | Claude Code's own size limits, watched (the docs and the installed Claude Code read as bytes); the stored values the memory.md budget follows: [`memory/size-limits.md`](./size-limits.md) |
+| `agent-panel-signup.py`, `agent-panel-signup-texts.json`, `agent-signup.html` | `~/.claude` | the first-run sign-up screen, the Settings Account rows and the anonymous counter's ping, all behind `"signup_screen"` (false by default), the words in one JSON, the screen's page: [`memory.md`](../memory.md) § Sign-up and counter server |
 | `agent-panel-update.py` | `~/.claude` | the release check, the download and its checks, `MANIFEST`, and (copied to `updates/run-update.py`) the updater: [`memory/updates.md`](./updates.md) |
 | `paste_warning.py`, `copy_on_select.py` | `~/.claude` | Windows Terminal's warning before a long paste, off once, then the Settings row's ([`memory/reply.md`](./reply.md)); `copy_on_select.py` is its settings-file reader |
 | `VERSION` | `~/.claude/claude-plus-fa.version` | the version this copy is |

@@ -85,6 +85,11 @@ MANIFEST = (
     ("agent-voice-host.py", ".claude/agent-voice-host.py", "panel"),
     ("agent-panel-update.py", ".claude/agent-panel-update.py", "panel"),
     ("agent-panel-limits.py", ".claude/agent-panel-limits.py", "panel"),  # Claude Code's size limits, watched
+    # the first-run sign-up and the anonymous counter: all of it behind "signup_screen" in claude-plus.local.json, false
+    # unless set; shipped because the code must be there for whoever turns it on, never turned on by a release
+    ("agent-panel-signup.py", ".claude/agent-panel-signup.py", "panel"),
+    ("agent-panel-signup-texts.json", ".claude/agent-panel-signup-texts.json", "panel"),
+    ("agent-signup.html", ".claude/agent-signup.html", "panel"),
     ("paste_warning.py", ".claude/paste_warning.py", "panel"),
     ("copy_on_select.py", ".claude/copy_on_select.py", "panel"),  # paste_warning.py's reader of the settings file
     ("VERSION", ".claude/claude-plus-fa.version", "panel"),  # VERSION_FILE: written out, the list is read as data

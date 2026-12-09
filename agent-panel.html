@@ -570,6 +570,16 @@ body.prefs #prefs {
 #pcmds[hidden] { display: none; }
 #pcmds { margin-bottom: 10px; padding-bottom: 2px; border-bottom: 1px solid var(--line); }
 #pcmds h3 { padding-left: 13px; margin-bottom: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
+/* the Account section (only with "signup_screen" on and an account kept): a heading like the commands', its rows below */
+#pacct[hidden] { display: none; }
+#pacct { margin: 2px 0 10px; }
+#pacct h3 { padding-left: 13px; margin-bottom: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
+/* a row with a button (Delete My Data): the button keeps its size from the press, the spinner and the word inside it */
+.pbtn { flex: none; align-self: center; white-space: nowrap; }
+.pbtn.busy { cursor: default; transform: none; filter: none; }
+.pbtn.busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pbtn.busy::before { animation-duration: 3s; } }
 /* the switch: Spark's toggle (44 x 24, the knob 18), as a button with role="switch" */
 .sw {
   flex: none; position: relative; width: 44px; height: 24px; padding: 0; border: 0; border-radius: var(--r-pill);
@@ -866,6 +876,10 @@ body.top #drop.open {
     <div id="pcmd"></div>
   </section>
   <div id="prows"></div>
+  <section id="pacct" aria-labelledby="pacct-h" hidden>
+    <h3 id="pacct-h">Account</h3>
+    <div id="pacctrows"></div>
+  </section>
   <div id="pmsg" role="status"></div>
   <!--about-->
   <section id="about" aria-labelledby="about-h">
@@ -3010,7 +3024,8 @@ $("about").addEventListener("click", e => {
 // (settings_rows(): {key, kind, label, hint, value, blocked, why, tip, default, max}; a blocked row is dimmed, its
 // control unusable; "why" is the amber line under it), each drawn by its kind ("switch", "minutes", or "note": the
 // words and the reason only, no control; "command": a command that comes with claude-plus, its name and one line, in
-// the first section #pcmds); a change is saved at once (set_setting()), which answers with the rows as they now stand
+// the first section #pcmds; "button": an action with its own confirm, Delete My Data; a row with section "account"
+// goes in #pacct, which exists only with "signup_screen" on and an account kept); a change is saved at once (set_setting()), which answers with the rows as they now stand
 // and a line for #pmsg -----
 const prefsOpen = () => document.body.classList.contains("prefs");
 let pmsgJob = null;
@@ -3048,7 +3063,7 @@ function placePrefs() {
 function pmsg(t, bad, under) {
   clearTimeout(pmsgJob);
   const m = $("pmsg");
-  (bad && under || $("prows")).after(m);
+  (bad && under || (under && under.closest("#pacct") ? $("pacct") : $("prows"))).after(m);  // an Account row's line under its section
   m.textContent = t || "";
   m.className = bad ? "err" : "";
   m.style.animation = "none"; void m.offsetWidth; m.style.animation = "";
@@ -3060,15 +3075,17 @@ function saveSetting(key, v) {
   api().set_setting(key, v).then(r => {
     if (!r) return;
     drawRows(r.rows);
-    pmsg(r.t, r.err, document.querySelector(`#prows .prow[data-key="${key}"]`));
+    pmsg(r.t, r.err, document.querySelector(`#prows .prow[data-key="${key}"], #pacctrows .prow[data-key="${key}"]`) || $("pacct"));
   });
 }
 // rows are kept and patched by key, so a box being typed in keeps its caret
 function drawRows(rs) {
   if (!Array.isArray(rs)) return;
   for (const r of rs) {
-    const box = r.kind === "command" ? $("pcmd") : $("prows");  // the commands have a section of their own
+    // the commands and the Account rows have a section of their own
+    const box = r.kind === "command" ? $("pcmd") : r.section === "account" ? $("pacctrows") : $("prows");
     if (r.kind === "command") $("pcmds").hidden = false;
+    if (r.section === "account") $("pacct").hidden = false;
     let el = box.querySelector(`.prow[data-key="${r.key}"]`);
     if (el && el._row && el._row.kind !== r.kind) {  // a row that changed its kind (a switch or a line) is made again
       const fresh = rowEl(r);
@@ -3080,7 +3097,20 @@ function drawRows(rs) {
     el._row = r;
     patchRow(el, r);
   }
+  // an Account row the panel no longer lists (Delete My Data done) leaves: fades and shrinks, then the section goes
+  const have = new Set(rs.map(r => r.key));
+  const gone = [...document.querySelectorAll("#pacctrows .prow")].filter(e => !have.has(e.dataset.key));
+  for (const e of gone) leave(e, () => { $("pacct").hidden = !$("pacctrows").children.length; placePrefs(); });
+  if (!gone.length) $("pacct").hidden = !$("pacctrows").children.length;
   placePrefs();
+}
+function leave(el, done) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { el.remove(); done(); return; }
+  const h = el.offsetHeight;
+  el.style.overflow = "hidden";
+  el.animate([{height: h + "px", opacity: 1, marginBottom: "8px"},
+    {height: "0px", opacity: 0, marginBottom: "0px", paddingTop: "0px", paddingBottom: "0px", borderWidth: "0px"}],
+    {duration: 140, easing: "ease-out"}).onfinish = () => { el.remove(); done(); };
 }
 const digits = s => s.replace(/\D/g, "").replace(/^0+/, "");
 function rowEl(r) {
@@ -3147,6 +3177,31 @@ function rowEl(r) {
     });
     clr.addEventListener("mousedown", e => e.preventDefault());
     clr.onclick = () => { clearTimeout(job); inp.value = ""; clr.hidden = true; inp.focus(); };
+  } else if (r.kind === "button") {
+    // an action in the settings (Delete My Data): its own confirm first (the panel's, never a native popup), then the
+    // button keeps its size and turns into a spinner and a word until the answer (login.md); a second press does nothing
+    const b = document.createElement("button");
+    Object.assign(b, {type: "button", className: "btn danger pbtn", id});
+    b.setAttribute("aria-labelledby", id + "-l");
+    b.setAttribute("aria-describedby", desc);
+    b.dataset.tip = "";
+    b.onclick = () => {
+      const now = el._row;
+      if (!now || now.blocked || b.classList.contains("busy")) return;
+      tipHide(); closeMenu();
+      menuCard = b;
+      const m = menu = document.createElement("div");
+      m.className = "pop";
+      m.dataset.outcome = now.outcome || "";
+      document.body.append(m);
+      confirmIn(m, b, now.title, now.text, now.ok, true, () => {
+        b.style.width = b.offsetWidth + "px";
+        b.classList.add("busy");
+        b.textContent = now.busy;
+        saveSetting(now.key, true);
+      });
+    };
+    el.append(b);
   } else if (r.kind === "note" || r.kind === "command") {
     // a setting that cannot be changed here now, or a command that comes with claude-plus: its words, no control
     el.querySelector(".pl").removeAttribute("for");
@@ -3164,6 +3219,12 @@ function patchRow(el, r) {
     const b = el.querySelector(".sw");
     b.setAttribute("aria-checked", String(!!r.value));
     b.setAttribute("aria-disabled", String(!!r.blocked));
+    b.dataset.full = r.blocked || r.tip || "";
+  } else if (r.kind === "button") {
+    const b = el.querySelector(".pbtn");
+    b.classList.remove("busy");  // an answer that kept the row (a refusal) gives the button back
+    b.style.width = "";
+    b.textContent = r.button;
     b.dataset.full = r.blocked || r.tip || "";
   } else if (r.kind === "minutes") {
     const inp = el.querySelector("input"), clr = el.querySelector(".pclr");

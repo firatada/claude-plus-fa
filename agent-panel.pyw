@@ -361,6 +361,38 @@ COMMANDS = (
 )
 
 
+# The first-run sign-up and the anonymous counter (agent-panel-signup.py), behind "signup_screen": true in
+# claude-plus.local.json, false unless set. With it false none of this runs: no row, no screen, no call to the server.
+SIGNUP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-signup.py")
+
+
+def signup_on():
+    """The safety switch: "signup_screen" is true in claude-plus.local.json (absent, or anything but true: false)."""
+    return local("signup_screen") is True
+
+
+def signup_py():
+    """agent-panel-signup.py as a module; None when the switch is off (nothing is loaded), or it is missing."""
+    if not signup_on() or not os.path.exists(SIGNUP_PY):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_signup", SIGNUP_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def account_rows():
+    """Settings > Account: [] with the switch off or no account kept, so the view is then what it always was."""
+    mod = signup_py()
+    try:
+        return mod.account_rows() if mod else []
+    except Exception:
+        return []
+
+
 def settings_rows():
     """The settings view's rows, in order, with the values in force now: the commands first (kind "command", drawn
     in their own section), then the settings."""
@@ -376,7 +408,7 @@ def setting_rows():
     minutes = idle_minutes(default)
     warn, keep, trust, credit, sizes = cache_warning_on(), keepalive_on(), trust_on(), credit_on(), limits_on()
     kids, hidden = children_on(), hidden_windows_on()
-    return [
+    rows = [
         autostart_row(),
         {"key": "cache_warning", "kind": "switch", "label": "Warn Before a Session's Cache Expires",
          "hint": "A red ! on an open session's card 15 and 5 minutes before its prompt cache expires, each with a "
@@ -441,6 +473,7 @@ def setting_rows():
          "tip": "Turns it off. Claude's commands may open windows again." if hidden else
                 "Turns it on. Claude is asked to start servers and scripts hidden."},
     ]
+    return rows + account_rows()
 
 
 def drive_task(script):
@@ -581,6 +614,13 @@ def set_setting(key, value):
         else:
             out = ok("On. Claude is asked to start servers and scripts hidden." if value else
                      "Off. Claude's commands may open windows again.")
+    elif key in ("account_counter", "account_marketing", "account_delete"):
+        mod = signup_py()
+        if not mod:
+            out = err("Not saved: there is no such setting.")
+        else:
+            text, failed = mod.account_change(key, value)
+            out = err(text) if failed else ok(text)
     else:
         out = err("Not saved: there is no such setting.")
     out["rows"] = settings_rows()
@@ -6510,6 +6550,7 @@ class Panel:
             user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE: the keyboard stays where the user has it
         threading.Thread(target=self.follow_front, daemon=True).start()
         threading.Thread(target=self.watch_releases, daemon=True).start()
+        threading.Thread(target=self.signup_start, daemon=True).start()
         threading.Thread(target=self.watch_limits, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
@@ -8096,8 +8137,34 @@ class Panel:
                     if not self.ask_github() and (self.upd_check or {}).get("phase") == "checkfail":
                         self.upd_check = None  # an answer came since Check for Updates failed: the About line says it
                     self.push()
+                    self.send_ping()  # the anonymous counter rides the daily check
             first = False
             time.sleep(UPD_LOOK)
+
+    def send_ping(self):
+        """The anonymous counter's daily call, on the daily check: nothing at all unless "signup_screen" is true, an
+        account is kept (the sign-up screen was answered) and the counter's consent allows it (the EU: only a yes;
+        elsewhere: unless declined). The server is never asked otherwise. A failure is silent; the next check tries
+        again. One line in updates.log says what happened, never an id or a token."""
+        mod = signup_py()
+        if not mod:
+            return
+        try:
+            upd_log("counter:", mod.ping())
+        except Exception as e:
+            upd_log("counter failed:", repr(e)[:200])
+
+    def signup_start(self):
+        """The first-run sign-up screen: only with "signup_screen" true and no account kept, one window of its own
+        (agent-panel-signup.py screen, a process of its own so a fault in it never reaches the panel). Asked at every
+        start, so it comes back until it is answered, and after Delete My Data. It is never started otherwise."""
+        mod = signup_py()
+        try:
+            if mod and mod.screen_due():
+                subprocess.Popen([sys.executable, SIGNUP_PY, "screen"], creationflags=CREATE_NO_WINDOW, env=clean_env(),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            append_log(PANEL_LOG, "sign-up screen could not start: %s" % e)
 
     def ask_github(self):
         """One ask for the latest release, the daily check's or Check for Updates', one at a time: the answer and the

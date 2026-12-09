@@ -29,7 +29,7 @@ ROOT = os.path.join(HERE, "..")
 NAMES = ("local", "save_local", "DRIVE_MINUTES", "MINUTES_MAX", "NO_DRIVE", "drive_pause_py", "drive_found",
          "idle_minutes", "settings_rows", "setting_rows", "COMMANDS", "drive_task", "set_setting", "ok", "err", "cache_warning_on", "keepalive_on",
          "NO_WT", "paste_warning_py", "paste_row", "trust_on", "credit_on", "limits_on", "spend_on", "children_on",
-         "autostart_py", "autostart_row", "hidden_windows_on")
+         "autostart_py", "autostart_row", "hidden_windows_on", "signup_on", "signup_py", "account_rows")
 
 FAKE_DRIVE = """IDLE_MINUTES = 30
 import os
@@ -73,6 +73,7 @@ def panel(tmp, proc):
           "PASTE_PY": (os.path.join(ROOT, "paste_warning.py"),),
           "AUTOSTART_PY": (os.path.join(ROOT, "agent-panel-autostart.py"),),
           "INSTALLED_PANEL": os.path.join(tmp, ".claude", "agent-panel.pyw"),
+          "SIGNUP_PY": os.path.join(ROOT, "agent-panel-signup.py"),
           "CREATE_NO_WINDOW": 0x08000000, "task_lock": threading.Lock(), "limits_wake": threading.Event()}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     load = ns["autostart_py"]

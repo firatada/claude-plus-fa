@@ -29,6 +29,7 @@
 #   agent-panel-paste.py -> ~/.claude       (Ctrl+V / Alt+V paste a picture fast in a session's terminal; started by the panel)
 #   agent-panel-terminals.py -> ~/.claude   (the session terminals the panel took off the taskbar, and the watchdog that shows them again)
 #   agent-panel-limits.py -> ~/.claude      (Claude Code's own size limits, watched; the memory.md budget follows them)
+#   agent-panel-signup.py, agent-panel-signup-texts.json, agent-signup.html -> ~/.claude  (the first-run sign-up and the anonymous counter; all of it off unless "signup_screen" is true in claude-plus.local.json, which the installer never writes)
 #   agent-panel-trust.py -> ~/.claude       (the trust flag Claude Code keeps per folder, set for the folders the panel opens a session in)
 #   agent-panel-autostart.py -> ~/.claude   (the sign-in entry: written here and by the switch in the panel's Settings)
 #   agent-voice-host.py -> ~/.claude        (Space held in an answer box: Claude Code's own hold-to-talk in a hidden Claude Code)
