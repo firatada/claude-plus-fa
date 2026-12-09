@@ -59,7 +59,8 @@
      block and its answer as typed, its box stays open wherever the block shows, its chip shows the block alone.
      The area (2026-11-25): a drag that starts anywhere in the replies, on text too, draws a rectangle (past the top or
      bottom edge the replies scroll); every block it touches is tinted whole while it is drawn. Let go, the rectangle
-     and the tint go at once (no frame inside a frame), and those blocks go on the clipboard as Claude wrote them, with
+     and the tint go at once (no frame inside a frame), and those blocks go on the clipboard as Claude wrote them
+     (never over something the person copied: "Not copied"), with
      a short "Copied" at the frame's corner; there is no Copy button. To change an area, drag again. A click still
      opens the answer box; a double click selects a word and a triple click a paragraph (Ctrl+C copies them). Esc
      while drawing drops it.
@@ -3535,7 +3536,8 @@ function areaEnd() {
   const text = c ? c.text : areaMarkdown(shownReplies().map(r => r.text), areaPicks(bs));
   areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els);
 }
-// the touched blocks as Claude wrote them, on the clipboard; the keyboard stays where it is. The blocks stay tinted
+// the touched blocks as Claude wrote them, on the clipboard, unless it holds something the person copied (the panel
+// writes only over its own last copy or an empty clipboard); the keyboard stays where it is. The blocks stay tinted
 // from the release on (areaTint(), no gap after the drag's tint), the tint dropped if the copy fails
 function areaCopy(text, list, els, key, blocks) {
   clearTimeout(clipJob);
@@ -3548,8 +3550,10 @@ function areaCopy(text, list, els, key, blocks) {
   const c = key && S ? {sid: S.sid, key, text: null, src, told: src} : null;
   const r = Promise.resolve(api().copy_area(text, list, null)).catch(() => false).then(out => {
     if (out) areaCopied(els);
-    else { areaTint(null); say(COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
+    else { areaTint(null); say(out === null ? NOT_OVER : COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
     if (c && typeof out === "string") c.text = out;
+    // the person's own copy is there: typing in this box must not replace it either
+    if (c && out === null && clip === c) { clip = null; typedDead = c.sid + "|" + c.key; }
   });
   if (c) { c.ready = r; clip = c; }
 }
@@ -3564,7 +3568,8 @@ function areaCopy(text, list, els, key, blocks) {
 const CLIP_MS = 300;
 // a copy not written (the clipboard busy) or no longer there when read back (another program put its own over it)
 const COPY_FAILED = "Not copied. Try again.";
-const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Drag over it again.";
+const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Use Copy.";
+const NOT_OVER = "Not copied: the clipboard still holds what you copied.";  // a release over the person's own copy
 const NOT_FOLLOWED_TYPED = "Not copied: something else was copied after you started typing. Use Copy, or type in another box.";
 let clip = null, clipJob = null, uncopied = null, ctimer = null, typedDead = null;  // uncopied: the key of the box saying "Not copied"
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it

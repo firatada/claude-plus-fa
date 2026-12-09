@@ -6071,7 +6071,9 @@ class ReplyApi:
         # area answered; the copy is made only while the clipboard still holds it (None: something else was copied
         # since). quick: the copy made as the window is left. Answers the text written, or False when the clipboard is
         # busy. since: the clipboard's sequence number at the first key typed in a box no drag copied (clip_seq()); written
-        # only while it is still that (None: something else was copied after the typing began).
+        # only while it is still that (None: something else was copied after the typing began). With neither (a drag's
+        # release): written only over an empty clipboard or the last text written here (_wrote), so what the person
+        # copied stays (None). The Copy button's text is the person's copy too, so it never counts as _wrote.
         try:
             mod, rows = self._p.reply_mod, []
             num = mod.numbers()
@@ -6083,8 +6085,11 @@ class ReplyApi:
                 rows.append((line, str(a.get("passage") or ""), mod.with_files(str(a.get("text") or ""), a.get("files"), num),
                              mod.span_of(str(a.get("key") or "").rpartition("#")[2])))  # a table row too
             out = mod.image_tail(mod.area_copy(str(text or ""), rows), num)
-            done = bool(out) and mod.set_clipboard_text(out, None if expect is None else str(expect), quick=bool(quick),
-                                                    since=None if since is None else int(since))
+            done = bool(out) and mod.set_clipboard_text(
+                out, None if expect is None else str(expect), quick=bool(quick), since=None if since is None else int(since),
+                last=getattr(self, "_wrote", "") if expect is None and since is None else None)
+            if done:
+                self._wrote = out
             return out if done else done
         except Exception:
             return False

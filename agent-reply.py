@@ -1217,7 +1217,7 @@ def holds_picture(user32):
     return any(user32.IsClipboardFormatAvailable(f) for f in (2, 8, 17, user32.RegisterClipboardFormatW("PNG")))
 
 
-def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=False, since=None):
+def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=False, since=None, last=None):
     """The one writer of every text Copy (the Reply window's and the screenshot strip's). Text alone on the clipboard
     (emptied first, then CF_UNICODETEXT), then read back after VERIFY_AFTER: answers the clipboard's
     sequence number then (True when Windows gives none) only while it still holds that text; None when another
@@ -1246,6 +1246,10 @@ def set_clipboard_text(text, expect=None, user32=None, kernel32=None, quick=Fals
         if since is not None and user32.GetClipboardSequenceNumber() != since:
             return None
         if expect is not None and (open_text(user32, kernel32) != expect.split("\0")[0] or holds_picture(user32)):
+            return None
+        # last ("" when it never wrote one): the panel's own last copy; anything else there is the person's and stays
+        if last is not None and user32.CountClipboardFormats() and (
+                open_text(user32, kernel32) != last.split("\0")[0] or holds_picture(user32)):
             return None
         if not user32.EmptyClipboard():  # never write beside what is there
             return False

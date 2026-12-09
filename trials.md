@@ -1598,3 +1598,6 @@ The maintainer typed "Uygundur" in an answer box, saw "Copied", pasted into the 
 
 ## 2026-12-08: the paste brought the blocks without the answer
 - Asked: copy again as the window is left. `tools/area-sync-trial.py` on dfc0955 showed *Not copied* only when the follow failed, as a floating note (`#areaNote`) that any press or redraw removed; now the box carries it. The follow compares the clipboard's text, not its sequence number. A first run's restore put the saved clipboard over a text the maintainer copied while it ran; the trials now leave such a copy.
+
+## 2026-12-10: a bigger drag overwrote the maintainer's own Ctrl+C
+- Reported: typed in a block's box, Ctrl+C there, dragged a bigger area, Ctrl+V in the new box pasted the quoted blocks. Cause: `areaCopy()` called `copy_area(text, list, null)` on every release and nothing guarded that write (the follow and a typed box's first write were guarded). Now a release writes only over an empty clipboard or the panel's own last area copy. Tests: `test-reply.py` `OwnCopyPage`, `OwnCopy` (stand-in clipboards); `test-copy.py` updated, not run (it uses the real clipboard).

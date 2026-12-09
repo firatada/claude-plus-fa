@@ -4285,7 +4285,7 @@ class AreaCopy(unittest.TestCase):
         ns = {}
         exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
-        mod = type("M", (), {"set_clipboard_text": staticmethod(lambda t, e=None, quick=False, since=None: got.append(t) or True),
+        mod = type("M", (), {"set_clipboard_text": staticmethod(lambda t, e=None, quick=False, since=None, last=None: got.append(t) or True),
                              "area_copy": staticmethod(ar.area_copy), "area_size": staticmethod(ar.area_size), "span_of": staticmethod(ar.span_of),
                              "with_files": staticmethod(ar.with_files), "image_tail": staticmethod(ar.image_tail),
                              "numbers": staticmethod(ar.numbers)})
@@ -4301,7 +4301,7 @@ class AreaCopy(unittest.TestCase):
         a, got, mod = self.api()
         self.assertFalse(a.copy_area(""))
         self.assertEqual(got, [])
-        mod.set_clipboard_text = staticmethod(lambda t, e=None, quick=False: False)
+        mod.set_clipboard_text = staticmethod(lambda t, e=None, quick=False, since=None, last=None: False)
         self.assertFalse(a.copy_area("x"))
 
 
@@ -6713,7 +6713,7 @@ class AreaClipboard(unittest.TestCase):
         got = []
         mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
                                     image_tail=ar.image_tail,
-                                    set_clipboard_text=lambda t, e=None, quick=False, since=None: got.append((t, e, quick)) or 5)
+                                    set_clipboard_text=lambda t, e=None, quick=False, since=None, last=None: got.append((t, e, quick)) or 5)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
         answered = ('> 1. Birinci madde\n> 2. İkinci madde\n\nMy answer to all 2 blocks from '
                     '"1. Birinci madde" down to here, as a whole: Onaylıyorum')
@@ -6887,7 +6887,8 @@ class ClickThenDragPage(unittest.TestCase):
             r = self.o[k]
             self.assertEqual(len(r["copied"]), 1, k)
             self.assertEqual((r["note"], r["tint"]), (False, 0), k)  # no floating note: the box says "Not copied"
-            self.assertEqual((r["say"], r["err"]), ("Not copied. Try again.", True), k)
+            said = "Not copied: the clipboard still holds what you copied." if k == "null" else "Not copied. Try again."
+            self.assertEqual((r["say"], r["err"]), (said, True), k)
 
     def test_the_copy_button_says_copied_only_when_it_was(self):
         self.assertEqual(self.o["foot"], [["Not copied. Try again.", True]] * 3 + [["Copied", False]])
@@ -6916,7 +6917,7 @@ class ClipPage(unittest.TestCase):
 
     def test_an_answer_that_could_not_follow_says_it_is_not_copied(self):
         self.assertEqual(self.o["stopped"], [True, "Not copied", "Not copied: your answer is not on the clipboard "
-                                             "(something else was copied). Drag over it again.", True])
+                                             "(something else was copied). Use Copy.", True])
 
     def test_once_something_else_was_copied_the_area_stops_following(self):
         self.assertEqual(self.o["moved"], [{"text": self.MD, "answers": [["m1#1-2", "Onaylıyorum!", 1]],
@@ -7146,6 +7147,157 @@ class TypedPage(unittest.TestCase):
 
     def test_an_empty_answer_writes_nothing(self):
         self.assertEqual(self.o["e"], [True, 0])
+
+
+# The person's own copy wins (the maintainer: typed in a box, Ctrl+C there, dragged a bigger area, Ctrl+V brought the
+# quoted blocks): the release writes nothing over it, nor does typing in the new box. T.board is a pretend clipboard
+# with a sequence number; the stand-in refuses as the panel does (OwnCopy runs the panel's own code).
+OWN_COPY_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.board = ""; T.seq = 1; T.wrote = ""; T.writes = [];
+  T_API.clip_seq = () => Promise.resolve(T.seq);
+  T_API.copy_area = (text, answers, expect, quick, since) => {
+    const e = expect === undefined ? null : expect, s = since === undefined ? null : since;
+    if ((s !== null && s !== T.seq) || (e !== null && e !== T.board) || (e === null && s === null && T.board && T.board !== T.wrote))
+      return Promise.resolve(null);
+    T.board = T.wrote = [text, ...(answers || []).map(a => a.text)].join("|"); T.seq++; T.writes.push(T.board);
+    return Promise.resolve(T.board);
+  };
+  const R = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const body = document.getElementById("body"), left = body.getBoundingClientRect().left + 4;
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" || type === "mouseup" ? 0 : 1, pointerId: 1,
+     pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}));
+  const B = n => document.querySelector(`#replies [data-n="${n}"]`).getBoundingClientRect();
+  const click = n => { const el = document.querySelector(`#replies [data-n="${n}"]`), x = B(n).left + 12, y = B(n).top + 6;
+    ev(el, "pointerdown", x, y); ev(el, "mousedown", x, y); ev(el, "pointerup", x, y); ev(el, "mouseup", x, y); ev(el, "click", x, y); };
+  const drag = async (a, b) => {
+    const y0 = B(a).top + 4, y1 = B(b).top + 6;
+    ev(body, "pointerdown", left, y0); ev(body, "mousedown", left, y0);
+    for (let k = 1; k <= 5; k++) ev(body, "pointermove", left + 60 * k, y0 + (y1 - y0) * k / 5);
+    ev(body, "pointerup", left + 300, y1); ev(body, "mouseup", left + 300, y1); ev(body, "click", left + 300, y1);
+    await later(40);
+  };
+  const type = s => document.execCommand("insertText", false, s);
+  const leave = async () => { dispatchEvent(new Event("blur")); await later(40); };
+  const state = () => [T.board, T.writes.length, [...document.querySelectorAll(".cnote")].map(n => [n.textContent, n.parentElement.dataset.for])];
+  const say = document.getElementById("say"), o = {};
+  click(0); await later(20); type("yes"); await later(400);
+  o.typed = state();
+  T.board = "yes"; T.seq++;  // Ctrl+C in that box
+  await drag(0, 2);  // a bigger area
+  o.extended = [...state(), say.textContent];
+  type("more"); await later(400); await leave();
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}));
+  await later(40);
+  o.newBox = state();
+  await drag(3, 4);  // another drag, still over the person's copy
+  o.again = state();
+  T.board = T.wrote;  // the clipboard holds the panel's own copy again: a drag copies as before
+  document.activeElement.blur(); await later(40);
+  await drag(3, 4);
+  o.own = state();
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class OwnCopyPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(OWN_COPY_TEST, budget=9000)
+
+    def test_a_bigger_area_leaves_the_persons_copy_and_says_so(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["typed"][:2], ["One.|yes", 1])
+        board, writes, notes, footer = self.o["extended"]
+        self.assertEqual((board, writes, notes), ("yes", 1, [["Not copied", "m1#0-2"]]))
+        self.assertEqual(footer, "Not copied: the clipboard still holds what you copied.")
+
+    def test_typing_in_the_new_box_writes_nothing_either(self):
+        self.assertEqual(self.o["newBox"], ["yes", 1, [["Not copied", "m1#0-2"]]])
+        self.assertEqual(self.o["again"][:2], ["yes", 1])
+
+    def test_over_its_own_copy_a_drag_copies_as_before(self):
+        self.assertEqual(self.o["own"][:2], ["Four.\n\nFive.", 2])
+
+
+class OwnCopy(unittest.TestCase):
+    """The panel's copy_area and the one clipboard writer against a stand-in clipboard with a sequence number."""
+
+    def setUp(self):
+        import ctypes, functools, types
+        c = self.clip = {"text": None, "picture": False, "seq": 1, "writes": 0}
+        mem = {}
+
+        def alloc(flags, size):
+            buf = ctypes.create_string_buffer(size)
+            mem[ctypes.addressof(buf)] = buf
+            return ctypes.addressof(buf)
+
+        def empty():
+            c.update(text=None, picture=False)
+            return 1
+
+        def put(fmt, h):
+            c.update(text=ctypes.wstring_at(h), seq=c["seq"] + 1, writes=c["writes"] + 1)
+            return h
+
+        def get(fmt):
+            if c["text"] is None:
+                return None
+            data = (c["text"] + "\0").encode("utf-16-le")
+            h = alloc(0, len(data))
+            ctypes.memmove(h, data, len(data))
+            return h
+
+        def fn(f):  # a function that takes argtypes and restype, as a DLL's does
+            return lambda *a: f(*a)
+        user = types.SimpleNamespace(
+            OpenClipboard=fn(lambda h: 1), CloseClipboard=fn(lambda: 1), EmptyClipboard=fn(empty),
+            SetClipboardData=fn(put), GetClipboardData=fn(get), GetClipboardSequenceNumber=fn(lambda: c["seq"]),
+            CountClipboardFormats=fn(lambda: int(c["text"] is not None) + int(c["picture"])),
+            IsClipboardFormatAvailable=fn(lambda f: int(c["picture"])), RegisterClipboardFormatW=fn(lambda n: 49000))
+        kernel = types.SimpleNamespace(
+            GlobalAlloc=fn(alloc), GlobalLock=fn(lambda h: h), GlobalUnlock=fn(lambda h: 1), GlobalFree=fn(lambda h: None),
+            GlobalSize=fn(lambda h: len(mem[h])))
+        a, _, mod = AreaCopy().api()
+        mod.set_clipboard_text = staticmethod(functools.partial(ar.set_clipboard_text, user32=user, kernel32=kernel))
+        self.api = a
+        was, ar.VERIFY_AFTER = ar.VERIFY_AFTER, 0
+        self.addCleanup(setattr, ar, "VERIFY_AFTER", was)
+
+    def person(self, text, picture=False):
+        self.clip.update(text=text, picture=picture, seq=self.clip["seq"] + 1)
+
+    def test_a_release_never_replaces_what_the_person_copied(self):
+        self.assertEqual(self.api.copy_area("A"), "A")  # an empty clipboard: nothing to lose
+        self.assertEqual(self.api.copy_area("B"), "B")  # over its own copy
+        for text, picture in (("mine", False), (None, True), ("B", True)):
+            self.person(text, picture)
+            self.assertIsNone(self.api.copy_area("C"))
+            self.assertEqual((self.clip["text"], self.clip["writes"]), (text, 2))
+
+    def test_neither_does_the_follow_or_a_typed_box(self):
+        self.assertEqual(self.api.copy_area("A"), "A")
+        first_key = self.clip["seq"]
+        self.person("mine")
+        self.assertIsNone(self.api.copy_area("A more", [], "A"))  # typing, Enter, a chip
+        self.assertIsNone(self.api.copy_area("A more", [], "A", True))  # the window left
+        self.assertIsNone(self.api.copy_area("D", [], None, False, first_key))
+        self.assertEqual((self.clip["text"], self.clip["writes"]), ("mine", 1))
+
+    def test_a_box_first_typed_in_after_the_copy_still_writes(self):
+        self.person("mine")
+        self.assertEqual(self.api.copy_area("D", [], None, False, self.clip["seq"]), "D")
+        self.assertEqual(self.api.copy_area("E"), "E")
 
 
 # Live dictation in the real page (headless Edge, the panel's voice() a stand-in, keys dispatched to the page, never to
@@ -7531,7 +7683,7 @@ class FilesRules(unittest.TestCase):
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "agent-panel.pyw", "exec"), ns)
         got = []
         mod = types.SimpleNamespace(area_copy=ar.area_copy, area_size=ar.area_size, span_of=ar.span_of, with_files=ar.with_files, numbers=ar.numbers,
-                                    image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None, quick=False, since=None: got.append(t) or 3)
+                                    image_tail=ar.image_tail, set_clipboard_text=lambda t, e=None, quick=False, since=None, last=None: got.append(t) or 3)
         me = types.SimpleNamespace(_p=types.SimpleNamespace(reply_mod=mod))
         self.assertEqual(ns["copy_area"](me, "1. a\n2. b", [{"key": "m1#1-2", "passage": "1. a\n2. b", "text": "this \ue000C:\\s\\a.png\ue001", "files": [r"C:\s\a.png"], "line": 1}]), got[0])
         self.assertEqual(got[0], '> 1. a\n> 2. b\n\nMy answer to all 2 blocks from "1. a" down to here, as a whole: '

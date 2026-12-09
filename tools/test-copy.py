@@ -87,6 +87,10 @@ class EveryCopy(unittest.TestCase):
         self.assertTrue(shots.set_clipboard(shots.image_formats(self.png)))
         self.assertIn("PNG", formats())
 
+    def own(self):  # the clipboard holds the panel's own last copy, so a release may write over it
+        self.assertTrue(ar.set_clipboard_text("own"))
+        self.me._wrote = "own"
+
     def only_text(self, want):
         self.assertEqual(formats(), sorted(TEXT, key=str))
         self.assertEqual(text(), want)
@@ -102,6 +106,9 @@ class EveryCopy(unittest.TestCase):
 
     def test_area_copy_and_its_follow(self):
         self.foreign()
+        self.assertIsNone(reply_api("copy_area")(self.me, "A block."))  # the person's own copy stays
+        self.assertIn("PNG", formats())
+        self.own()
         was = reply_api("copy_area")(self.me, "A block.")
         self.assertEqual(was, "A block.")
         self.only_text("A block.")
@@ -113,6 +120,7 @@ class EveryCopy(unittest.TestCase):
         self.only_text('> A block.\n\nMy answer to "A block.": Uygundur')
 
     def test_the_follow_leaves_a_newer_picture_and_says_so(self):
+        self.own()
         was = reply_api("copy_area")(self.me, "A block.")
         self.foreign()
         self.assertIsNone(reply_api("copy_area")(self.me, "A block. more", [], was, True))  # the page: "Not copied"
