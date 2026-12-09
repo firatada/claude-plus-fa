@@ -180,18 +180,26 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   up(at);
   await later(300);
   o.released = [ids() === "n" + kept, T.tabs.slice(-1)[0]];
-  // working tabs breathe (asked 2026-12-09): only the ones whose head dot is "work", in step, no size change, not restarted by a redraw
+  // working tabs breathe in their outline only (asked 2026-12-09): the ones whose head dot is "work", in step, face still, no size change,
+  // not restarted by a redraw; the base line under a working tab and the shown one's feet carry the beat, the others' line stays still
   const wk = (w, on) => ({tabs: [..."abcde"].map(i => ({sid: i, name: "session " + i, dot: w.includes(i) ? "work" : "open", on: i === on, full: i})),
     meta: {where: "", line: ""}, open: true});
   reply.head(wk("", "a")); await later(50);
-  const w0 = tab("b").getBoundingClientRect().width;
+  const w0 = tab("b").getBoundingClientRect().width, face0 = getComputedStyle(tab("d")).backgroundColor;
   reply.head(wk("ad", "a")); await later(700);
-  const anim = id => tab(id).getAnimations().find(a => a.animationName === "unsent");
+  const anim = id => tab(id).getAnimations().find(a => a.animationName === "edge");
   const t1 = anim("d").currentTime;
+  const frame = id => { const cs = getComputedStyle(tab(id)); return [cs.borderTopColor, cs.backgroundColor]; };
+  anim("d").currentTime = 0; const lo = frame("d"); anim("d").currentTime = 1000; anim("a").currentTime = 1000; const hi = frame("d"), hiOn = frame("a");
+  anim("d").currentTime = 0; anim("a").currentTime = 0; const loOn = frame("a");
+  anim("d").currentTime = t1; anim("a").currentTime = t1;
+  const bases = [...document.querySelectorAll("#bases .w")].map(e => e.tagName + (e.classList.contains("s") ? "s" : ""));
   reply.head(wk("ad", "a")); await later(30);
   o.work = [tabs().map(t => t.classList.contains("work") ? t.dataset.sid : "").join(""), !!anim("a"), !anim("b"),
     anim("a").currentTime === anim("d").currentTime, anim("d").currentTime >= t1, tab("b").getBoundingClientRect().width === w0,
     getComputedStyle(tab("a")).animationDuration];
+  o.edge = {face: [face0, lo[1], hi[1]], d: [lo[0], hi[0]], on: [loOn[0], hiOn[0]], bases,
+    still: document.querySelectorAll("#bases rect:not(.w)").length > 0 && !document.querySelector("#bases rect:not(.w)").getAnimations().length};
   reply.head(wk("d", "a")); await later(50);
   o.workOff = [!anim("a"), !!anim("d")];
   reply.head(head([..."abcde"], "a")); await later(50);
@@ -247,6 +255,13 @@ class TabsPage(unittest.TestCase):
 
     def test_working_tabs_breathe_in_step_and_a_redraw_does_not_restart_it(self):
         self.assertEqual(self.o["work"], ["ad", True, True, True, True, True, "2s"])
+        e = self.o["edge"]
+        self.assertEqual(len(set(e["face"])), 1)                      # the face never changes
+        self.assertEqual(e["d"][0], "rgb(232, 232, 232)")             # a tab at rest: --line
+        self.assertEqual(e["d"][1], "rgb(140, 140, 140)")             # at the beat's peak: --tab-pulse, a neutral grey
+        self.assertEqual(e["on"], ["rgb(189, 189, 189)", "rgb(140, 140, 140)"])  # the shown tab: never lighter than at rest
+        self.assertEqual(sorted(e["bases"]), ["paths", "paths", "rect"])  # d's line, the shown tab's two feet
+        self.assertTrue(e["still"])                                   # the line of a tab that does not work stays still
         self.assertEqual(self.o["workOff"], [True, True])
 
     def test_a_tab_of_the_second_row_goes_into_the_first(self):

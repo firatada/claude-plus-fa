@@ -86,7 +86,7 @@
   --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189; --violet: #5c3bcd; --blue: #1b4df5; --green: #16a34a; --red: #e11d48; --red-deep: #be123c;
   --hit: #dbe4ff; --ans-bg: #f5f8ff; --r-ctl: 10px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88);
-  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --tab-line-on: #bdbdbd; --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
+  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --tab-line-on: #bdbdbd; --tab-pulse: #8c8c8c; --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 /* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
@@ -222,11 +222,23 @@ body.sizing { user-select: none; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
 .tab .nm.cut { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
   -webkit-line-clamp: 2; }
-/* a tab whose session works (head dot "work": the turn runs, as #working says for the shown one) breathes with the History
-   unsent row's own keyframes and period, its face only (asked 2026-12-09); drawHead() syncs the start so a redraw does not restart it.
-   Reduced motion: the steady tint and a dotted underline of the name, so the mark is not colour alone */
-.tab.work { animation: unsent 2s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .tab.work { animation: none; background: var(--hit); } .tab.work .nm { text-decoration: underline dotted; text-underline-offset: 2px; } }
+/* a tab whose session works (head dot "work": the turn runs, as #working says for the shown one) breathes in its outline only
+   (asked 2026-12-09, twice: the face stays still): the edge goes from its own resting grey to --tab-pulse, a neutral grey a step
+   darker than --tab-line-on, on the History unsent row's 2 s curve. The base line under a working tab, and the shown one's feet,
+   are drawn in #bases and carry the same beat (.w there); beat() puts every edge animation on the timeline's zero, after each
+   redraw, so all breathe in step and a redraw never restarts it. Reduced motion: no animation, the edge steady at --tab-pulse
+   and a dotted underline of the name, so the mark is not colour alone */
+.tab.work { animation: edge 2s ease-in-out infinite; }
+#bases rect.w { animation: edgeFill 2s ease-in-out infinite; }
+#bases .s.w { animation: edgeStroke 2s ease-in-out infinite; }
+@keyframes edge { 50% { border-color: var(--tab-pulse); } }
+@keyframes edgeFill { 50% { fill: var(--tab-pulse); } }
+@keyframes edgeStroke { 50% { stroke: var(--tab-pulse); } }
+@media (prefers-reduced-motion: reduce) {
+  .tab.work { animation: none; border-color: var(--tab-pulse); } #bases rect.w { animation: none; fill: var(--tab-pulse); }
+  #bases .s.w { animation: none; stroke: var(--tab-pulse); }
+  .tab.work .nm { text-decoration: underline dotted; text-underline-offset: 2px; }
+}
 .tab .dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ask { background: var(--red); }
 @keyframes turn { to { transform: rotate(360deg); } }
@@ -4050,7 +4062,6 @@ function drawHead(h) {
   }
   const before = tabRects();
   $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}${t.dot === "work" ? " work" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
-  for (const a of $("tabs").getAnimations({subtree: true})) if (a.animationName === "unsent") a.startTime = 0;  // one beat for every tab, kept across redraws
   tabFit();
   glide(before);
   const f = $("fold");
@@ -4101,19 +4112,20 @@ function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as 
   const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
   const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
   const rows = new Map();
-  let feet = "";
+  let feet = "", works = "";
   [...$("tabs").children].forEach((t, i) => {
     const r = slots ? slots[i] : restRect(t), on = slots ? i === onAt : t.classList.contains("on");
     const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
     if (!rows.has(y)) rows.set(y, null);
-    if (!on) return;
+    const w = t.classList.contains("work");
+    if (!on) { if (w) works += `<rect class="w" x="${x0}" y="${y - lw}" width="${x1 - x0}" height="${lw}"/>`; return; }
     const R = px(FOOT_ON), cy = y - m, top = cy - R;
     rows.set(y, [Math.ceil(x0 + m - R), Math.floor(x1 - m + R)]);  // the line stops where the feet end
     feet = `<g data-i="${i}">` + [-1, 1].map(side => {
       const c = side < 0 ? x0 + m : x1 - m, e = c + side * R, inner = side < 0 ? x0 + lw : x1 - lw;
       const arc = `M${c} ${top}A${R} ${R} 0 0 ${side < 0 ? 1 : 0} ${e} ${cy}`;
       // the tab's fill under the curve, over its straight side and down over the line
-      return `<path class="f" d="${arc}V${y}H${inner}V${top}Z"/><path class="s" stroke-width="${lw}" d="${arc}"/>`;
+      return `<path class="f" d="${arc}V${y}H${inner}V${top}Z"/><path class="s${w ? " w" : ""}" stroke-width="${lw}" d="${arc}"/>`;
     }).join("") + "</g>";
   });
   const H = Math.max(0, ...rows.keys());
@@ -4122,8 +4134,11 @@ function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as 
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const line = (y, a, b) => `<rect x="${a}" y="${y - lw}" width="${b - a}" height="${lw}"/>`;
   svg.innerHTML = [...rows].map(([y, gap]) => gap ? line(y, 0, gap[0]) + line(y, gap[1], W) : line(y, 0, W)).join("")
-    + feet;
+    + works + feet;
+  beat();
 }
+// every edge animation of the tabs and their base line starts at the timeline's zero: one beat, never restarted by a redraw
+function beat() { for (const a of document.getAnimations()) if (/^edge/.test(a.animationName || "")) a.startTime = 0; }
 function nameFit(nm) {
   const tries = NAME_SIZES.flatMap(px => [["", 1, px], ["two", 2, px]]).concat(NAME_SIZES.map(px => ["any", 2, px]));
   for (const [way, lines, px] of tries) {
