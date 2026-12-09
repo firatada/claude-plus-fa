@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handle, purge, VERIFY_TTL_HOURS, MARKETING_RECORD_KEEP_YEARS, UNVERIFIED_ACCOUNT_DAYS, RESEND_COOLDOWN_MINUTES } from "../src/worker.js";
+import { handle, purge, VERIFY_TTL_HOURS, MARKETING_RECORD_KEEP_YEARS, UNVERIFIED_ACCOUNT_DAYS, RESEND_COOLDOWN_MINUTES, ATTEST_DAYS, DEFAULT_MAIL_FROM } from "../src/worker.js";
+import { generateKeyPairSync, verify as edVerify, createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { makeDb } from "./d1.js";
 
 const T0 = Date.UTC(2026, 11, 1, 12) ; // ms
@@ -29,6 +31,58 @@ const signupBody = (o = {}) => ({
 });
 const rows = (env, sql, ...a) => env.DB.raw.prepare(sql).all(...a);
 const verifyLink = (s) => new URL(JSON.parse(s.sent.at(-1).init.body).text.match(/https:\S+/)[0]);
+
+const KEYS = generateKeyPairSync("ed25519");
+const ATTEST_KEY = KEYS.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+function opened(a) {
+  const [body, sig] = a.split(".");
+  assert.ok(edVerify(null, Buffer.from(body), KEYS.publicKey, Buffer.from(sig, "base64url")), "signature");
+  return JSON.parse(Buffer.from(body, "base64url"));
+}
+const hashOf = (s) => createHash("sha256").update(s).digest("hex");
+
+test("signup returns a signed attestation for its token, also for a known address", async () => {
+  const s = setup({ ATTEST_KEY });
+  const a = await s.call("POST", "/signup", signupBody());
+  const b = await s.call("POST", "/signup", signupBody({ install_id: ID2 }), { now: T0 + 1000 });
+  for (const r of [a, b]) {
+    const p = opened(r.json.attestation);
+    assert.equal(p.sub, hashOf(r.json.account_token));
+    assert.equal(p.exp - p.iat, ATTEST_DAYS * 86400);
+  }
+  assert.equal(opened(a.json.attestation).iat, T0 / 1000);
+  s.done();
+});
+
+test("attest renews for a known account only, and not after delete", async () => {
+  const s = setup({ ATTEST_KEY });
+  const token = (await s.call("POST", "/signup", signupBody())).json.account_token;
+  const later = T0 + 5 * 86400000;
+  const r = await s.call("POST", "/attest", { account_token: token }, { now: later });
+  assert.equal(r.status, 200);
+  assert.equal(opened(r.json.attestation).iat, later / 1000);
+  assert.equal((await s.call("POST", "/attest", { account_token: "a".repeat(43) })).status, 401);
+  await s.call("POST", "/delete", { account_token: token });
+  assert.equal((await s.call("POST", "/attest", { account_token: token })).status, 401);
+  s.done();
+});
+
+test("without the signing key there is no attestation", async () => {
+  const s = setup();
+  const r = await s.call("POST", "/signup", signupBody());
+  assert.equal(r.json.attestation, null);
+  assert.equal((await s.call("POST", "/attest", { account_token: r.json.account_token })).status, 503);
+  s.done();
+});
+
+test("the sender is no-reply@mindcopy.me, in the code and in wrangler.toml", async () => {
+  assert.equal(DEFAULT_MAIL_FROM, "no-reply@mindcopy.me");
+  assert.match(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8"), /^MAIL_FROM = "no-reply@mindcopy\.me"/m);
+  const s = setup({ RESEND_API_KEY: "re_test" });
+  await s.call("POST", "/signup", signupBody());
+  assert.equal(JSON.parse(s.sent[0].init.body).from, "no-reply@mindcopy.me");
+  s.done();
+});
 
 test("health", async () => {
   const s = setup();

@@ -4,7 +4,7 @@ compatibility_date = "2025-09-01"
 workers_dev = true
 
 [vars]
-MAIL_FROM = "no-reply@news.firatada.com"
+MAIL_FROM = "no-reply@mindcopy.me"
 
 [[d1_databases]]
 binding = "DB"

@@ -8,13 +8,20 @@
 # agent-signup.html into the panel's page, view() is what it draws), the Settings > Account rows, their changes and the
 # daily ping; the unit tests import it. The words are in agent-panel-signup-texts.json, nowhere else.
 #
+# The gate: with the switch on, the panel shows the form instead of its cards, and no Reply window, unless the
+# account holds a valid attestation: the server's Ed25519 signature over this account's token hash and an expiry,
+# checked here with the public key below (signed_in()). A hand-written or edited account.json does not pass. It is
+# renewed once a day (renew()); offline it keeps working until it expires. Nothing else is gated.
+#
 # Local state: install_id (a random uuid, made once, never derived from the machine) in claude-plus.local.json; the
 # account (e-mail, account_token, the choices as last sent) in ~/.claude/state/agent-panel/account.json. The token is
 # never logged, never printed, never in the repo. The server's calls: server/README.md.
-import ctypes, json, os, re, sys, time, urllib.error, urllib.request, uuid
+import base64, ctypes, hashlib, json, os, re, sys, time, urllib.error, urllib.request, uuid
 
 SERVER = "https://claude-plus-api.firatada-com.workers.dev"
 NET_WAIT = 15          # seconds a call to the server may take
+PUBLIC_KEY = "sTxrbXR4g0Jyx0WDkG2UoadItxJjhWRag8YX86dpsz4"  # of the Worker's ATTEST_KEY secret (Ed25519, base64url)
+RENEW_AFTER = 86400    # seconds after which an attestation is asked for again
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.path.join(HERE, "agent-panel-signup-texts.json")
 PAGE = os.path.join(HERE, "agent-signup.html")
@@ -101,13 +108,14 @@ def install_id():
 
 # ----- the account on this PC -----
 def account():
-    """{email, token, mail, region, marketing, counter} as kept after sign-up, or None (no account, unreadable)."""
+    """{email, token, attestation, mail, region, marketing, counter} as kept after sign-up, or None (no account,
+    unreadable)."""
     try:
         with open(account_path(), encoding="utf-8") as f:
             a = json.load(f)
     except (OSError, ValueError):
         return None
-    return a if isinstance(a, dict) and a.get("token") and a.get("email") else None
+    return a if isinstance(a, dict) and isinstance(a.get("token"), str) and a["token"] and a.get("email") else None
 
 
 def save_account(a):
@@ -120,8 +128,122 @@ def save_account(a):
 
 
 def screen_due():
-    """The sign-up form takes the cards' place: the switch is on and no account is kept."""
-    return enabled() and account() is None
+    """The sign-up form takes the cards' place: the switch is on and no valid attestation is kept."""
+    return enabled() and not signed_in()
+
+
+# ----- the attestation -----
+# Ed25519 verification after RFC 8032 section 6, in plain Python (no package to install). Public data only.
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+
+
+def _add(a, b):
+    e = (a[1] - a[0]) * (b[1] - b[0])
+    f = (a[1] + a[0]) * (b[1] + b[0])
+    g = 2 * a[3] * b[3] * _D
+    h = 2 * a[2] * b[2]
+    x, y, z, w = f - e, h - g, h + g, f + e
+    return (x * y % _P, z * w % _P, y * z % _P, x * w % _P)
+
+
+def _mul(n, p):
+    q = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            q = _add(q, p)
+        p = _add(p, p)
+        n >>= 1
+    return q
+
+
+def _point(raw):
+    """The curve point 32 bytes stand for, or None."""
+    y = int.from_bytes(raw, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    if (x * x - x2) % _P or (not x and sign):
+        return None
+    if x & 1 != sign:
+        x = _P - x
+    return (x, y, 1, x * y % _P)
+
+
+_G = _point((4 * pow(5, _P - 2, _P) % _P).to_bytes(32, "little"))
+
+
+def _verify(public, message, signature):
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    a, r, s = _point(public), _point(signature[:32]), int.from_bytes(signature[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    k = int.from_bytes(hashlib.sha512(signature[:32] + public + message).digest(), "little") % _L
+    p, q = _mul(s, _G), _add(r, _mul(k, a))
+    return not (p[0] * q[2] - q[0] * p[2]) % _P and not (p[1] * q[2] - q[1] * p[2]) % _P
+
+
+def _unb64(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def verified(attestation, token, now=None):
+    """The attestation's payload when the server signed it, for this account token, and it has not expired; else
+    None."""
+    try:
+        body, sig = attestation.split(".")
+        if not _verify(_unb64(PUBLIC_KEY), body.encode("ascii"), _unb64(sig)):
+            return None
+        p = json.loads(_unb64(body))
+        if p["v"] != 1 or p["sub"] != hashlib.sha256(token.encode("ascii")).hexdigest():
+            return None
+        return p if p["exp"] > (time.time() if now is None else now) else None
+    except Exception:
+        return None
+
+
+def signed_in(now=None):
+    """An account with a valid attestation is kept on this PC."""
+    a = account()
+    return bool(a and verified(a.get("attestation"), a["token"], now))
+
+
+def renew_due(now=None):
+    """An account is kept whose attestation is a day old, expired or missing."""
+    a = account() if enabled() else None
+    if not a:
+        return False
+    now = time.time() if now is None else now
+    p = verified(a.get("attestation"), a["token"], now)
+    return not p or now - p.get("iat", 0) >= RENEW_AFTER
+
+
+def renew():
+    """A fresh attestation for the kept account from /attest. "renewed", or why not: off, unknown (the server has no
+    such account), offline, server, too_many, local. A failure changes nothing here."""
+    a = account() if enabled() else None
+    if not a:
+        return "off"
+    try:
+        att = call("/attest", {"account_token": a["token"]}).get("attestation")
+    except Failed as e:
+        return e.kind
+    if not verified(att, a["token"]):
+        return "server"
+    now = account()
+    if not now or now["token"] != a["token"]:
+        return "off"  # deleted or replaced while the server answered: nothing is brought back
+    try:
+        save_account(dict(now, attestation=att))
+    except OSError:
+        return "local"
+    return "renewed"
 
 
 # ----- the words -----
@@ -257,6 +379,19 @@ def signup(email, terms, marketing, counter):
         return {"err": "local"}
     reg, version = region(), text_version()
     marketing = marketing is True
+    kept = account()
+    if kept and kept["email"] == email.lower() and not signed_in():
+        # this PC's own account, its attestation run out: renewed, since a second sign-up of a known address gets a
+        # token the server does not know, and the real one would be lost
+        r = renew()
+        if r == "renewed":
+            if marketing and kept.get("marketing") is not True:
+                set_consent("marketing", True)
+            if counter is False and counter_on(kept, reg):
+                set_consent("counter", False)
+            return {"ok": True}
+        if r != "unknown":  # unknown: the server dropped that account, so this is a new sign-up
+            return {"err": r if r in ("offline", "too_many", "local") else "server"}
     body = {"email": email, "install_id": iid, "terms_version": version, "notice_version": version,
             "marketing_consent": marketing, "counter_consent": (counter is True) if reg == "eu" else (False if counter is False else None),
             "counter_region": reg, "app_version": app_version(), "locale": locale_name()}
@@ -264,11 +399,11 @@ def signup(email, terms, marketing, counter):
         got = call("/signup", body)
     except Failed as e:
         return {"err": e.kind if e.kind != "unknown" else "server"}
-    token = got.get("account_token")
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+    token, att = got.get("account_token"), got.get("attestation")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or not verified(att, token):
         return {"err": "server"}
     try:
-        save_account({"email": email.lower(), "token": token, "mail": str(got.get("mail") or ""), "region": reg,
+        save_account({"email": email.lower(), "token": token, "attestation": att, "mail": str(got.get("mail") or ""), "region": reg,
                       "marketing": marketing, "counter": body["counter_consent"], "at": int(time.time())})
     except OSError:
         return {"err": "local"}
@@ -398,7 +533,7 @@ def view():
 
 
 def page(html):
-    """The panel's page with the sign-up form in it, at its <!--signup--> mark. With no account kept, <body> already
+    """The panel's page with the sign-up form in it, at its <!--signup--> mark. With the form due, <body> already
     says so, so the first draw is the form and never the cards. With the switch off, the page as it was."""
     if not enabled():
         return html

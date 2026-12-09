@@ -5,7 +5,8 @@
      the header (its drag and the hide button) stays. Over the heading stands the panel's own hero (its sprite(), the
      idle strip), HERO px, smaller only where the form would not fit otherwise. The class is on <body> before the first draw when no account is
      kept, so the cards never flash first. None of the form's words are here: every string comes from
-     agent-panel-signup-texts.json through window.SIGNUP. Rules followed (mindmap/design.md and its children):
+     agent-panel-signup-texts.json through window.SIGNUP. It is a gate: no Skip and no Close; it leaves only on a
+     sign-up, or when the panel renews the attestation (close()). Rules followed (mindmap/design.md and its children):
      login.md (a centred heading and nothing else centred, the button spins from the press until the form is gone, a
      second press does nothing), design-forms.md (× inside the field, optional boxes muted and the ticked one louder,
      the whole label is the hit area), design-form-validation.md (a wrong value marked on the field with its reason
@@ -368,24 +369,28 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   addEventListener("DOMContentLoaded", hero);  // before the first paint, once the panel's script has run
   // the cards come back where the form was
   function close() {
+    if (!document.body.classList.contains("signup")) return;
     document.body.classList.remove("signup");
     document.body.classList.add("signed");
     setTimeout(() => document.body.classList.remove("signed"), 300);
     lastKey = null;  // the panel's list is drawn again, now that it has a size to be measured in
     render();
   }
-  // the form in place of the cards. deleted: right after Delete My Data, which it says
-  function show(v, deleted) {
+  // the form in place of the cards. deleted: right after Delete My Data, which it says. later: the panel found
+  // while running that no valid attestation is left; a form already there keeps what is typed in it
+  function show(v, deleted, later) {
+    if (later && document.body.classList.contains("signup")) return;
+    if (later) { tipHide(); peekHide(); closeMenu(); sayGone(); closePrefs(false); }  // nothing of the cards stays open
     fill(v);
     $("done").textContent = deleted ? W.deleted : "";
     $("done").hidden = !deleted;
-    view.classList.toggle("su-new", !!deleted);  // there at the start: no motion
+    view.classList.toggle("su-new", !!(deleted || later));  // there at the start: no motion
     document.body.classList.add("signup");
     hero();
     view.scrollTop = 0;
     $("email").focus({preventScroll: true});
   }
-  window.signupView = {show};
+  window.signupView = {show, close};
   if (window.SIGNUP) {
     fill(window.SIGNUP.view);
     if (window.SIGNUP.due) show(window.SIGNUP.view);

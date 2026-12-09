@@ -364,6 +364,8 @@ COMMANDS = (
 # The first-run sign-up and the anonymous counter (agent-panel-signup.py), behind "signup_screen": true in
 # claude-plus.local.json, false unless set. With it false none of this runs: no row, no form, no call to the server.
 SIGNUP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-signup.py")
+GATE_EVERY = 2          # seconds between two looks at the sign-up gate (check_gate())
+RENEW_EVERY = 3600      # seconds before a sign-up renewal that did not work is tried again
 
 
 def signup_on():
@@ -386,7 +388,7 @@ def signup_py():
 
 def signup_page(html):
     """(the panel's page, whether the sign-up form is due): with "signup_screen" true the form is put into the page,
-    shown in the cards' place when no account is kept; with it false the page is returned as it was."""
+    shown in the cards' place when no valid attestation is kept; with it false the page is returned as it was."""
     mod = signup_py()
     if not mod:
         return html, False
@@ -6399,6 +6401,10 @@ class Panel:
                 html = f.read()
         html = html.replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s; window.VERSION = %s;" % (json.dumps(self.opts["dock"]), json.dumps(self.version)), 1)
         html, self.signup_due = signup_page(html)
+        # the gate (check_gate()): whether the page holds the form (only a switch on at start puts it there), and
+        # whether it stands in the cards' place now, which also keeps the Reply window away
+        self.signup_form, self.gated = 'id="signup"' in html, self.signup_due
+        self.gate_looked = self.renew_tried = 0.0
         # min_size=(0, 0) on every window: a minimum set as the form is made activates it (see quiet_forms())
         self.window = webview.create_window(TITLE, html=html, js_api=Api(self), width=WIDTH, height=600,
                                             min_size=(0, 0), frameless=True, easy_drag=False, background_color=BG)
@@ -6670,6 +6676,9 @@ class Panel:
             if kernel32.WaitForSingleObject(SHOW_EVENT, 0) == 0:  # auto-reset: one show per start
                 self.show()
             now = time.time()
+            if self.signup_form and now - self.gate_looked >= GATE_EVERY:
+                self.gate_looked = now
+                self.check_gate(now)
             if now - self.last_scan > SCAN_EVERY:
                 self.last_scan = self.last_live = now
                 try:
@@ -8173,6 +8182,36 @@ class Panel:
             first = False
             time.sleep(UPD_LOOK)
 
+    def check_gate(self, now):
+        """The sign-up gate while the panel runs: without a valid attestation (expired, deleted, edited) the form
+        takes the cards' place and the Reply window goes; with one again, both come back. A day-old attestation is
+        renewed on a thread of its own, tried again after RENEW_EVERY when the server cannot be reached. The switch
+        turned off opens the gate."""
+        mod = signup_py()
+        try:
+            due = bool(mod) and mod.screen_due()
+            if mod and now - self.renew_tried >= RENEW_EVERY and mod.renew_due():
+                self.renew_tried = now
+                threading.Thread(target=self.renew_signup, args=(mod,), daemon=True).start()
+        except Exception as e:
+            append_log(PANEL_LOG, "sign-up check failed: %s" % type(e).__name__)
+            return
+        if due == self.gated:
+            return
+        self.gated = due
+        try:
+            self.window.evaluate_js("signupView.show(%s, false, true)" % json.dumps(mod.view()) if due
+                                    else "signupView.close()")
+        except Exception:
+            pass
+        self.update_strip()
+
+    def renew_signup(self, mod):
+        try:
+            upd_log("sign-up renewal:", mod.renew())  # never an id or a token
+        except Exception as e:
+            upd_log("sign-up renewal failed:", type(e).__name__)
+
     def send_ping(self):
         """The anonymous counter's daily call, on the daily check: nothing at all unless "signup_screen" is true, an
         account is kept (the sign-up screen was answered) and the counter's consent allows it (the EU: only a yes;
@@ -9016,7 +9055,8 @@ class Panel:
                 self.save_pins([a for a in self.pins if a not in gone])
         on = self.keeping() and self.visible  # then each window by its own switch (its x, the panel's button)
         items = self.shots.latest(SHOT_N, self.pins) if on and self.strip_on else []
-        head = self.head_state() if on and self.reply_on else None
+        # no Reply window while the sign-up gate is closed (check_gate())
+        head = self.head_state() if on and self.reply_on and not getattr(self, "gated", False) else None
         counts = {True: 0, False: 0}
         for i in items:  # two sequences: pinned 1.. by pin order, recent 1.. from the newest back
             counts[i["pin"]] += 1
@@ -9897,7 +9937,8 @@ class Panel:
                 self.qreset[sid] = m
                 if m is not None and q.apply_reset(lists, sid, q.load(path)):
                     changed = True
-        live = self.reply_on and self.keeping() and self.visible  # the lists show in the reply window
+        # the lists show in the reply window, so none while the sign-up gate keeps it away
+        live = self.reply_on and self.keeping() and self.visible and not getattr(self, "gated", False)
         if not live:
             self.quote_seq = None
             if self.quote_on or lists:

@@ -1,5 +1,5 @@
 // claude-plus-api: sign-up, consent log and anonymous counter for claude-plus-fa.
-// Cloudflare Worker + D1. No secrets here: RESEND_API_KEY is a Worker secret.
+// Cloudflare Worker + D1. No secrets here: RESEND_API_KEY and ATTEST_KEY are Worker secrets.
 // Never log an e-mail, a token or an IP.
 
 // ---- Retention and limits: change here ----
@@ -8,8 +8,9 @@ export const RESEND_COOLDOWN_MINUTES = 60;     // a repeated sign-up of an unver
 export const MARKETING_RECORD_KEEP_YEARS = 5;  // after /delete, marketing consent records (no e-mail, no ids) are kept this long
 export const UNVERIFIED_ACCOUNT_DAYS = 30;     // an account never verified is deleted after this
 export const PING_IDLE_DAYS = 400;             // a counter row not seen for this long is deleted
+export const ATTEST_DAYS = 90;                 // a sign-up attestation is good this long; the app renews it daily
 export const MAX_BODY_BYTES = 2048;
-const DEFAULT_MAIL_FROM = "no-reply@news.firatada.com";
+export const DEFAULT_MAIL_FROM = "no-reply@mindcopy.me";
 
 const DAY = 86400;
 const enc = new TextEncoder();
@@ -86,6 +87,17 @@ async function sendVerification(env, to, link) {
   } catch { return "failed"; }
 }
 
+// ---- the sign-up attestation: "<payload>.<Ed25519 signature>", both base64url ----
+// payload {v, sub: SHA-256 of the account token (the account, as the app can check it), iat, exp}. The app holds only
+// the public key (agent-panel-signup.py PUBLIC_KEY). ATTEST_KEY: the private key, PKCS#8 in base64. Null without it.
+async function attestation(env, tokenHash, t) {
+  if (!env.ATTEST_KEY) return null;
+  const der = Uint8Array.from(atob(env.ATTEST_KEY), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "Ed25519" }, false, ["sign"]);
+  const body = b64url(enc.encode(JSON.stringify({ v: 1, sub: tokenHash, iat: t, exp: t + ATTEST_DAYS * DAY })));
+  return body + "." + b64url(new Uint8Array(await crypto.subtle.sign("Ed25519", key, enc.encode(body))));
+}
+
 // ---- handlers ----
 async function signup(env, request, t) {
   const { v, err } = await readBody(request, {
@@ -121,7 +133,8 @@ async function signup(env, request, t) {
   let mail = env.RESEND_API_KEY ? "sent" : "disabled"; // the same answer whether or not the address was known
   if (mailDue) mail = await sendVerification(env, email, new URL("/verify?t=" + verify, request.url).href);
   // An address already registered gets a token that matches nothing: the response never says whether it exists.
-  return json(200, { account_token: token, mail });
+  // Its attestation is made the same way, for that token: it opens the app, and /attest will not renew it.
+  return json(200, { account_token: token, mail, attestation: await attestation(env, tokenHash, t) });
 }
 
 const PAGE = (en, tr) =>
@@ -185,6 +198,15 @@ async function consent(env, request, t) {
   return json(200, { ok: true, marketing_consent: now.marketing, counter_consent: now.counter });
 }
 
+// A fresh attestation for an account that still exists.
+async function attest(env, request, t) {
+  const { v, err } = await readBody(request, { account_token: [is.token, true] });
+  if (err) return err;
+  if (!(await accountOf(env, v.account_token))) return fail(401, "unknown_token");
+  const a = await attestation(env, await sha256(v.account_token), t);
+  return a ? json(200, { attestation: a }) : fail(503, "no_key");
+}
+
 // Deletes the e-mail, the install ids and the pings. Marketing consent records stay without any id (see the constant).
 function deleteAccountStatements(env, id, t) {
   const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
@@ -223,13 +245,14 @@ const ROUTES = {
   "POST /ping": [ping, "ping"],
   "POST /consent": [consent, "strict"],
   "POST /delete": [remove, "strict"],
+  "POST /attest": [attest, "strict"],
 };
 
 export async function handle(request, env, nowMs = Date.now()) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/health") return json(200, { ok: true });
   const route = ROUTES[request.method + " " + url.pathname];
-  if (!route) return fail(url.pathname in { "/signup": 1, "/verify": 1, "/ping": 1, "/consent": 1, "/delete": 1 } ? 405 : 404, "not_found");
+  if (!route) return fail(url.pathname in { "/signup": 1, "/verify": 1, "/ping": 1, "/consent": 1, "/delete": 1, "/attest": 1 } ? 405 : 404, "not_found");
   // CORS stays closed: no Access-Control headers, and a browser request (it carries Origin) is refused.
   if (request.headers.get("origin")) return fail(403, "app_only");
   if (await limited(env, request, route[1])) return fail(429, "rate_limited");

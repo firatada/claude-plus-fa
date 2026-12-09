@@ -27,10 +27,14 @@
 #     and close in place under their links, the notice link has no box, Continue looks unavailable until the e-mail looks right and the Terms are ticked
 #     and a press then marks the fields and calls nothing, a wrong e-mail is marked with its reason, an optional box
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
-#   - the texts: English and Turkish hold the same keys, and the page carries none of the words.
+#   - the texts: English and Turkish hold the same keys, and the page carries none of the words;
+#   - THE GATE: only a server-signed, unexpired attestation for this account's token opens it (a hand-written account,
+#     an edited payload, another key, another token and an expired one do not); offline it holds until it expires;
+#     renewal, the form's own retry for an expired account, Delete My Data; the panel's check_gate() and the Reply
+#     window staying away; the Worker's own signature read by the app (needs Node).
 # Run: python -I tools/test-signup.py   (the page tests need Microsoft Edge)
-import ast, base64, html, http.server, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, unittest
-import urllib.request
+import ast, base64, hashlib, html, http.server, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading
+import time, unittest, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -52,6 +56,42 @@ S = load("agent_panel_signup", os.path.join(ROOT, "agent-panel-signup.py"))
 TS = load("test_settings", os.path.join(HERE, "test-settings.py"))
 
 
+def b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def compress(p):
+    z = pow(p[2], S._P - 2, S._P)
+    x, y = p[0] * z % S._P, p[1] * z % S._P
+    return (y | (x & 1) << 255).to_bytes(32, "little")
+
+
+def keypair(seed):
+    """(public key bytes, sign function) of a test Ed25519 key, after RFC 8032."""
+    h = hashlib.sha512(seed).digest()
+    a = (int.from_bytes(h[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    public = compress(S._mul(a, S._G))
+
+    def sign(msg):
+        num = lambda raw: int.from_bytes(hashlib.sha512(raw).digest(), "little") % S._L
+        r = num(h[32:] + msg)
+        big_r = compress(S._mul(r, S._G))
+        return big_r + ((r + num(big_r + public + msg) * a) % S._L).to_bytes(32, "little")
+    return public, sign
+
+
+PUBLIC, SIGN = keypair(b"k" * 32)
+REAL_PUBLIC_KEY = S.PUBLIC_KEY
+S.PUBLIC_KEY = b64(PUBLIC)  # the tests' own key in place of the server's
+
+
+def attest(token=TOKEN, age=0, days=90, sign=SIGN):
+    iat = int(time.time()) - age
+    body = b64(json.dumps({"v": 1, "sub": hashlib.sha256(token.encode()).hexdigest(), "iat": iat,
+                           "exp": iat + days * 86400}).encode())
+    return body + "." + b64(sign(body.encode()))
+
+
 class Stub(http.server.BaseHTTPRequestHandler):
     """The server: records every call, answers by `mode` (status for a failure, mail for /signup's answer)."""
     calls, mode = [], {}
@@ -64,7 +104,14 @@ class Stub(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         Stub.calls.append((self.path, dict(self.headers), body))
         status = Stub.mode.get("status", 200)
-        out = {"account_token": TOKEN, "mail": Stub.mode.get("mail", "disabled")} if self.path == "/signup" else {"ok": True}
+        if self.path == "/signup":
+            out = {"account_token": TOKEN, "mail": Stub.mode.get("mail", "disabled"),
+                   "attestation": Stub.mode.get("attestation", attest())}
+        elif self.path == "/attest":
+            status = Stub.mode.get("attest_status", status)
+            out = {"attestation": attest()}
+        else:
+            out = {"ok": True}
         if status != 200:
             out = {"error": "x"}
         if Stub.mode.get("garbage") and self.path == "/signup":
@@ -114,7 +161,7 @@ class Base(unittest.TestCase):
 
     def signed_up(self, region="other", marketing=False, counter=None, mail="disabled"):
         """An account kept on this PC, as a sign-up leaves it."""
-        S.save_account({"email": "a@example.invalid", "token": TOKEN, "mail": mail, "region": region,
+        S.save_account({"email": "a@example.invalid", "token": TOKEN, "attestation": attest(), "mail": mail, "region": region,
                         "marketing": marketing, "counter": counter, "at": 1})
         self.read_id = S.install_id()
 
@@ -148,7 +195,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start")]
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start", "check_gate", "renew_signup", "update_strip")]
         space = {}
         exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
         return type("P", (), space)
@@ -618,6 +665,170 @@ class Texts(Base):
         self.assertIn("[contact e-mail]", "".join(t["en"]["privacy_text"]))  # the draft's open facts stay visible
 
 
+class Gate(Base):
+    def keep(self, attestation, **kw):
+        S.save_account(dict({"email": "a@example.invalid", "token": TOKEN, "region": "other", "marketing": False,
+                             "counter": None, "attestation": attestation}, **kw))
+
+    def test_only_a_signed_attestation_opens_it(self):
+        self.on()
+        good = attest()
+        self.keep(good)
+        self.assertFalse(S.screen_due())
+        body, sig = good.split(".")
+        edited = json.loads(base64.urlsafe_b64decode(body + "=="))
+        edited["exp"] += 10 ** 8
+        for bad in (None, "", "yes", 5, body, body + ".", b64(json.dumps(edited).encode()) + "." + sig,
+                    body + "." + b64(bytes(64)), attest(sign=keypair(b"x" * 32)[1]), attest(token="U" * 43)):
+            self.keep(bad)
+            self.assertTrue(S.screen_due(), bad)
+        # an account file written by hand, as one would to skip the form
+        with open(S.account_path(), "w") as f:
+            json.dump({"email": "a@b.co", "token": "x", "signed_up": True}, f)
+        self.assertTrue(S.screen_due())
+
+    def test_the_switch_off_means_no_gate(self):
+        self.local()
+        self.keep("forged")
+        self.assertFalse(S.screen_due())
+        self.assertFalse(S.renew_due())
+        self.assertEqual(S.renew(), "off")
+        self.assertEqual(Stub.calls, [])
+
+    def test_expiry_and_offline(self):
+        self.on()
+        S.SERVER = "http://127.0.0.1:1"  # offline
+        self.keep(attest(age=89 * 86400))
+        self.assertFalse(S.screen_due())  # not expired: keeps working
+        self.assertEqual(S.renew(), "offline")
+        self.assertFalse(S.screen_due())
+        old = attest(age=91 * 86400)
+        self.keep(old)
+        self.assertTrue(S.screen_due())
+        self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "offline"})  # the retry line
+        self.assertEqual(S.account()["attestation"], old)  # nothing lost
+
+    def test_renewal_once_a_day(self):
+        self.on()
+        self.keep(attest())
+        self.assertFalse(S.renew_due())
+        old = attest(age=2 * 86400)
+        self.keep(old)
+        self.assertTrue(S.renew_due())
+        self.assertEqual(S.renew(), "renewed")
+        self.assertEqual(Stub.calls[-1][0], "/attest")
+        self.assertEqual(Stub.calls[-1][2], {"account_token": TOKEN})
+        self.assertNotEqual(S.account()["attestation"], old)
+        self.assertFalse(S.renew_due())
+        Stub.mode["attest_status"] = 401
+        self.keep(old)
+        self.assertEqual(S.renew(), "unknown")
+        self.assertEqual(S.account()["attestation"], old)
+
+    def test_the_form_renews_this_pcs_own_account_instead_of_signing_up_again(self):
+        self.on()
+        self.region_is("other")
+        self.keep(attest(age=91 * 86400))
+        self.assertEqual(S.signup("A@example.invalid", True, False, True), {"ok": True})
+        self.assertEqual([c[0] for c in Stub.calls], ["/attest"])
+        self.assertFalse(S.screen_due())
+        # an account the server dropped: a new sign-up
+        Stub.calls.clear()
+        Stub.mode["attest_status"] = 401
+        self.keep(attest(age=91 * 86400))
+        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True})
+        self.assertEqual([c[0] for c in Stub.calls], ["/attest", "/signup"])
+
+    def test_a_signup_answer_without_a_good_attestation_keeps_nothing(self):
+        self.on()
+        for bad in (None, "x.y", attest(token="U" * 43)):
+            Stub.mode["attestation"] = bad
+            self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "server"})
+            self.assertIsNone(S.account())
+
+    def test_delete_my_data_removes_the_attestation(self):
+        self.on()
+        self.signed_up()
+        self.assertFalse(S.screen_due())
+        S.delete_account()
+        self.assertFalse(os.path.exists(S.account_path()))
+        self.assertTrue(S.screen_due())
+
+    def panel(self):
+        ns = self.panel_ns()
+        ns.update({"threading": threading, "json": json, "RENEW_EVERY": 3600, "SHOT_N": 3, "SHOT_H": 70,
+                   "user32": type("U", (), {"ShowWindow": staticmethod(lambda *a: None)})})
+        return ns, self.methods(ns)
+
+    def test_the_panel_closes_and_opens_the_gate_while_running(self):
+        self.on()
+        self.signed_up()
+        ns, P = self.panel()
+        p, js, drawn = P(), [], []
+        p.gated, p.renew_tried = False, 0.0
+        p.window = type("W", (), {"evaluate_js": staticmethod(js.append)})
+        p.update_strip = lambda: drawn.append(p.gated)
+        p.check_gate(time.time())
+        self.assertEqual((p.gated, js, drawn), (False, [], []))
+        self.keep("forged")
+        p.renew_tried = time.time()  # no renewal in this step
+        p.check_gate(time.time())
+        self.assertTrue(p.gated)
+        self.assertTrue(js[-1].startswith("signupView.show(") and js[-1].endswith(", false, true)"))
+        self.assertEqual(drawn, [True])
+        self.keep(attest())
+        p.check_gate(time.time())
+        self.assertEqual((p.gated, js[-1], drawn), (False, "signupView.close()", [True, False]))
+        self.local()  # the switch off opens it too
+        p.gated = True
+        p.check_gate(time.time())
+        self.assertFalse(p.gated)
+
+    def test_the_reply_window_stays_away_while_gated(self):
+        ns, P = self.panel()
+        heads = []
+        p = P()
+        p.__dict__.update(strip_ready=True, hwnd=1, strip_drag=None, strip_shown=True, view_ready=False, pins=[],
+                          visible=True, strip_on=False, reply_on=True, strip_key=None, strip_hwnd=1, view_at=None,
+                          keeping=lambda: True, head_state=lambda: "HEAD", strip_rect=lambda n, head: (None, 0, 1.0),
+                          push_head=heads.append, place_reply=lambda: None, view_close=lambda: None,
+                          strip=type("W", (), {"evaluate_js": staticmethod(lambda s: None)}))
+        for gated in (True, False):
+            p.gated, p.strip_key = gated, None
+            p.update_strip()
+        self.assertEqual(heads, [None, "HEAD"])
+
+
+class Worker(unittest.TestCase):
+    def test_the_app_reads_what_the_server_signs(self):
+        if not shutil.which("node"):
+            raise unittest.SkipTest("Node is not installed")
+        js = """
+        import { generateKeyPairSync } from "node:crypto";
+        import { handle } from "./src/worker.js";
+        import { makeDb } from "./test/d1.js";
+        const k = generateKeyPairSync("ed25519");
+        const env = { DB: makeDb(), ATTEST_KEY: k.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64") };
+        const r = await handle(new Request("https://api.test/signup", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "a@example.invalid", install_id: "11111111-1111-4111-8111-111111111111", terms_version: "1",
+            notice_version: "1", marketing_consent: false, counter_consent: null, counter_region: "other", app_version: "1", locale: "en" }) }), env);
+        console.log(JSON.stringify({ ...(await r.json()), key: k.publicKey.export({ format: "jwk" }).x }));
+        """
+        r = subprocess.run(["node", "--input-type=module", "-e", js], cwd=os.path.join(ROOT, "server"),
+                           capture_output=True, text=True, timeout=60)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        real = S.PUBLIC_KEY
+        try:
+            S.PUBLIC_KEY = got["key"]
+            self.assertTrue(S.verified(got["attestation"], got["account_token"]))
+            self.assertIsNone(S.verified(got["attestation"], "U" * 43))
+        finally:
+            S.PUBLIC_KEY = real
+
+    def test_the_embedded_key_is_a_curve_point(self):
+        self.assertIsNotNone(S._point(S._unb64(REAL_PUBLIC_KEY)))
+
+
 # ---------- the panel's page with the form in it, in headless Edge ----------
 MEASURE = r"""<script>
 (async () => {
@@ -728,6 +939,19 @@ MEASURE = r"""<script>
   saveSetting("account_delete", true); await wait(60);
   o.deleted = {form: seen("signup"), visible: AROUND.filter(seen), done: q("done").hidden ? "" : q("done").textContent,
                value: q("email").value, ticked: q("terms").checked, goText: q("go").textContent.trim()};
+  // the gate while the panel runs: close() brings the cards, show(..., later) takes them away again, Settings with them
+  signupView.close(); await wait(400);
+  el("gear").click(); await wait(30);
+  signupView.show(window.SIGNUP.view, false, true); await wait(60);
+  o.gate = {form: seen("signup"), visible: AROUND.filter(seen)};
+  type("half@typ"); await wait(10);
+  for (const t of [q("email"), q("email"), document.body, document.body])  // Esc clears the field, never the form
+    t.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+  await wait(30);
+  o.gate.afterEsc = {form: seen("signup"), visible: AROUND.filter(seen)};
+  type("half@typ");
+  signupView.show(window.SIGNUP.view, false, true);
+  o.gate.kept = q("email").value;
   parent.document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e) + " / " + window.__err}); });
 </script>"""
@@ -866,6 +1090,12 @@ class Page(unittest.TestCase):
         self.assertEqual(d["visible"], [])
         self.assertEqual(d["done"], "Your data is deleted.")
         self.assertEqual((d["value"], d["ticked"], d["goText"]), ("", False, "Continue"))
+
+    def test_the_gate_closing_while_running_and_esc_does_not_open_it(self):
+        g = self.eu["gate"]
+        self.assertEqual((g["form"], g["visible"]), (True, []))
+        self.assertEqual(g["afterEsc"], {"form": True, "visible": []})
+        self.assertEqual(g["kept"], "half@typ")  # a form already there is left as typed
 
     def test_the_first_look_has_nothing_ticked_and_the_right_variant(self):
         for o in (self.eu, self.other):
