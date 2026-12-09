@@ -24,9 +24,14 @@ import ast, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.pa
 
 REPO = "firatada/claude-plus-fa"
 LATEST_URL = "https://api.github.com/repos/%s/releases/latest" % REPO
-ARCHIVE_URL = "https://github.com/%s/archive/refs/tags/v%%s.zip" % REPO  # the tag's source archive
-# where a download may go: GitHub's archive URL redirects to codeload; nothing else is followed
-HOSTS = {"github.com": "/%s/" % REPO, "codeload.github.com": "/%s/" % REPO}
+ARCHIVE_URL = "https://github.com/%s/archive/refs/tags/v%%s.zip" % REPO  # the tag's source archive (the fallback)
+# the zip tools/release.py attaches to each release: the download GitHub counts
+ASSET_URL = "https://github.com/%s/releases/download/v%%s/claude-plus-fa-v%%s.zip" % REPO
+# where a download may go: GitHub's archive URL redirects to codeload, a release file's to GitHub's asset hosts;
+# nothing else is followed
+HOSTS = {"github.com": "/%s/" % REPO, "codeload.github.com": "/%s/" % REPO,
+         "release-assets.githubusercontent.com": "/github-production-release-asset",
+         "objects.githubusercontent.com": "/github-production-release-asset"}
 AGENT = "claude-plus-fa"           # the User-Agent GitHub asks for: the app's name, nothing about the user
 CHECK_EVERY = 24 * 3600            # a check once a day...
 CHECK_MIN = 3600                   # ...and never more often than once an hour, the check at start included
@@ -253,10 +258,30 @@ def archive_url(version):
     return ARCHIVE_URL % v
 
 
-def download(version, dest, progress=None, opener=None):
-    """The tag's source archive into `dest`, read in pieces (progress(bytes) after each); only from this repo on
-    GitHub. Raises Failed with what went wrong."""
-    url = archive_url(version)
+def asset_url(version):
+    v = plain(version)
+    if not v:
+        raise Failed("%r is not a version" % version)
+    return ASSET_URL % (v, v)
+
+
+def download(version, dest, progress=None, opener=None, source=None):
+    """The release into `dest`: its attached zip (counted by GitHub as a download), and when that is missing or does
+    not come, the tag's source archive; `source` "asset" or "archive" tries that one alone. Returns which one it was.
+    Only from this repo on GitHub. Raises Failed with what went wrong (the archive's, when both were tried)."""
+    if source != "archive":
+        try:
+            fetch(asset_url(version), dest, progress, opener)
+            return "asset"
+        except Failed:
+            if source == "asset":
+                raise
+    fetch(archive_url(version), dest, progress, opener)
+    return "archive"
+
+
+def fetch(url, dest, progress=None, opener=None):
+    """One download of `url` into `dest`, read in pieces (progress(bytes) after each). Raises Failed."""
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     open_ = opener or urllib.request.build_opener(OnlyGitHub()).open
     os.makedirs(os.path.dirname(dest), exist_ok=True)

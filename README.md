@@ -75,10 +75,10 @@ Needs Windows 10 or 11, with [Claude Code](https://code.claude.com) and Python 3
 Ask Claude Code:
 
 ```
-Install claude-plus-fa from github.com/firatada/claude-plus-fa.
+Install claude-plus-fa: download the file claude-plus-fa-v<version>.zip attached to the latest release at github.com/firatada/claude-plus-fa/releases/latest (not the source code), unzip it and run python install.py in the unzipped folder. If that download does not work, clone github.com/firatada/claude-plus-fa instead.
 ```
 
-Or download the ZIP from this page, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session.
+Or download `claude-plus-fa-v<version>.zip` from the latest release's Assets, extract it, and double-click `install.cmd` in the claude-plus-fa folder. Restart any open Claude Code session.
 
 To remove it, double-click `uninstall.cmd` in the claude-plus-fa folder. Your own hooks, a shipped skill you changed, `claude-plus.local.json` and your screenshots stay.
 

@@ -8371,10 +8371,22 @@ class Panel:
                 if n - last[0] >= 128 * 1024:
                     last[0] = n
                     self.upd_step("download", got=n)
-            mod.download(version, zipped, got)
+            src = mod.download(version, zipped, got)
             step = "verify"
             self.upd_step("verify")
-            tree = mod.verify(zipped, version, into)
+            try:
+                tree = mod.verify(zipped, version, into)
+            except mod.Failed as e:
+                if src != "asset":
+                    raise
+                # the release's own zip was not right: the tag's source archive is the same release
+                upd_log("the release zip of v%s was refused (%s); trying the source archive" % (version, e))
+                step = "download"
+                self.upd_step("download")
+                mod.download(version, zipped, got, source="archive")
+                step = "verify"
+                self.upd_step("verify")
+                tree = mod.verify(zipped, version, into)
             step = "wait"
             while self.dictating():
                 if self.upd_job.get("phase") != "wait":

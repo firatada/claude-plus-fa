@@ -19,7 +19,7 @@
 # Run: python -I tools/test-updates.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): its parts are taken out by ast.
 # Every path is on a claude-plus-test- temp folder, deleted at the end; nothing goes to the network.
-import ast, importlib.util, io, json, os, shutil, sys, tempfile, threading, time, unittest, urllib.error, zipfile
+import ast, importlib.util, io, json, os, re, shutil, sys, tempfile, threading, time, unittest, urllib.error, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -219,29 +219,66 @@ class Download(unittest.TestCase):
             self.assertEqual(req.get_header("User-agent"), "claude-plus-fa")
             return Resp(body, "https://codeload.github.com/firatada/claude-plus-fa/zip/refs/tags/v1.2.0")
         dest = os.path.join(self.d, "v1.2.0.zip")
-        U.download("1.2.0", dest, got.append, opener)
+        self.assertEqual(U.download("1.2.0", dest, got.append, opener, source="archive"), "archive")
         self.assertEqual(seen, [U.ARCHIVE_URL % "1.2.0"])
         with open(dest, "rb") as f:
             self.assertEqual(f.read(), body)
         self.assertEqual(got[-1], len(body))
         self.assertFalse(os.path.exists(dest + ".part"))
 
+    ASSET = "https://github.com/firatada/claude-plus-fa/releases/download/v1.2.0/claude-plus-fa-v1.2.0.zip"
+    CDN = "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?x=1"
+
+    def test_the_release_zip_is_taken_first_and_counted(self):
+        seen = []
+
+        def opener(req, timeout):
+            seen.append(req.full_url)
+            return Resp(b"zip", self.CDN)  # a local fake release: the asset redirects to GitHub's file host
+        dest = os.path.join(self.d, "v.zip")
+        self.assertEqual(U.download("1.2.0", dest, None, opener), "asset")
+        self.assertEqual(seen, [self.ASSET])
+        self.assertEqual(U.asset_url("v1.2.0"), self.ASSET)
+        self.assertTrue(U.allowed(self.ASSET) and U.allowed(self.CDN))
+        self.assertFalse(U.allowed("https://release-assets.githubusercontent.com/other/x"))
+
+    def test_no_release_zip_falls_back_to_the_source_archive(self):
+        seen = []
+
+        def opener(req, timeout):
+            seen.append(req.full_url)
+            if req.full_url == self.ASSET:  # an older release: no such file
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+            return Resp(b"src", "https://codeload.github.com/firatada/claude-plus-fa/zip/refs/tags/v1.2.0")
+        dest = os.path.join(self.d, "v.zip")
+        self.assertEqual(U.download("1.2.0", dest, None, opener), "archive")
+        self.assertEqual(seen, [self.ASSET, U.ARCHIVE_URL % "1.2.0"])
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), b"src")
+        # the asset sent somewhere else, or no connection to it: the same fallback
+        for bad in (lambda: Resp(b"x", "https://evil.com/x"), lambda: (_ for _ in ()).throw(urllib.error.URLError("no"))):
+            seen.clear()
+            self.assertEqual(U.download("1.2.0", dest, None, lambda req, timeout: (
+                bad() if req.full_url == self.ASSET else Resp(b"src", U.ARCHIVE_URL % "1.2.0"))), "archive")
+        with self.assertRaises(U.Failed):  # asked for alone, no fallback
+            U.download("1.2.0", dest, None, opener, source="asset")
+
     def test_ended_up_elsewhere_too_large_or_offline(self):
         dest = os.path.join(self.d, "v.zip")
         with self.assertRaisesRegex(U.Failed, "somewhere else"):
-            U.download("1.2.0", dest, None, lambda req, timeout: Resp(b"x", "https://evil.com/x"))
+            U.download("1.2.0", dest, None, lambda req, timeout: Resp(b"x", "https://evil.com/x"), source="archive")
         old = U.ZIP_MAX
         U.ZIP_MAX = 10
         try:
             with self.assertRaisesRegex(U.Failed, "larger"):
-                U.download("1.2.0", dest, None, lambda req, timeout: Resp(b"x" * 100_000, U.ARCHIVE_URL % "1.2.0"))
+                U.download("1.2.0", dest, None, lambda req, timeout: Resp(b"x" * 100_000, U.ARCHIVE_URL % "1.2.0"), source="archive")
         finally:
             U.ZIP_MAX = old
 
         def offline(req, timeout):
             raise urllib.error.URLError("no route")
         with self.assertRaisesRegex(U.Failed, "no connection"):
-            U.download("1.2.0", dest, None, offline)
+            U.download("1.2.0", dest, None, offline, source="archive")
         self.assertEqual(os.listdir(self.d), [])  # nothing half-written is left
 
 
@@ -724,6 +761,27 @@ class PanelSide(unittest.TestCase):
         self.assertEqual(self.p.upd_failed["error"], "the download is not a zip file")
         self.assertFalse(self.p.updating)
 
+    def test_a_wrong_release_zip_falls_back_to_the_source_archive(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, b in release_files("1.1.0").items():
+                z.writestr("claude-plus-fa-1.1.0/" + n, b)
+        mod, asked = self.fake_mod(b"<html>not a zip</html>"), []
+        first = mod.download
+
+        def download(version, dest, progress, opener=None, source=None):
+            asked.append(source)
+            if source == "archive":
+                with open(dest, "wb") as f:
+                    f.write(buf.getvalue())
+                return "archive"
+            first(version, dest, progress)
+            return "asset"
+        mod.download = download
+        launched = self.run_update(mod)
+        self.assertEqual(asked, [None, "archive"])
+        self.assertEqual([l[0] for l in launched], ["no_takes", "launch", "follow"])
+
     def test_update_waits_for_a_take_then_saves_and_hands_over(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
@@ -822,6 +880,28 @@ class Release(unittest.TestCase):
         self.assertEqual(R.notes(["Fix the strip", "Release v1.0.1", ""], "1.0.2", False),
                          "Changes since the last release:\n\n- Fix the strip\n")
         self.assertEqual(R.notes([], "1.0.1", True), "First release with in-app updates.\n")
+
+    def test_the_release_zip_holds_the_install_and_nothing_else(self):
+        R = load("release_tool", os.path.join(HERE, "release.py"))
+        self.assertEqual(R.manifest_sources('X = 1\nMANIFEST = (("a.py", ".claude/a.py", "early"), ("d", ".claude/d", "panel"))'),
+                         ["a.py", "d"])
+        d = tmpdir()
+        try:
+            out = R.build_zip("v1.5.0", os.path.join(d, "r.zip"))  # the real tag, cut from its committed files
+            with zipfile.ZipFile(out) as z:
+                names = z.namelist()
+            top = "claude-plus-fa-v1.5.0/"
+            self.assertTrue(all(n.startswith(top) for n in names))
+            for want in U.EXPECTED + ("uninstall.cmd", "README.md", "LICENSE"):
+                self.assertIn(top + want, names)
+            for n in names:
+                self.assertFalse(re.search(r"(^|/)(\.git|\.env|log\.txt|handoff\.md|trials\.md|memory\.md|tests?|tools|archive|docs)(/|$)", n), n)
+            tree = U.verify(out, "1.5.0", os.path.join(d, "x"))  # and the updater accepts it as a release
+            self.assertTrue(os.path.isfile(os.path.join(tree, "install.py")))
+            for _, src, _ in [(0, m[0], 0) for m in U.MANIFEST]:
+                self.assertTrue(os.path.exists(os.path.join(tree, src)), src)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 # ----- the reply page in headless Edge -----

@@ -18,7 +18,7 @@ This file is an index: before changing or answering anything about a topic that 
 - `.git/info/private-names.txt` holds the private names (client projects, private paths and addresses, one extended regex per line); it lives in `.git/info/` because a tracked file would publish them. A hit is removed from history with `git filter-repo --refs main --replace-text`, never only by a new commit.
 - `.gitignore`: `.env`, `__pycache__/`, `handoff.md`. `archive/` is excluded locally in `.git/info/exclude`.
 - The claude-plus-fa card on firatada.com is live.
-- Releases: `VERSION` and a GitHub release tagged `v<version>`, made with `tools/release.py`; Field Agents offers each to every install: [`memory/updates.md`](./memory/updates.md).
+- Releases: `VERSION` and a GitHub release tagged `v<version>` with the attached `claude-plus-fa-v<version>.zip` (the counted download), made with `tools/release.py`; Field Agents offers each to every install: [`memory/updates.md`](./memory/updates.md).
 - `docs/img/*.png`: the README's pictures, at 2x from the real pages fed made-up sessions, never real session names.
 
 ## Install, uninstall, run

@@ -6,7 +6,12 @@
 # two commands that do, which the maintainer's assistant runs after its own privacy scan of what is about to go out.
 # A release is a GitHub release with that tag; Field Agents offers it to everyone (agent-panel-update.py). A push alone
 # is not an update.
-import os, re, subprocess, sys
+#
+# Every release also carries one zip, claude-plus-fa-v<x>.zip: what the install needs (every source MANIFEST lists,
+# the installers, VERSION, README, LICENSE), cut from the tag's committed files, so nothing untracked or private can
+# be in it. GitHub counts the downloads of that file; a fresh install and Field Agents' update take it
+# (agent-panel-update.py download()). `python tools/release.py zip v<x>` cuts it for a tag that exists.
+import ast, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = os.path.join(ROOT, "VERSION")
@@ -43,9 +48,38 @@ def notes(subjects, version, first):
     return "%s\n\n%s\n" % (head, "\n".join("- " + s for s in lines)) if lines else head + "\n"
 
 
+ALWAYS = ("install.py", "install.cmd", "uninstall.py", "uninstall.cmd", "VERSION", "README.md", "LICENSE")
+
+
+def manifest_sources(text):
+    """The repo-side names of MANIFEST in agent-panel-update.py's text, read as data (never run)."""
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "MANIFEST" for t in node.targets):
+            return [row[0] for row in ast.literal_eval(node.value)]
+    raise ValueError("MANIFEST not found")
+
+
+def zip_name(version):
+    return "claude-plus-fa-v%s.zip" % version
+
+
+def build_zip(tag, out=None):
+    """claude-plus-fa-v<x>.zip for `tag` (what the install needs, from the committed files, in one top folder
+    claude-plus-fa-v<x>/) into `out` (default .git/); returns its path."""
+    version = tag.lstrip("v")
+    sources = manifest_sources(git("show", "%s:agent-panel-update.py" % tag))
+    paths = list(dict.fromkeys(list(ALWAYS) + sources))
+    path = out or os.path.join(ROOT, ".git", zip_name(version))
+    git("archive", "--format=zip", "--prefix=claude-plus-fa-v%s/" % version, "-o", path, tag, "--", *paths)
+    return path
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "zip":
+        print(build_zip(argv[2]))
+        return
     if len(argv) != 2 or argv[1] not in ("patch", "minor", "major"):
-        sys.exit("usage: python tools/release.py patch|minor|major")
+        sys.exit("usage: python tools/release.py patch|minor|major | zip v<x>")
     if git("status", "--porcelain", "--untracked-files=no"):
         sys.exit("The working tree has uncommitted changes; commit or stash them first.")
     if git("rev-parse", "--abbrev-ref", "HEAD") != "main":
@@ -71,11 +105,12 @@ def main(argv):
     path = os.path.join(ROOT, ".git", "release-notes-%s.md" % tag)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    print("Committed and tagged %s (was v%s). Notes: %s\n" % (tag, old, path))
+    zipped = build_zip(tag)
+    print("Committed and tagged %s (was v%s). Notes: %s\nZip: %s\n" % (tag, old, path, zipped))
     print(text)
     print("To publish, after the privacy scan of what goes out:")
     print("  git push origin main %s" % tag)
-    print('  gh release create %s --title %s --notes-file "%s"' % (tag, tag, path))
+    print('  gh release create %s --title %s --notes-file "%s" "%s"' % (tag, tag, path, zipped))
 
 
 if __name__ == "__main__":
