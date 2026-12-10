@@ -1629,3 +1629,13 @@ The maintainer: the shown tab must stay where they put it; it jumped when a sess
 Dropped: filtering more message kinds out of "last typed in" (a new kind would move the tab again). Kept: the tab is sticky, and a typed prompt counts only in the terminal in front.
 
 `test-reply.py` `Tabs.test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab` fails on 9f1151c too; not touched.
+
+## 2026-12-10: the panel flickering on a card press, again
+
+The maintainer: pressing a session's card makes the panel vanish for a moment and come back. Measured with `tools/card-flick-trial.py` (hidden instance, a made-up browser under the band, terminals that rise 0, 30 or 120 ms after being asked to the front, z-order read every 1 ms for 600 ms). The same on `b054ff3`'s parent, `b054ff3`, `b876a29` and `ecb4e71`'s parent, so `ecb4e71` did not bring it back:
+- First press (terminal behind, minimised, another tab of a shared one): `lift()` from the foreground hook, 4 to 12 ms after the press, put the panel under a terminal that had not risen, so behind the browser: 34 / 124 ms hidden (30 / 120 ms rise), 105 / 307 ms in the shared terminal. Nothing at 0 ms, nor with the terminal already in front.
+- Second press (puts the terminal away): Windows raised the next window over the panel until `stay_on_screen()` surfaced it: 9 / 83 / 183 ms.
+
+Kept: `rising()` holds the panel until the terminal is up (0.6 s at most); `put_down()` keeps it topmost over the minimise. After: 0 ms in all fifteen cases. Not measured on a real Windows Terminal: the rise delay is simulated.
+
+`test-new-session.py` stops with "click() not found once" on `ecb4e71` too; not touched.

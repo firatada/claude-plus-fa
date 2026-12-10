@@ -1351,6 +1351,8 @@ FRESH_RENAME_WAIT = 20  # seconds Rename on a session the "+" menu just started 
 FRESH_FAILED_KEEP = 30  # seconds a failed new session's card stays at most (the page takes it out after reading time)
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
+RISE_WAIT = 0.6       # seconds a terminal asked to the front has to rise before the panel goes under it (rising())
+RAISE_SETTLE = 0.3    # seconds the next window is given to raise itself after a card put its terminal away (let_down)
 TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
 HOVER_WAIT = 0.3      # seconds the pointer rests on a covered panel before it comes up, and is away from it before
                       # the panel goes back under the window that covered it (hover_turn)
@@ -7430,13 +7432,68 @@ class Panel:
         front covers the panel as before (it is not topmost). Never behind a topmost window: that would make the
         panel topmost too (focus_session sets the window topmost for a moment). Never while the pointer holds the
         band up (hover_holds()), whoever calls it (a scan finding the window, its foreground event coming again):
-        the band goes back only once the pointer has left it (hover_back())."""
+        the band goes back only once the pointer has left it (hover_back()). Nor while the window has yet to rise over
+        what covers it (rising()): the panel would vanish behind that for a moment."""
         if not self.visible or self.dragging or not hwnd or user32.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST
             return
-        if self.hover_holds() or (self.beneath(hwnd) and not self.own_over(hwnd)):  # already right under it, all of it
+        if self.hover_holds() or self.rising(hwnd):
+            return
+        if self.beneath(hwnd) and not self.own_over(hwnd):  # already right under it, all of it
             return
         flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         user32.SetWindowPos(self.hwnd, hwnd, 0, 0, 0, 0, flags)  # hWndInsertAfter: right below that window
+
+    def rising(self, hwnd):
+        """The terminal is the one to go under, but it has not risen yet: its foreground event is out before its own
+        thread has moved it, so the band is still above it, with another program's window between them. Put under the
+        terminal now, the panel would go behind that window and come back once the terminal had risen: it flickered on
+        a card press (measured 2026-12-10, tools/card-flick-trial.py). So it stays where it is, and click(),
+        stay_over() and keep_under() ask again; a terminal that has not risen in RISE_WAIT gets the panel under it
+        all the same."""
+        if not self.between(hwnd):
+            self.rise = None
+            return False
+        now, r = time.time(), getattr(self, "rise", None)
+        if not r or r[0] != hwnd or now - r[1] > 2 * RISE_WAIT:  # a new wait, not one left from an earlier time
+            r = self.rise = (hwnd, now)
+        return now - r[1] < RISE_WAIT
+
+    def between(self, hwnd):
+        """The panel is above this window, and another program's ordinary window between the two shows where one of the
+        band's windows does: going under this window would put that one over the band."""
+        band = [r for r in (window_rect(w) for w in self.band() if user32.IsWindowVisible(w)) if r]
+        found, h = False, user32.GetWindow(self.hwnd, 2)  # GW_HWNDNEXT
+        while h:
+            if h == hwnd:
+                return found
+            if (not found and not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
+                    and not user32.GetWindowLongW(h, -20) & 0x8):
+                b = window_box(h)
+                found = bool(b) and any(b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3] for r in band)
+            h = user32.GetWindow(h, 2)
+        return False
+
+    def put_down(self, hwnd):
+        """The card's second press: its terminal is minimised and the panel stays on screen all along. Windows raises
+        the next window over every ordinary one, the panel too, which stay_on_screen() only mends afterwards: the
+        panel vanished and came back. So it is topmost while the terminal goes, until the next window is up
+        (let_down())."""
+        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
+        user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+        threading.Thread(target=self.let_down, args=(hwnd,), daemon=True).start()
+
+    def let_down(self, hwnd):
+        """The panel an ordinary window again once the window that follows a put-away terminal has risen: over it, or
+        right under it when it is a terminal (a terminal in front is never covered by the band)."""
+        end = time.time() + MIN_FRONT_WAIT
+        while user32.GetForegroundWindow() in (hwnd, None, 0) and time.time() < end:
+            time.sleep(0.01)
+        time.sleep(RAISE_SETTLE)
+        fg = user32.GetForegroundWindow()
+        under = fg and fg != hwnd and not own(fg) and (fg in set(self.wins.values()) or terminal_window(fg))
+        # under a window that is not topmost, or HWND_NOTOPMOST: either ends the panel's being topmost
+        user32.SetWindowPos(self.hwnd, fg if under else -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
     def stay_over(self, hwnd):
         """The foreground event can arrive before the terminal has raised itself (its own thread does that, a moment
@@ -10745,7 +10802,7 @@ class Panel:
             hwnd = self.window_for(s)
             if toggle and put_away(self.raised, sid, hwnd, lambda: self.shown_in_front(s, hwnd)):
                 self.raised = None
-                user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                self.put_down(hwnd)
                 return None
             if not focus_session(s, self.other_names(s)):
                 return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))

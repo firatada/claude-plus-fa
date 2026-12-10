@@ -283,6 +283,7 @@ class CardAfterTray(unittest.TestCase):
         p.window_for = lambda s: s["pid"]
         p.other_names = lambda s: set()
         p.lift = p.stay_over = lambda h: None
+        p.put_down = lambda h: self.u.ShowWindow(h, 6)  # keeping the panel on screen: tools/test-card-click.py
         for m in ("click", "shown_in_front", "shared", "follow_front"):
             setattr(p, m, types.MethodType(c[m], p))
         p.follow_front()  # the hook is refused (0): it returns without a message loop

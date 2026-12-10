@@ -99,17 +99,27 @@ class Host:
     def __init__(self, z=(TERM, REPLY, STRIP, PANEL, OTHER), fg=PANEL):
         self.u = User32(z, fg)
         ns = take({"focus_session", "bring_front", "put_away"},
-                  {"click", "lift", "beneath", "own_over", "hover_holds", "quiet"})
+                  {"click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising", "between", "put_down",
+                   "let_down"})
+        self.clock, self.later = [100.0], []
+        ns.update(RISE_WAIT=0.6, RAISE_SETTLE=0.3, MIN_FRONT_WAIT=0.5, cloaked=lambda h: False,
+                  window_rect=lambda h: (0, 0, 10, 10), window_box=lambda h: (0, 0, 10, 10),
+                  terminal_window=lambda h: False,
+                  time=type("T", (), {"time": lambda s: self.clock[0], "sleep": lambda s, n: None})(),
+                  threading=type("Th", (), {"Thread": lambda s, target, args, daemon: type(
+                      "R", (), {"start": lambda r: self.later.append((target, args))})()})())
         ns.update(user32=self.u, window_of=lambda pid: TERM, window_title=lambda h: "✳ invoice",
                   shown_name=lambda t: t[2:], folder_exists=lambda s: True, own=lambda h: h in BAND,
                   press=lambda *k: self.u.rec("press", k), err=lambda t: {"t": t, "err": True},
                   ok=lambda t: {"t": t, "err": False})
         self.ns = ns
-        P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet")})
+        P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising",
+                                              "between", "put_down", "let_down")})
         p = self.p = P()
         p.hwnd, p.visible, p.dragging, p.hover, p.used, p.raised, p.returns, p.wins = PANEL, True, False, None, 0, None, {}, {}
         s = {"id": "a", "pid": 7, "status": "idle", "name": "invoice"}
         p.find = lambda sid: s if sid == "a" else None
+        p.band = lambda: BAND
         p.unpin = lambda sid: None
         p.window_for = lambda s: TERM
         p.other_names = lambda s: []
@@ -133,8 +143,11 @@ class CardClick(unittest.TestCase):
         h.ns["bring_front"] = lambda hwnd: True  # the terminal stayed under the band (a raise Windows refused)
         h.u.z = [REPLY, STRIP, PANEL, OTHER, TERM]
         h.p.click("a")
-        self.assertEqual([c for c in h.u.calls if c[0] == "SetWindowPos" and c[1] in BAND],
-                         [("SetWindowPos", PANEL, TERM, 0x13)])  # right under it, SWP_NOACTIVATE
+        moves = lambda: [c for c in h.u.calls if c[0] == "SetWindowPos" and c[1] in BAND]
+        self.assertEqual(moves(), [])  # not yet: it would put the other window over the panel
+        h.clock[0] += 0.7              # it never rose
+        h.p.lift(TERM)
+        self.assertEqual(moves(), [("SetWindowPos", PANEL, TERM, 0x13)])  # right under it, SWP_NOACTIVATE
         self.assertEqual(self.band_calls(h.u), [])
 
     def test_already_in_order_moves_nothing_of_the_band(self):
@@ -149,7 +162,21 @@ class CardClick(unittest.TestCase):
         before = len(h.u.calls)
         h.p.click("a")  # the second click of the card's own toggle: its terminal is minimised, as before
         again = h.u.calls[before:]
-        self.assertEqual(again, [("ShowWindow", TERM, 6)])
+        # the panel is topmost while the terminal goes, so the next window cannot come over it
+        self.assertEqual(again, [("SetWindowPos", PANEL, -1, 0x13), ("ShowWindow", TERM, 6)])
+        h.u.fg = OTHER
+        target, args = h.later.pop()
+        target(*args)
+        self.assertEqual(h.u.calls[-1], ("SetWindowPos", PANEL, -2, 0x13))  # then an ordinary window again
+
+    def test_a_terminal_not_risen_yet_does_not_take_the_panel_behind_another_window(self):
+        h = Host(z=(REPLY, STRIP, PANEL, OTHER, TERM), fg=TERM)  # its foreground event is out, it has not moved
+        h.p.lift(TERM)
+        self.assertEqual(h.u.z, [REPLY, STRIP, PANEL, OTHER, TERM])
+        h.u.top(TERM)  # it has risen
+        h.p.lift(TERM)
+        self.assertEqual(h.u.z[0], TERM)
+        self.assertLess(h.u.z.index(PANEL), h.u.z.index(OTHER))
 
     def test_quiet_takes_no_activation_and_gives_it_back(self):
         h = Host()

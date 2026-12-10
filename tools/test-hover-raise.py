@@ -26,8 +26,9 @@ def take(names, ns, methods=()):
 
 
 METHODS = ("hover_turn", "band", "hover_holds", "hover_raise", "hover_back", "above_panel", "covered", "surface",
-           "keep_under", "covers", "lift", "beneath", "own_over", "stay_over", "find_windows")
-ns = take({"HOVER_WAIT", "HOVER_EVERY", "LIFT_AGAIN"}, {"ctypes": ctypes}, METHODS)
+           "keep_under", "covers", "lift", "beneath", "own_over", "stay_over", "find_windows",
+           "rising", "between")
+ns = take({"HOVER_WAIT", "HOVER_EVERY", "LIFT_AGAIN", "RISE_WAIT"}, {"ctypes": ctypes}, METHODS)
 WAIT = ns["HOVER_WAIT"]
 
 TERM, BROWSER, BACK, TOPAPP, RCOVER, SCOVER, PANEL, STRIP, REPLY, COL = 10, 11, 12, 13, 14, 15, 40, 41, 42, 43
@@ -109,7 +110,7 @@ def panel(u, regions=None, **kw):
         return None
     ns.update(user32=u, own=lambda h: h in OWN, cloaked=lambda h: False, window_at=window_at,
               window_rect=lambda h: RECTS.get(h), window_box=lambda h: RECTS.get(h),
-              region_box=lambda h: (regions or {}).get(h), time=types.SimpleNamespace(sleep=lambda s: None))
+              region_box=lambda h: (regions or {}).get(h), time=types.SimpleNamespace(sleep=lambda s: None, time=__import__("time").time))
     return p
 
 

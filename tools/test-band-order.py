@@ -30,7 +30,8 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("keep_under", "covers", "lift", "beneath", "own_over", "surface", "place_reply", "hover_holds")
+METHODS = ("keep_under", "covers", "lift", "beneath", "own_over", "surface", "place_reply", "hover_holds", "rising",
+           "between")
 ns = take({"REPLY_BELOW", "bring_front", "put"}, {"math": __import__("math"), "ctypes": ctypes,
                                                  "wt": __import__("ctypes.wintypes").wintypes}, METHODS)
 
@@ -74,7 +75,9 @@ def panel(u, **kw):
     p.__dict__.update(kw)
     for m in METHODS:
         setattr(p, m, types.MethodType(ns[m], p))
-    ns.update(user32=u, own=lambda h: h in OWN)
+    p.band = lambda: {PANEL, STRIP, REPLY}
+    ns.update(user32=u, own=lambda h: h in OWN, cloaked=lambda h: False, window_rect=lambda h: (0, 0, 10, 10),
+              window_box=lambda h: (0, 0, 10, 10), time=__import__("time"), RISE_WAIT=0.6)
     return p
 
 
