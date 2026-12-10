@@ -4,7 +4,7 @@ compatibility_date = "2025-09-01"
 workers_dev = true
 
 [vars]
-MAIL_FROM = "no-reply@mindcopy.me"
+MAIL_FROM = "no-reply@firatada.com"
 
 [[d1_databases]]
 binding = "DB"
@@ -12,7 +12,8 @@ database_name = "claude-plus-api"
 database_id = "6416311f-ea52-4485-b0b3-6c9a2b63f0bd"
 migrations_dir = "migrations"
 
-# Daily clean-up (expired tokens, unverified accounts, idle pings, old marketing records).
+# Daily run: clean-up (accounts unverified for 7 days, expired links, idle pings, old marketing records), then the
+# mails the daily cap held back.
 [triggers]
 crons = ["17 3 * * *"]
 
@@ -25,4 +26,10 @@ simple = { limit = 5, period = 60 }
 [[ratelimits]]
 name = "RL_PING"
 namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+# The app waiting for its e-mail asks /status every 4 s (15 a minute).
+[[ratelimits]]
+name = "RL_STATUS"
+namespace_id = "1003"
 simple = { limit = 30, period = 60 }

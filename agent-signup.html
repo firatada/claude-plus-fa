@@ -4,7 +4,10 @@
      <body> carries "signup" the cards, the search, the foot and the header's count and window buttons are not shown;
      the header (its drag and the hide button) stays. Over the heading stands the panel's own hero (its sprite(), the
      idle strip), HERO px, smaller only where the form would not fit otherwise. The class is on <body> before the first draw when no account is
-     kept, so the cards never flash first. None of the form's words are here: every string comes from
+     kept, so the cards never flash first. Once signed up the form's place says "Check your e-mail" (#su-wait) until
+     the e-mail's button was pressed: Resend E-mail, Change E-mail (the sentence becomes the field again) and one quiet
+     waiting line with the form's spinner (waiting.md: one fixed line, role=status; no changing lines, since what is
+     waited for is the person, not the app); no spinner where nothing is on its way (expired, not sent). None of the form's words are here: every string comes from
      agent-panel-signup-texts.json through window.SIGNUP. It is a gate: no Skip and no Close; it leaves only on a
      sign-up, or when the panel renews the attestation (close()). Rules followed (mindmap/design.md and its children):
      login.md (a centred heading and nothing else centred, the button spins from the press until the form is gone, a
@@ -128,6 +131,27 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   border-radius: 50%; animation: su-spin 1s linear infinite; }
 #su-err { margin-top: 8px; font-size: 11px; color: var(--red); animation: su-drop .16s var(--ease); }
 #su-err:empty { display: none; }
+/* "Check your e-mail", in the form's place */
+#su-form[hidden], #su-wait[hidden], #su-wait [hidden] { display: none !important; }
+#su-wait { margin-top: 14px; }
+#su-sent { text-wrap: pretty; }
+#su-sent b { font-weight: 600; overflow-wrap: anywhere; }
+#su-state { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); }
+#su-shown, #su-change-form { animation: su-drop .16s var(--ease); }
+#signup .su-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; margin-top: 8px;
+  border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--blue);
+  font: inherit; font-weight: 600; transition: transform .16s ease-out, filter .16s, background-color .16s;
+}
+#signup .su-btn:hover { background: var(--hover-bg); }
+#signup .su-btn:active { transform: scale(.97); }
+#signup .su-btn.main { background: var(--blue); border-color: var(--blue); color: var(--on-accent); }
+#signup .su-btn.main:hover { filter: brightness(1.08); }
+#signup .su-btn.busy { cursor: default; transform: none; }
+#signup #su-resend { margin-top: 16px; }
+#signup .su-say { margin-top: 4px; font-size: 11px; color: var(--red); text-wrap: pretty; animation: su-drop .16s var(--ease); }
+#signup .su-say.fine { color: var(--muted); }
+#signup .su-say:empty { display: none; }
 #signup .su-shake { animation: su-shake .4s; }
 @keyframes su-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
 @keyframes su-spin { to { transform: rotate(360deg); } }
@@ -137,7 +161,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   #signup .su-shake { animation: su-flash .4s !important; }
   #signup .su-spin { animation: su-spin 3s linear infinite !important; }
-  #su-go:active { transform: none; }
+  #su-go:active, #signup .su-btn:active { transform: none; }
 }
 </style>
 <section id="signup" aria-labelledby="su-heading">
@@ -182,6 +206,30 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     <button id="su-go" type="submit" aria-disabled="true"></button>
     <div id="su-err" role="alert"></div>
   </form>
+  <div id="su-wait" hidden>
+    <div id="su-shown">
+      <p id="su-sent"></p>
+      <p id="su-state" role="status"><span class="su-spin" aria-hidden="true"></span><span id="su-state-t"></span></p>
+      <button class="su-btn" id="su-resend" type="button" data-tip></button>
+      <div class="su-say" id="su-resend-w" role="alert"></div>
+      <button class="su-btn" id="su-change" type="button" data-tip></button>
+    </div>
+    <form id="su-change-form" novalidate hidden>
+      <label class="su-fl" id="su-other-l" for="su-other"></label>
+      <div class="su-field" id="su-other-f">
+        <input id="su-other" type="text" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off"
+          spellcheck="false" aria-describedby="su-other-w">
+        <button class="su-clr" id="su-other-x" type="button" tabindex="-1" hidden>
+          <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor"
+            stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="su-why" id="su-other-w" role="alert" hidden></div>
+      <button class="su-btn main" id="su-send" type="submit" data-tip></button>
+      <div class="su-say" id="su-send-w" role="alert"></div>
+      <button class="su-btn" id="su-cancel" type="button" data-tip></button>
+    </form>
+  </div>
 </div>
 </section>
 <script>
@@ -192,6 +240,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   const EMAIL = /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;  // the server's own check
   const BOXES = ["marketing", "counter", "terms"];
   let W = null, tried = false, busy = false, left = false;
+  let waiting = null, asking = false;  // the "Check your e-mail" screen's {email, state}; a press of its own under way
   const api = () => window.pywebview.api;
 
   // a sentence with {link}: the words around it, the link text as a button that opens and closes the text `read`
@@ -256,7 +305,10 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   // the form as new, in the words and the region's variant given
   function fill(v) {
     W = v.words;
-    tried = busy = left = false;
+    tried = busy = left = asking = false;
+    waiting = null;
+    $("form").hidden = false;
+    $("wait").hidden = true;
     view.lang = v.lang;  // the panel around it stays English
     $("form").reset();
     $("heading").textContent = W.heading;
@@ -312,6 +364,130 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     for (const id of BOXES) $(id).closest(".su-chk").classList.toggle("on", $(id).checked);
     if (!busy) $("go").setAttribute("aria-disabled", String(!ready()));
   }
+  // ----- "Check your e-mail", in the form's place -----
+  function label(id, text, tip, spinning) {
+    const b = $(id);
+    b.textContent = "";
+    if (spinning) {
+      const s = document.createElement("span");
+      s.className = "su-spin"; s.setAttribute("aria-hidden", "true");
+      b.append(s);
+    }
+    const t = document.createElement("span");
+    t.textContent = text;
+    b.append(t);
+    b.classList.toggle("busy", !!spinning);
+    b.dataset.full = tip;
+  }
+  function said(id, text, fine) {  // the line under a button: a refusal in red, a done thing quiet
+    $(id).textContent = text || "";
+    $(id).classList.toggle("fine", !!fine);
+  }
+  const reason = r => (W.errors[r && r.err] || W.errors.server).replace("{n}", r && r.n);
+  // w: {email, state}; the heading and the sentence say what really happened to the e-mail
+  function paint(w) {
+    waiting = w;
+    const key = w.state === "waiting" ? "wait" : "wait_" + w.state;
+    $("heading").textContent = W[key + "_heading"];
+    const [a, b] = W[key + "_text"].split("{email}");
+    const who = document.createElement("b");
+    who.textContent = w.email;
+    $("sent").textContent = "";
+    $("sent").append(a, who, b || "");
+    $("state").hidden = !(w.state === "waiting" || w.state === "queued");
+    $("state-t").textContent = W.wait_waiting;
+    $("resend").classList.toggle("main", $("state").hidden);  // nothing is on its way: Resend is the thing to do
+  }
+  // the form leaves and the screen takes its place; again while it is up: only what changed is redrawn
+  function waitScreen(w) {
+    if ($("wait").hidden) {
+      $("form").hidden = true;
+      $("done").hidden = true;
+      $("wait").hidden = false;
+      $("shown").hidden = false;
+      $("change-form").hidden = true;
+      label("resend", W.resend, W.resend_tip);
+      label("change", W.change, W.change_tip);
+      label("cancel", W.cancel, W.cancel_tip);
+      label("send", W.change_send, W.change_send_tip);
+      $("other-l").textContent = W.email_label;
+      $("other").placeholder = W.email_placeholder;
+      $("other-x").setAttribute("aria-label", W.clear || "Clear");
+      said("resend-w", "");
+      paint(w);
+      view.querySelector(".su-in").style.marginTop = "";
+      view.scrollTop = 0;
+      hero();
+    } else if (!waiting || w.state !== waiting.state || w.email !== waiting.email) {
+      said("resend-w", "");
+      paint(w);
+    }
+  }
+  function edit(on) {
+    $("change-form").hidden = !on;
+    $("shown").hidden = on;
+    $("heading").textContent = on ? W.change : W[(waiting.state === "waiting" ? "wait" : "wait_" + waiting.state) + "_heading"];
+    if (on) {
+      $("other").value = waiting.email;
+      otherWhy("");
+      said("send-w", "");
+      said("resend-w", "");
+      $("other").focus({preventScroll: true});
+      $("other").select();
+    } else $("change").focus({preventScroll: true});
+  }
+  function otherWhy(key) {
+    why("other-w", key ? W.errors[key] : "");
+    $("other-f").classList.toggle("bad", !!key);
+    $("other").setAttribute("aria-invalid", String(!!key));
+    $("other-x").hidden = !$("other").value;
+  }
+  // an answer to Resend or Send Link that left the screen: verified meanwhile, or the sign-up gone
+  function moved(r) {
+    if (r && r.err === "gone" && r.view) { gone(r.view); return true; }
+    if (r && r.ok && !r.wait) { close(); return true; }
+    return false;
+  }
+  $("resend").onclick = async () => {
+    if (asking) return;
+    asking = true;
+    said("resend-w", "");
+    label("resend", W.resend_busy, W.resend_tip, true);
+    let r;
+    try { r = await api().signup_resend(); } catch (x) { r = {err: "server"}; }
+    asking = false;
+    label("resend", W.resend, W.resend_tip);
+    if (moved(r)) return;
+    if (!r || !r.ok) { said("resend-w", reason(r)); $("resend-w").scrollIntoView({block: "nearest"}); return; }
+    paint(r.wait);
+    if (r.wait.state === "waiting") said("resend-w", W.resent, true);
+  };
+  $("change").onclick = () => { if (!asking) edit(true); };
+  $("cancel").onclick = () => { if (!asking) edit(false); };
+  $("other").addEventListener("input", () => { otherWhy(""); said("send-w", ""); });
+  $("other-x").addEventListener("mousedown", e => e.preventDefault());
+  $("other-x").onclick = () => { $("other").value = ""; $("other").focus(); otherWhy(""); };
+  $("change-form").addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!asking) edit(false); }
+  });
+  $("change-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    if (asking) return;
+    const v = $("other").value.trim(), bad = !v ? "no_email" : EMAIL.test(v) && v.length <= 254 ? "" : "bad_email";
+    if (bad) { otherWhy(bad); shake([$("other-f")]); $("other").focus(); return; }
+    asking = true;
+    said("send-w", "");
+    label("send", W.resend_busy, W.change_send_tip, true);
+    let r;
+    try { r = await api().signup_change(v); } catch (x) { r = {err: "server"}; }
+    asking = false;
+    label("send", W.change_send, W.change_send_tip);
+    if (moved(r)) return;
+    if (!r || !r.ok) { said("send-w", reason(r)); $("send-w").scrollIntoView({block: "nearest"}); return; }
+    paint(r.wait);
+    edit(false);
+    if (!r.same && r.wait.state === "waiting") said("resend-w", W.resent, true);
+  });
   function shake(els) {
     for (const e of els) { e.classList.remove("su-shake"); void e.offsetWidth; e.classList.add("su-shake"); }
   }
@@ -344,7 +520,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     let r;
     try { r = await api().signup_submit($("email").value.trim(), $("terms").checked, $("marketing").checked, $("counter").checked); }
     catch (x) { r = {err: "server"}; }
-    if (r && r.ok) { close(); return; }  // the spinner turns until the form is gone
+    if (r && r.ok) { if (r.wait) waitScreen(r.wait); else close(); return; }  // the spinner turns until the form is gone
     busy = false;  // the form stays as typed, with the reason at the button
     button(W.button);
     const k = r && r.err;
@@ -356,7 +532,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   // never under HERO_MIN. sprite() and IDLE are the panel's own script's, further down the page.
   const HERO = 112, HERO_MIN = 32;
   function hero() {
-    if (!document.body.classList.contains("signup") || typeof sprite !== "function") return;
+    if (!W || !document.body.classList.contains("signup") || typeof sprite !== "function") return;
     const h = $("hero"), cs = getComputedStyle(view);
     h.hidden = false;
     h.style.width = h.style.height = "0px";
@@ -389,11 +565,27 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("done").hidden = !deleted;
     view.classList.toggle("su-new", !!(deleted || later));  // there at the start: no motion
     document.body.classList.add("signup");
+    if (v.wait) waitScreen(v.wait);
     hero();
     view.scrollTop = 0;
-    $("email").focus({preventScroll: true});
+    if (!v.wait) $("email").focus({preventScroll: true});
   }
-  window.signupView = {show, close};
+  // the panel's own ask found a change in the wait (the link expired, the queued mail went out). An address being
+  // typed stays as it is.
+  function update(v) {
+    if (!document.body.classList.contains("signup") || !v.wait || $("wait").hidden || !$("change-form").hidden || asking) return;
+    waitScreen(v.wait);
+  }
+  // the server removed the unverified sign-up: the form again, saying so
+  function gone(v) {
+    fill(v);
+    $("done").textContent = W.gone;
+    $("done").hidden = false;
+    view.classList.add("su-new");
+    hero();
+    view.scrollTop = 0;
+  }
+  window.signupView = {show, close, update, gone};
   if (window.SIGNUP) {
     fill(window.SIGNUP.view);
     if (window.SIGNUP.due) show(window.SIGNUP.view);

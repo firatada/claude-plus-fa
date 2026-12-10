@@ -28,6 +28,11 @@
 #     and a press then marks the fields and calls nothing, a wrong e-mail is marked with its reason, an optional box
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
 #   - the texts: English and Turkish hold the same keys, and the page carries none of the words;
+#   - VERIFICATION BEFORE USE: a sign-up is kept as pending with no attestation and the gate stays shut; /status
+#     verified brings the attestation and opens it; polling every 4 s, every 15 s after 2 minutes, none once the link
+#     expired; queued, disabled, failed and expired states; Resend and Change E-mail, their refusals and the limit's
+#     wait; a sign-up the server removed brings the form back; all of it kept across a restart; in the page the
+#     "Check your e-mail" screen in each state, and Esc never skips it;
 #   - THE GATE: only a server-signed, unexpired attestation for this account's token opens it (a hand-written account,
 #     an edited payload, another key, another token and an expired one do not); offline it holds until it expires;
 #     renewal, the form's own retry for an expired account, Delete My Data; the panel's check_gate() and the Reply
@@ -105,17 +110,22 @@ class Stub(http.server.BaseHTTPRequestHandler):
         Stub.calls.append((self.path, dict(self.headers), body))
         status = Stub.mode.get("status", 200)
         if self.path == "/signup":
-            out = {"account_token": TOKEN, "mail": Stub.mode.get("mail", "disabled"),
-                   "attestation": Stub.mode.get("attestation", attest())}
+            out = {"account_token": TOKEN, "pending": True, "mail": Stub.mode.get("mail", "sent")}
         elif self.path == "/attest":
             status = Stub.mode.get("attest_status", status)
             out = {"attestation": attest()}
+        elif self.path == "/status":
+            status = Stub.mode.get("status_status", status)
+            out = Stub.mode.get("state", {"verified": False, "queued": False, "expired": False})
+        elif self.path in ("/resend", "/change-email"):
+            status = Stub.mode.get("link_status", status)
+            out = {"ok": True, "mail": Stub.mode.get("mail", "sent")}
         else:
             out = {"ok": True}
         if status != 200:
-            out = {"error": "x"}
+            out = Stub.mode.get("error", {"error": "x"})
         if Stub.mode.get("garbage") and self.path == "/signup":
-            out = {"account_token": "short", "mail": "disabled"}
+            out = {"account_token": "short", "pending": True, "mail": "disabled"}
         raw = json.dumps(out).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")
@@ -159,8 +169,8 @@ class Base(unittest.TestCase):
     def region_is(self, r):
         S.region = lambda: r
 
-    def signed_up(self, region="other", marketing=False, counter=None, mail="disabled"):
-        """An account kept on this PC, as a sign-up leaves it."""
+    def signed_up(self, region="other", marketing=False, counter=None, mail="sent"):
+        """An account kept on this PC, verified."""
         S.save_account({"email": "a@example.invalid", "token": TOKEN, "attestation": attest(), "mail": mail, "region": region,
                         "marketing": marketing, "counter": counter, "at": 1})
         self.read_id = S.install_id()
@@ -195,7 +205,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start", "check_gate", "renew_signup", "update_strip")]
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start", "check_gate", "renew_signup", "poll_signup", "update_strip")]
         space = {}
         exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
         return type("P", (), space)
@@ -242,6 +252,11 @@ class Switch(Base):
             self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "disabled"})
             self.assertEqual(S.set_consent("counter", True), {"err": "disabled"})
             self.assertEqual(S.delete_account(), {"err": "disabled"})
+            self.assertEqual(S.resend(), {"err": "disabled"})
+            self.assertEqual(S.change_email("b@example.invalid"), {"err": "disabled"})
+            self.assertEqual(S.check_status(), "off")
+            self.assertFalse(S.poll_due(0))
+            self.assertIsNone(S.wait_state())
             self.assertEqual(S.ping(), "off")
             self.assertEqual(S.account_rows(), [])
             self.assertFalse(S.screen_due())
@@ -260,6 +275,8 @@ class Switch(Base):
         Panel.send_ping(self.fake_self)
         self.assertEqual(ns["signup_page"](PANEL_HTML), (PANEL_HTML, False))  # no form
         self.assertEqual(api_of(ns).signup_submit("a@example.invalid", True, False, False), {"err": "disabled"})
+        self.assertEqual(api_of(ns).signup_resend(), {"err": "disabled"})
+        self.assertEqual(api_of(ns).signup_change("a@example.invalid"), {"err": "disabled"})
         self.assertEqual(ns["logged"], [])  # nothing even logged
         out = ns["set_setting"]("account_delete", True)
         self.assertTrue(out["err"])
@@ -334,7 +351,7 @@ class Signup(Base):
     def test_the_body_is_the_servers_fields_and_nothing_else(self):
         self.on(keepalive=True)
         self.region_is("eu")
-        self.assertEqual(self.go(marketing=True, counter=True), {"ok": True})
+        self.assertEqual(self.go(marketing=True, counter=True), {"ok": True, "pending": True})
         path, headers, body = Stub.calls[0]
         self.assertEqual(path, "/signup")
         self.assertEqual(headers.get("Content-Type"), "application/json")
@@ -364,11 +381,11 @@ class Signup(Base):
     def test_account_is_kept_and_never_the_marketing_box_gate(self):
         self.on()
         self.region_is("other")
-        self.assertEqual(self.go(marketing=False), {"ok": True})
+        self.assertEqual(self.go(marketing=False), {"ok": True, "pending": True})
         a = S.account()
         self.assertEqual((a["email"], a["token"], a["marketing"], a["counter"], a["region"]),
                          ("me@example.invalid", TOKEN, False, None, "other"))
-        self.assertFalse(S.screen_due())
+        self.assertTrue(S.screen_due())  # the gate stays shut while it waits
 
     def test_nothing_is_sent_for_a_missing_or_wrong_input(self):
         self.on()
@@ -394,20 +411,214 @@ class Signup(Base):
         self.assertEqual(self.go(), {"err": "offline"})
         self.assertIsNone(S.account())
 
-    def test_the_server_not_sending_mail_leaves_no_pending_line(self):
+    def test_settings_say_waiting_until_verified(self):
         self.on()
         self.go()
-        self.assertEqual(S.account()["mail"], "disabled")
         rows = {r["key"]: r for r in S.account_rows()}
-        self.assertNotIn("pending", rows["account_email"]["hint"].lower())
-        self.assertEqual(rows["account_email"]["hint"], "me@example.invalid")
+        self.assertEqual(rows["account_email"]["hint"], "me@example.invalid · Waiting for your e-mail")
+        Stub.mode["state"] = {"verified": True, "attestation": attest()}
+        self.assertEqual(S.check_status(), "verified")
+        rows = {r["key"]: r for r in S.account_rows()}
+        self.assertEqual(rows["account_email"]["hint"], "me@example.invalid · Verified")
+        self.assertEqual([r["kind"] for r in rows.values()], ["note", "switch", "switch", "button"])  # no resend button
 
-    def test_a_mail_the_server_sent_is_a_quiet_line(self):
+
+class Waiting(Base):
+    def setUp(self):
+        super().setUp()
         self.on()
-        Stub.mode["mail"] = "sent"
-        self.go()
-        rows = {r["key"]: r for r in S.account_rows()}
-        self.assertEqual(rows["account_email"]["hint"], "me@example.invalid · Verification e-mail pending")
+        self.region_is("other")
+
+    def sign(self, **mode):
+        Stub.mode.update(mode)
+        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True, "pending": True})
+        Stub.mode.clear()
+        Stub.calls.clear()
+
+    def age(self, seconds):
+        S.save_account(dict(S.account(), sent_at=int(time.time()) - seconds))
+
+    def state(self):
+        return (S.wait_state() or {}).get("state")
+
+    def test_the_gate_blocks_while_pending_and_survives_a_restart(self):
+        self.sign()
+        a = S.account()
+        self.assertEqual((a["email"], a["token"], a["pending"], a["attestation"]), ("a@example.invalid", TOKEN, True, None))
+        self.assertTrue(S.screen_due())
+        again = load("agent_panel_signup_again", os.path.join(ROOT, "agent-panel-signup.py"))  # the panel restarted
+        again.HOME, again.PUBLIC_KEY = self.tmp, S.PUBLIC_KEY
+        self.assertEqual(again.wait_state(), {"email": "a@example.invalid", "state": "waiting"})
+        self.assertTrue(again.screen_due())
+        self.assertEqual(S.ping(), "no account")  # nothing is counted before it is verified
+        self.assertFalse(S.renew_due())
+
+    def test_status_before_and_after(self):
+        self.sign()
+        self.assertEqual(S.check_status(), "waiting")
+        self.assertEqual(Stub.calls[-1][0], "/status")
+        self.assertEqual(Stub.calls[-1][2], {"account_token": TOKEN})
+        self.assertTrue(S.screen_due())
+        Stub.mode["state"] = {"verified": True, "attestation": attest()}
+        self.assertEqual(S.check_status(), "verified")
+        self.assertFalse(S.screen_due())
+        self.assertIsNone(S.wait_state())
+        self.assertFalse(S.poll_due(0))
+
+    def test_verified_without_a_good_attestation_opens_nothing(self):
+        self.sign()
+        for bad in (None, "x.y", attest(token="U" * 43), attest(sign=keypair(b"x" * 32)[1])):
+            Stub.mode["state"] = {"verified": True, "attestation": bad}
+            self.assertEqual(S.check_status(), "server")
+            self.assertTrue(S.screen_due())
+
+    def test_polling_every_4_s_then_every_15_and_never_after_the_link_expired(self):
+        self.sign()
+        now = time.time()
+        self.assertTrue(S.poll_due(0, now))
+        self.assertFalse(S.poll_due(now - 3, now))
+        self.assertTrue(S.poll_due(now - 4, now))
+        self.age(121)
+        self.assertFalse(S.poll_due(time.time() - 14, time.time()))
+        self.assertTrue(S.poll_due(time.time() - 15, time.time()))
+        self.age(24 * 3600 + 1)
+        self.assertEqual(self.state(), "expired")
+        self.assertFalse(S.poll_due(time.time() - 3600))
+        self.assertTrue(S.poll_due(0))  # once after a restart: it may have been pressed meanwhile
+
+    def test_the_states_the_server_reports(self):
+        self.sign()
+        self.assertEqual(self.state(), "waiting")
+        Stub.mode["state"] = {"verified": False, "queued": False, "expired": True}
+        S.check_status()
+        self.assertEqual(self.state(), "expired")
+        self.assertFalse(S.poll_due(time.time() - 3600))
+
+    def test_queued_then_sent_by_the_daily_run(self):
+        self.sign(mail="queued")
+        self.assertEqual(self.state(), "queued")
+        self.age(2 * 86400)  # waiting for room is not an expired link
+        self.assertEqual(self.state(), "queued")
+        self.assertTrue(S.poll_due(time.time() - 15))
+        Stub.mode["state"] = {"verified": False, "queued": False, "expired": False}
+        S.check_status()
+        self.assertEqual(self.state(), "waiting")
+        self.assertLess(time.time() - S.account()["sent_at"], 5)
+
+    def test_mail_not_switched_on_is_said_never_waited_for_in_silence(self):
+        self.sign(mail="disabled")
+        self.assertEqual(self.state(), "disabled")
+        Stub.mode["state"] = {"verified": False, "queued": False, "expired": False, "mail": "disabled"}
+        S.check_status()
+        self.assertEqual(self.state(), "disabled")
+        Stub.mode.clear()
+        self.assertEqual(S.resend(), {"ok": True})  # the key is set by now
+        self.assertEqual(self.state(), "waiting")
+
+    def test_a_mail_that_failed(self):
+        self.sign(mail="failed")
+        self.assertEqual(self.state(), "failed")
+
+    def test_resend_starts_the_wait_again(self):
+        self.sign()
+        self.age(24 * 3600 + 1)
+        self.assertEqual(S.resend(), {"ok": True})
+        self.assertEqual(Stub.calls[-1][0], "/resend")
+        self.assertEqual(self.state(), "waiting")
+
+    def test_resend_refused_says_how_long(self):
+        self.sign()
+        Stub.mode.update(link_status=429, error={"error": "resend_limit", "scope": "hour", "retry_after": 2461})
+        self.assertEqual(S.resend(), {"err": "resend_hour", "n": 42})
+        Stub.mode["error"] = {"error": "resend_limit", "scope": "day", "retry_after": 3601}
+        self.assertEqual(S.resend(), {"err": "resend_day", "n": 2})
+        Stub.mode["error"] = {"error": "rate_limited"}
+        self.assertEqual(S.resend(), {"err": "too_many"})
+        for lang in ("en", "tr"):
+            for key in ("resend_hour", "resend_day"):
+                self.assertIn("{n}", S.words(lang)["errors"][key])
+        S.SERVER = "http://127.0.0.1:1"
+        self.assertEqual(S.resend(), {"err": "offline"})
+        self.assertEqual(self.state(), "waiting")  # nothing lost
+
+    def test_change_email(self):
+        self.sign()
+        self.assertEqual(S.change_email(""), {"err": "no_email"})
+        self.assertEqual(S.change_email("abc"), {"err": "bad_email"})
+        self.assertEqual(S.change_email("A@Example.invalid"), {"ok": True, "same": True})
+        self.assertEqual(Stub.calls, [])
+        self.assertEqual(S.change_email("New@Example.invalid"), {"ok": True})
+        self.assertEqual(Stub.calls[-1][0], "/change-email")
+        self.assertEqual(Stub.calls[-1][2], {"account_token": TOKEN, "email": "New@Example.invalid"})
+        self.assertEqual(S.wait_state(), {"email": "new@example.invalid", "state": "waiting"})
+        Stub.mode.update(link_status=429, error={"error": "resend_limit", "scope": "hour", "retry_after": 60})
+        self.assertEqual(S.change_email("c@example.invalid"), {"err": "resend_hour", "n": 1})
+        self.assertEqual(S.account()["email"], "new@example.invalid")  # a refusal keeps the old one
+
+    def test_verified_meanwhile(self):
+        self.sign()
+        Stub.mode.update(link_status=409, error={"error": "already_verified"}, state={"verified": True, "attestation": attest()})
+        self.assertEqual(S.resend(), {"ok": True})
+        self.assertFalse(S.screen_due())
+
+    def test_a_signup_the_server_removed_brings_the_form_back(self):
+        self.sign()
+        Stub.mode["status_status"] = 401
+        self.assertEqual(S.check_status(), "gone")
+        self.assertIsNone(S.account())
+        self.assertTrue(S.screen_due())
+        self.assertIsNone(S.view()["wait"])
+
+    def test_a_failed_ask_changes_nothing(self):
+        self.sign()
+        for status, kind in ((500, "server"), (429, "too_many")):
+            Stub.mode["status_status"] = status
+            self.assertEqual(S.check_status(), kind)
+        S.SERVER = "http://127.0.0.1:1"
+        self.assertEqual(S.check_status(), "offline")
+        self.assertEqual(self.state(), "waiting")
+
+    def test_the_panel_polls_and_opens_the_gate_and_logs_no_address(self):
+        self.sign()
+        ns = self.panel_ns()
+        started = []
+
+        class Now:  # a thread run where it is started
+            def __init__(self, target, args=(), daemon=None):
+                self.run = lambda: target(*args)
+
+            def start(self):
+                started.append(1)
+                self.run()
+
+        ns.update({"threading": type("T", (), {"Thread": Now}), "json": json, "RENEW_EVERY": 3600})
+        P = self.methods(ns)
+        p, js, drawn = P(), [], []
+        p.gated, p.renew_tried, p.polled, p.polling, p.gate_looked = True, 0.0, 0.0, False, 5.0
+        p.wait_seen = S.wait_state()
+        p.window = type("W", (), {"evaluate_js": staticmethod(js.append)})
+        p.update_strip = lambda: drawn.append(p.gated)
+        now = time.time()
+        p.check_gate(now)
+        self.assertEqual([c[0] for c in Stub.calls], ["/status"])
+        p.check_gate(now + 2)  # not due yet
+        self.assertEqual(len(Stub.calls), 1)
+        Stub.mode["state"] = {"verified": False, "queued": False, "expired": True}
+        p.check_gate(now + 4)
+        p.check_gate(now + 6)
+        self.assertTrue(js[-1].startswith("signupView.update("), js)
+        self.assertIn('"expired"', js[-1])
+        n = len(Stub.calls)
+        p.check_gate(now + 600)  # expired: no more asking
+        self.assertEqual(len(Stub.calls), n)
+        Stub.mode["state"] = {"verified": True, "attestation": attest()}
+        p.polled = 0.0
+        p.check_gate(now + 700)
+        self.assertEqual(p.gate_looked, 0.0)  # looked at again at once
+        p.check_gate(now + 701)
+        self.assertEqual((p.gated, js[-1], drawn[-1]), (False, "signupView.close()", False))
+        self.assertNotIn(TOKEN, repr(ns["logged"]))
+        self.assertNotIn("example.invalid", repr(ns["logged"]))
 
 
 class Consent(Base):
@@ -616,8 +827,15 @@ class InPanel(Base):
         self.assertFalse(S.view()["eu"])
         api = api_of(self.panel_ns())
         self.assertEqual(api.signup_submit("a@example.invalid", False, False, False), {"err": "no_terms"})
-        self.assertEqual(api.signup_submit("a@example.invalid", True, False, False), {"ok": True})
-        self.assertFalse(S.screen_due())
+        want = {"email": "a@example.invalid", "state": "waiting"}
+        self.assertEqual(api.signup_submit("a@example.invalid", True, False, False), {"ok": True, "pending": True, "wait": want})
+        self.assertTrue(S.screen_due())
+        self.assertEqual(S.view()["wait"], want)
+        self.assertEqual(api.signup_resend(), {"ok": True, "wait": want})
+        self.assertEqual(api.signup_change("b@example.invalid"), {"ok": True, "wait": dict(want, email="b@example.invalid")})
+        Stub.mode.update(link_status=401)
+        r = api.signup_resend()
+        self.assertEqual((r["err"], r["view"]["wait"]), ("gone", None))
 
 
 def api_of(ns):
@@ -625,7 +843,7 @@ def api_of(ns):
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Api")
-    fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("signup_submit",)]
+    fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("signup_submit", "signup_resend", "signup_change")]
     space = {}
     exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
     return type("A", (), space)()
@@ -722,8 +940,16 @@ class Gate(Base):
         self.assertFalse(S.renew_due())
         Stub.mode["attest_status"] = 401
         self.keep(old)
-        self.assertEqual(S.renew(), "unknown")
-        self.assertEqual(S.account()["attestation"], old)
+        self.assertEqual(S.renew(), "unknown")  # the server removed the account: the form comes back
+        self.assertIsNone(S.account())
+        self.assertTrue(S.screen_due())
+        self.assertIsNone(S.view()["wait"])
+        Stub.mode.update(attest_status=403, error={"error": "unverified"})
+        self.keep(old)
+        self.assertEqual(S.renew(), "unverified")  # kept, and waiting for its e-mail from now on
+        self.assertTrue(S.screen_due())
+        self.assertEqual(S.view()["wait"], {"email": "a@example.invalid", "state": "expired"})
+        self.assertFalse(S.renew_due())
 
     def test_the_form_renews_this_pcs_own_account_instead_of_signing_up_again(self):
         self.on()
@@ -736,15 +962,8 @@ class Gate(Base):
         Stub.calls.clear()
         Stub.mode["attest_status"] = 401
         self.keep(attest(age=91 * 86400))
-        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True})
+        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True, "pending": True})
         self.assertEqual([c[0] for c in Stub.calls], ["/attest", "/signup"])
-
-    def test_a_signup_answer_without_a_good_attestation_keeps_nothing(self):
-        self.on()
-        for bad in (None, "x.y", attest(token="U" * 43)):
-            Stub.mode["attestation"] = bad
-            self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "server"})
-            self.assertIsNone(S.account())
 
     def test_delete_my_data_removes_the_attestation(self):
         self.on()
@@ -765,7 +984,7 @@ class Gate(Base):
         self.signed_up()
         ns, P = self.panel()
         p, js, drawn = P(), [], []
-        p.gated, p.renew_tried = False, 0.0
+        p.gated, p.renew_tried, p.polled, p.polling, p.wait_seen = False, 0.0, 0.0, False, None
         p.window = type("W", (), {"evaluate_js": staticmethod(js.append)})
         p.update_strip = lambda: drawn.append(p.gated)
         p.check_gate(time.time())
@@ -809,14 +1028,21 @@ class Worker(unittest.TestCase):
         import { makeDb } from "./test/d1.js";
         const k = generateKeyPairSync("ed25519");
         const env = { DB: makeDb(), ATTEST_KEY: k.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64") };
-        const r = await handle(new Request("https://api.test/signup", { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: "a@example.invalid", install_id: "11111111-1111-4111-8111-111111111111", terms_version: "1",
-            notice_version: "1", marketing_consent: false, counter_consent: null, counter_region: "other", app_version: "1", locale: "en" }) }), env);
-        console.log(JSON.stringify({ ...(await r.json()), key: k.publicKey.export({ format: "jwk" }).x }));
+        const post = async (path, body) => (await handle(new Request("https://api.test" + path, { method: "POST",
+          headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), env)).json();
+        const r = await post("/signup", { email: "a@example.invalid", install_id: "11111111-1111-4111-8111-111111111111", terms_version: "1",
+          notice_version: "1", marketing_consent: false, counter_consent: null, counter_region: "other", app_version: "1", locale: "en" });
+        const before = await post("/status", { account_token: r.account_token });
+        env.DB.raw.exec("UPDATE app_tokens SET verified_at = 1");  // the e-mail's button, pressed
+        const after = await post("/status", { account_token: r.account_token });
+        console.log(JSON.stringify({ ...r, before, attestation: after.attestation, key: k.publicKey.export({ format: "jwk" }).x }));
         """
         r = subprocess.run(["node", "--input-type=module", "-e", js], cwd=os.path.join(ROOT, "server"),
                            capture_output=True, text=True, timeout=60)
         got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertIs(got["pending"], True)
+        self.assertEqual(got["before"]["verified"], False)
+        self.assertNotIn("attestation", got["before"])
         real = S.PUBLIC_KEY
         try:
             S.PUBLIC_KEY = got["key"]
@@ -876,7 +1102,7 @@ MEASURE = r"""<script>
              counterText: [...q("counter-row").querySelectorAll(".su-t > *")].filter(e => !e.hidden).map(e => e.textContent),
              emailNote: q("email-note").textContent, noticeLink: q("email-note").querySelector(".su-link").textContent,
              noticeBoxes: q("email-note").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
-             buttons: [...el("signup").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
+             buttons: [...q("form").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
              termsText: q("terms-b").textContent, focus: document.activeElement.id,
              order: [...q("form").children].map(e => e.id.replace("su-", "") || e.tagName)};
   // each legal link opens its text in place, under it; Hide or the link again closes it
@@ -981,14 +1207,16 @@ def panel_with_form(eu, lang):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, only=""):
+def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, only="", script=None):
     if not EDGE:
         raise unittest.SkipTest("Microsoft Edge is not installed")
     page = panel_with_form(eu, lang)
     stub = ("<script>onerror = (m, f, l, c) => { window.__err = m + ' @' + l + ':' + c; }; window.__calls = []; window.__next = null; window.__setting = null; window.__only = %s; %s"
             "const stubApi = {"
             "set_setting: () => Promise.resolve(window.__setting), settings: () => Promise.resolve([]), "
-            "signup_submit: (...a) => { window.__calls.push(a); return Promise.resolve(window.__next || {err: 'server'}); }};"
+            "signup_submit: (...a) => { window.__calls.push(a); return Promise.resolve(window.__next || {err: 'server'}); },"
+            "signup_resend: () => { window.__calls.push(['resend']); return Promise.resolve(window.__next); },"
+            "signup_change: e => { window.__calls.push(['change', e]); return Promise.resolve(window.__next); }};"
             "window.pywebview = {api: new Proxy(stubApi, {get: (t, k) => t[k] || (() => Promise.resolve(null))})};"
             "addEventListener('DOMContentLoaded', () => dispatchEvent(new Event('pywebviewready')));</script>"
             % (json.dumps(only), "window.DOCK = 'top';" if top else ""))
@@ -1000,7 +1228,7 @@ def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, on
             strips[name] = "data:image/webp;base64," + base64.b64encode(f.read()).decode("ascii")
     page = page.replace("/*MASCOT*/", "window.MASCOT = %s;" % json.dumps(strips), 1)
     at = page.rindex("</body>")
-    page = page[:at] + MEASURE + page[at:]
+    page = page[:at] + (script or MEASURE) + page[at:]
     page = ('<meta charset="utf-8"><pre id="tout"></pre><iframe id="f" width="%d" height="%d" style="border:0"></iframe><script>'
             'document.getElementById("f").srcdoc = %s;</script>' % (width, height, json.dumps(page).replace("</", r"<\/")))
     d = tempfile.mkdtemp(prefix="claude-plus-test-signup-page-")
@@ -1203,6 +1431,152 @@ class Page(unittest.TestCase):
         self.assertEqual(tr["start"]["buttons"], ["Devam"])
         rm = edge_page(True, reduced=True)
         self.assertEqual(rm["empty"]["calls"], 0)
+
+
+# the "Check your e-mail" screen: after Continue, its states, Resend, Change E-mail, Esc, verified
+WAIT_MEASURE = r"""<script>
+(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const el = id => document.getElementById(id), q = id => el("su-" + id), calls = window.__calls, o = {};
+  const seen = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+  const AROUND = ["find", "list", "bottom", "gear", "count", "replyw", "shots", "prefs"];
+  const screen = () => ({
+    wait: seen(q("wait")), form: seen(q("form")), around: AROUND.filter(i => seen(el(i))), hero: seen(q("hero")),
+    heading: q("heading").textContent, sent: seen(q("sent")) ? q("sent").textContent : "",
+    state: seen(q("state")) ? q("state").textContent.trim() : "", spin: [...q("wait").querySelectorAll(".su-spin")].filter(seen).length,
+    buttons: [...q("wait").querySelectorAll("button:not(.su-clr)")].filter(seen).map(b => b.textContent.trim()),
+    tips: [...q("wait").querySelectorAll("button:not(.su-clr)")].filter(seen).every(b => b.dataset.full),
+    resendSaid: seen(q("resend-w")) ? q("resend-w").textContent : "", resendColor: getComputedStyle(q("resend-w")).color,
+    resendUnder: Math.round(q("resend-w").getBoundingClientRect().top - q("resend").getBoundingClientRect().bottom),
+    sendSaid: seen(q("send-w")) ? q("send-w").textContent : "", why: seen(q("other-w")) ? q("other-w").textContent : "",
+    field: seen(q("other")) ? q("other").value : null, calls: calls.length,
+    wide: [document.documentElement.scrollWidth, el("signup").scrollWidth, el("signup").clientWidth]});
+  const W = (state, email = "me@example.invalid") => ({email, state});
+  const press = async id => { q(id).click(); await wait(60); };
+  app.update({sessions: [], limits: {}, scanned: true, error: null, dbl: 500, claude: null, strip: true, reply: true,
+              update: null, about: null, sizes: null, spend: null, paste: null, models: null});
+  const type = (id, v) => { q(id).value = v; q(id).dispatchEvent(new Event("input", {bubbles: true})); };
+  type("email", "me@example.invalid"); q("terms").click();
+  window.__next = {ok: true, pending: true, wait: W("waiting")};
+  await press("go");
+  o.waiting = screen();
+  if (window.__only === "waiting") { parent.document.getElementById("tout").textContent = JSON.stringify(o); return; }
+  for (const t of [document.body, q("resend")]) t.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+  await wait(60);
+  o.esc = screen();
+  window.__next = {err: "resend_hour", n: 42};
+  await press("resend");
+  o.refused = screen();
+  let answer;
+  window.__next = new Promise(r => { answer = r; });
+  const before = calls.length;
+  q("resend").click(); q("resend").click(); await wait(60);
+  o.sending = Object.assign(screen(), {text: q("resend").textContent.trim(), more: calls.length - before});
+  answer({ok: true, wait: W("waiting")}); await wait(60);
+  o.resent = screen();
+  await press("change");
+  o.editing = screen();
+  signupView.update(Object.assign({}, window.SIGNUP.view, {wait: W("expired")}));
+  o.updateWhileTyping = screen();
+  q("other").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+  await wait(60);
+  o.cancelled = screen();
+  await press("change");
+  type("other", "nope");
+  await press("send");
+  o.badAddress = screen();
+  type("other", "new@example.invalid");
+  window.__next = {err: "offline"};
+  await press("send");
+  o.changeFailed = screen();
+  window.__next = {ok: true, wait: W("waiting", "new@example.invalid")};
+  await press("send");
+  o.changed = Object.assign(screen(), {args: calls[calls.length - 1]});
+  for (const s of ["expired", "disabled", "failed", "queued"]) {
+    signupView.update(Object.assign({}, window.SIGNUP.view, {wait: W(s)}));
+    await wait(30);
+    o[s] = Object.assign(screen(), {main: q("resend").classList.contains("main")});
+  }
+  signupView.close(); await wait(400);
+  o.verified = {form: seen(el("signup")), around: AROUND.filter(i => seen(el(i)))};
+  // the panel restarted while waiting, or the gate shut while running: the screen, not the form
+  signupView.show(Object.assign({}, window.SIGNUP.view, {wait: W("waiting")}), false, true); await wait(60);
+  o.back = screen();
+  signupView.gone(Object.assign({}, window.SIGNUP.view, {wait: null})); await wait(60);
+  o.gone = Object.assign(screen(), {said: seen(q("done")) ? q("done").textContent : ""});
+  parent.document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e) + " / " + window.__err}); });
+</script>"""
+
+
+class WaitPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.o = edge_page(True, script=WAIT_MEASURE)
+
+    def test_continue_leads_to_check_your_email(self):
+        v = self.o["waiting"]
+        self.assertEqual((v["wait"], v["form"], v["around"], v["hero"]), (True, False, [], True))
+        self.assertEqual(v["heading"], "Check your e-mail")
+        self.assertEqual(v["sent"], "We sent a link to me@example.invalid. Press the button in it to start.")
+        self.assertEqual((v["state"], v["spin"]), ("Waiting…", 1))
+        self.assertEqual(v["buttons"], ["Resend E-mail", "Change E-mail"])
+        self.assertTrue(v["tips"])
+        self.assertEqual(v["wide"], [280, 280, 280])
+
+    def test_esc_never_skips_it(self):
+        self.assertEqual((self.o["esc"]["wait"], self.o["esc"]["around"]), (True, []))
+
+    def test_a_refused_resend_says_why_in_red_at_the_button(self):
+        v = self.o["refused"]
+        self.assertEqual(v["resendSaid"], "You can ask for 3 e-mails an hour. Try again in 42 min.")
+        self.assertEqual(v["resendColor"], "rgb(225, 29, 72)")
+        self.assertTrue(0 <= v["resendUnder"] <= 4, v["resendUnder"])  # 4 px under it, fading in from 4 above
+
+    def test_resend_spins_once_and_says_it_was_sent(self):
+        s = self.o["sending"]
+        self.assertEqual((s["text"], s["more"], s["resendSaid"]), ("Sending", 1, ""))
+        self.assertEqual(self.o["resent"]["resendSaid"], "Sent. Only the newest link works.")
+
+    def test_change_email_turns_the_line_into_the_field(self):
+        v = self.o["editing"]
+        self.assertEqual((v["field"], v["sent"], v["buttons"]), ("me@example.invalid", "", ["Send Link", "Cancel"]))
+        self.assertEqual(self.o["updateWhileTyping"]["field"], "me@example.invalid")
+        c = self.o["cancelled"]  # Esc: back to the screen, never past it
+        self.assertEqual((c["wait"], c["field"], c["around"]), (True, None, []))
+        self.assertEqual(self.o["badAddress"]["why"], "Check your e-mail. It should look like name@example.com.")
+        self.assertEqual(self.o["badAddress"]["calls"], self.o["cancelled"]["calls"])
+        f = self.o["changeFailed"]
+        self.assertEqual((f["sendSaid"], f["field"]), ("We could not reach the server. Check your connection and try again.", "new@example.invalid"))
+        done = self.o["changed"]
+        self.assertEqual(done["args"], ["change", "new@example.invalid"])
+        self.assertIn("new@example.invalid", done["sent"])
+        self.assertIsNone(done["field"])
+
+    def test_no_spinner_where_nothing_is_on_its_way(self):
+        for state, heading in (("expired", "Your link has expired"), ("disabled", "We cannot send e-mail yet"),
+                               ("failed", "The e-mail did not go out")):
+            v = self.o[state]
+            self.assertEqual((v["heading"], v["spin"], v["state"], v["main"]), (heading, 0, "", True), state)
+            self.assertNotIn("We sent a link", v["sent"])
+        q = self.o["queued"]
+        self.assertEqual((q["heading"], q["spin"], q["main"]), ("Your e-mail is on its way", 1, False))
+
+    def test_verified_the_cards_open_at_once(self):
+        self.assertFalse(self.o["verified"]["form"])
+        for need in ("find", "list", "bottom", "gear"):
+            self.assertIn(need, self.o["verified"]["around"])
+
+    def test_it_comes_back_and_a_removed_signup_brings_the_form(self):
+        self.assertEqual((self.o["back"]["wait"], self.o["back"]["form"]), (True, False))
+        g = self.o["gone"]
+        self.assertEqual((g["wait"], g["form"], g["said"]), (False, True, S.words("en")["gone"]))
+
+    def test_turkish(self):
+        v = edge_page(True, "tr", script=WAIT_MEASURE, only="waiting")["waiting"]
+        self.assertEqual(v["heading"], "E-postanızı kontrol edin")
+        self.assertEqual(v["buttons"], ["E-postayı Yeniden Gönder", "E-postayı Değiştir"])
+        self.assertEqual(v["wide"], [280, 280, 280])
 
 
 if __name__ == "__main__":

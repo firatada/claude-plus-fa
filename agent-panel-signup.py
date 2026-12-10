@@ -13,6 +13,10 @@
 # checked here with the public key below (signed_in()). A hand-written or edited account.json does not pass. It is
 # renewed once a day (renew()); offline it keeps working until it expires. Nothing else is gated.
 #
+# Verification before use: a sign-up gets no attestation. The account is kept as pending and the form's place says
+# "Check your e-mail" (wait_state()) while the panel asks /status (poll_due(), check_status()) until the e-mail's
+# button was pressed, which brings the attestation.
+#
 # Local state: install_id (a random uuid, made once, never derived from the machine) in claude-plus.local.json; the
 # account (e-mail, account_token, the choices as last sent) in ~/.claude/state/agent-panel/account.json. The token is
 # never logged, never printed, never in the repo. The server's calls: server/README.md.
@@ -22,6 +26,10 @@ SERVER = "https://claude-plus-api.firatada-com.workers.dev"
 NET_WAIT = 15          # seconds a call to the server may take
 PUBLIC_KEY = "sTxrbXR4g0Jyx0WDkG2UoadItxJjhWRag8YX86dpsz4"  # of the Worker's ATTEST_KEY secret (Ed25519, base64url)
 RENEW_AFTER = 86400    # seconds after which an attestation is asked for again
+POLL_FAST = 4          # seconds between two /status asks while waiting for the e-mail's button ...
+POLL_SLOW = 15         # ... and once the link is older than POLL_BACKOFF
+POLL_BACKOFF = 120
+LINK_TTL = 24 * 3600   # a link's life (the server's VERIFY_TTL_HOURS): after it nothing is asked any more
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.path.join(HERE, "agent-panel-signup-texts.json")
 PAGE = os.path.join(HERE, "agent-signup.html")
@@ -109,7 +117,8 @@ def install_id():
 # ----- the account on this PC -----
 def account():
     """{email, token, attestation, mail, region, marketing, counter} as kept after sign-up, or None (no account,
-    unreadable)."""
+    unreadable). While it waits for the e-mail's button: "pending": true, no attestation, "sent_at" (when the last
+    link was asked for), "queued", "expired"."""
     try:
         with open(account_path(), encoding="utf-8") as f:
             a = json.load(f)
@@ -125,6 +134,17 @@ def save_account(a):
         json.dump(a, f, indent=2, ensure_ascii=False)
         f.write("\n")
     replace(tmp, account_path())
+
+
+def forget_account():
+    """The account file removed; True when it is gone."""
+    try:
+        os.remove(account_path())
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
 
 
 def screen_due():
@@ -215,9 +235,9 @@ def signed_in(now=None):
 
 
 def renew_due(now=None):
-    """An account is kept whose attestation is a day old, expired or missing."""
+    """An account is kept whose attestation is a day old, expired or missing (a waiting one has /status instead)."""
     a = account() if enabled() else None
-    if not a:
+    if not a or a.get("pending"):
         return False
     now = time.time() if now is None else now
     p = verified(a.get("attestation"), a["token"], now)
@@ -226,13 +246,23 @@ def renew_due(now=None):
 
 def renew():
     """A fresh attestation for the kept account from /attest. "renewed", or why not: off, unknown (the server has no
-    such account), offline, server, too_many, local. A failure changes nothing here."""
+    such account: it is forgotten here too, so the form comes back), unverified (it waits for its e-mail from now
+    on), offline, server, too_many, local. Any other failure changes nothing here."""
     a = account() if enabled() else None
     if not a:
         return "off"
     try:
         att = call("/attest", {"account_token": a["token"]}).get("attestation")
     except Failed as e:
+        now = account()
+        if now and now["token"] == a["token"]:
+            if e.kind == "unknown":
+                return "unknown" if forget_account() else "local"
+            if e.kind == "unverified":
+                try:
+                    save_account(dict(now, pending=True, attestation=None, sent_at=0, mail="", expired=True))
+                except OSError:
+                    return "local"
         return e.kind
     if not verified(att, a["token"]):
         return "server"
@@ -333,11 +363,13 @@ def app_version():
 
 # ----- the server -----
 class Failed(Exception):
-    """A call that did not work; .kind is a key of the texts' errors: offline, server, too_many, unknown."""
+    """A call that did not work; .kind is offline, server, too_many, unknown, unverified, verified (it is already) or
+    resend_limit; .data is what the server said with it."""
 
-    def __init__(self, kind):
+    def __init__(self, kind, data=None):
         super().__init__(kind)
         self.kind = kind
+        self.data = data or {}
 
 
 def call(path, body):
@@ -348,7 +380,13 @@ def call(path, body):
         with urllib.request.urlopen(req, timeout=NET_WAIT) as r:
             raw = r.read(65536)
     except urllib.error.HTTPError as e:
-        raise Failed({401: "unknown", 429: "too_many"}.get(e.code, "server"))
+        try:
+            said = json.loads(e.read(4096))
+            error = said.get("error")
+        except Exception:
+            said, error = {}, None
+        kind = {"unverified": "unverified", "already_verified": "verified", "resend_limit": "resend_limit"}.get(error)
+        raise Failed(kind or {401: "unknown", 429: "too_many"}.get(e.code, "server"), said)
     except (urllib.error.URLError, OSError, ValueError):
         raise Failed("offline")
     try:
@@ -363,8 +401,10 @@ def call(path, body):
 # ----- sign-up -----
 def signup(email, terms, marketing, counter):
     """The Continue press. `counter` is the counter's control: in the EU a box (its tick is the consent), elsewhere a
-    switch that starts on (left on: null is sent; turned off: false). {"ok": True} once the account is kept, else {"err": key} with key one of no_email, bad_email,
-    no_terms, local, offline, server, too_many; nothing is kept on a failure, so the screen stays as it was."""
+    switch that starts on (left on: null is sent; turned off: false). {"ok": True, "pending": True} once the account is
+    kept and waits for its e-mail ({"ok": True} alone: this PC's own account was only renewed), else {"err": key} with
+    key one of no_email, bad_email, no_terms, local, offline, server, too_many; nothing is kept on a failure, so the
+    screen stays as it was."""
     if not enabled():
         return {"err": "disabled"}
     email = (email or "").strip()
@@ -380,7 +420,7 @@ def signup(email, terms, marketing, counter):
     reg, version = region(), text_version()
     marketing = marketing is True
     kept = account()
-    if kept and kept["email"] == email.lower() and not signed_in():
+    if kept and kept["email"] == email.lower() and not kept.get("pending") and not signed_in():
         # this PC's own account, its attestation run out: renewed, since a second sign-up of a known address gets a
         # token the server does not know, and the real one would be lost
         r = renew()
@@ -390,6 +430,8 @@ def signup(email, terms, marketing, counter):
             if counter is False and counter_on(kept, reg):
                 set_consent("counter", False)
             return {"ok": True}
+        if r == "unverified":
+            return {"ok": True, "pending": True}
         if r != "unknown":  # unknown: the server dropped that account, so this is a new sign-up
             return {"err": r if r in ("offline", "too_many", "local") else "server"}
     body = {"email": email, "install_id": iid, "terms_version": version, "notice_version": version,
@@ -399,15 +441,144 @@ def signup(email, terms, marketing, counter):
         got = call("/signup", body)
     except Failed as e:
         return {"err": e.kind if e.kind != "unknown" else "server"}
-    token, att = got.get("account_token"), got.get("attestation")
-    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or not verified(att, token):
+    token = got.get("account_token")
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) or got.get("pending") is not True:
         return {"err": "server"}
+    mail, now = str(got.get("mail") or ""), int(time.time())
     try:
-        save_account({"email": email.lower(), "token": token, "attestation": att, "mail": str(got.get("mail") or ""), "region": reg,
-                      "marketing": marketing, "counter": body["counter_consent"], "at": int(time.time())})
+        save_account({"email": email.lower(), "token": token, "attestation": None, "pending": True, "mail": mail,
+                      "queued": mail == "queued", "expired": False, "sent_at": now, "region": reg,
+                      "marketing": marketing, "counter": body["counter_consent"], "at": now})
+    except OSError:
+        return {"err": "local"}
+    return {"ok": True, "pending": True}
+
+
+# ----- waiting for the e-mail's button -----
+def wait_state(now=None):
+    """None unless the kept account waits for its e-mail; else {"email", "state"}: waiting (a link is out), queued
+    (the server sends it with its next daily run), expired, disabled (the server cannot send e-mail yet) or failed."""
+    a = account() if enabled() else None
+    if not a or not a.get("pending") or signed_in(now):
+        return None
+    now = time.time() if now is None else now
+    if a.get("mail") == "disabled":
+        state = "disabled"
+    elif a.get("queued"):
+        state = "queued"
+    elif a.get("expired") or now - a.get("sent_at", 0) >= LINK_TTL:
+        state = "expired"
+    elif a.get("mail") == "failed":
+        state = "failed"
+    else:
+        state = "waiting"
+    return {"email": a["email"], "state": state}
+
+
+def poll_due(last, now=None):
+    """Whether /status is to be asked again, `last` being when it was asked (0: not since the panel started, so once
+    even for an old link: its button may have been pressed while the panel was closed). Every POLL_FAST seconds, every
+    POLL_SLOW once the link is POLL_BACKOFF old, not at all once it has expired."""
+    now = time.time() if now is None else now
+    w = wait_state(now)
+    if not w:
+        return False
+    if not last:
+        return True
+    if w["state"] == "expired":
+        return False
+    age = now - account().get("sent_at", 0)
+    return now - last >= (POLL_FAST if w["state"] == "waiting" and age < POLL_BACKOFF else POLL_SLOW)
+
+
+def _still(token, **change):
+    """The waiting account changed, unless it was replaced or deleted while the server answered. False then."""
+    a = account()
+    if not a or a["token"] != token:
+        return False
+    save_account(dict(a, **change))
+    return True
+
+
+def check_status():
+    """One /status ask for a waiting account: "verified" (the attestation is kept, the gate opens), "waiting", "gone"
+    (the server deleted it: forgotten here, the form comes back), "off", or why the ask failed."""
+    a = account() if enabled() else None
+    if not a or not a.get("pending"):
+        return "off"
+    try:
+        got = call("/status", {"account_token": a["token"]})
+    except Failed as e:
+        if e.kind == "unknown":
+            now = account()
+            return "off" if not now or now["token"] != a["token"] else "gone" if forget_account() else "local"
+        return e.kind
+    try:
+        if got.get("verified") is True:
+            att = got.get("attestation")
+            if not verified(att, a["token"]):
+                return "server"
+            return "verified" if _still(a["token"], attestation=att, pending=False, queued=False, expired=False) else "off"
+        change = {"queued": got.get("queued") is True, "expired": got.get("expired") is True}
+        if got.get("mail") == "disabled":
+            change["mail"] = "disabled"
+        elif a.get("queued") and not change["queued"] and not change["expired"]:
+            change.update(mail="sent", sent_at=int(time.time()))  # the daily run just sent it: its 24 hours start
+        now = account()
+        if now and any(now.get(k) != v for k, v in change.items()):
+            _still(a["token"], **change)
+    except OSError:
+        return "local"
+    return "waiting"
+
+
+def _new_link(path, body, **change):
+    """/resend or /change-email: {"ok": True} once the server took it (and the wait starts again here), or {"err":
+    key}; resend_hour and resend_day carry "n", the minutes or hours left."""
+    a = account()
+    try:
+        got = call(path, dict(body, account_token=a["token"]))
+    except Failed as e:
+        if e.kind == "resend_limit":
+            day, left = e.data.get("scope") == "day", max(1, int(e.data.get("retry_after") or 0))
+            unit = 3600 if day else 60
+            return {"err": "resend_day" if day else "resend_hour", "n": -(-left // unit)}
+        if e.kind == "verified":
+            check_status()
+            return {"ok": True}
+        if e.kind == "unknown":
+            forget_account()
+            return {"err": "gone"}
+        return {"err": e.kind}
+    mail = str(got.get("mail") or "")
+    try:
+        _still(a["token"], mail=mail, queued=mail == "queued", expired=False, sent_at=int(time.time()), **change)
     except OSError:
         return {"err": "local"}
     return {"ok": True}
+
+
+def resend():
+    """The Resend E-mail press."""
+    if not wait_state():
+        return {"err": "disabled"}
+    return _new_link("/resend", {})
+
+
+def change_email(email):
+    """Change E-mail's Send Link: another address for the waiting account. The same address changes nothing."""
+    w = wait_state()
+    if not w:
+        return {"err": "disabled"}
+    email = (email or "").strip()
+    if not email:
+        return {"err": "no_email"}
+    if not EMAIL.match(email) or len(email) > 254:
+        return {"err": "bad_email"}
+    if email.lower() == w["email"]:
+        return {"ok": True, "same": True}
+    return _new_link("/change-email", {"email": email}, email=email.lower())
+
 
 
 def counter_on(a, reg=None):
@@ -448,11 +619,7 @@ def delete_account():
         if e.kind != "unknown":
             return {"err": e.kind}
         gone = True  # nothing on the server answers to this token: nothing is left there to delete
-    try:
-        os.remove(account_path())
-    except FileNotFoundError:
-        pass
-    except OSError:
+    if not forget_account():
         return {"err": "local"}
     if not write_local("install_id", drop=True):
         return {"err": "local"}
@@ -467,7 +634,7 @@ def ping():
         return "off"
     a = account()
     iid = install_id() if a else None
-    if not a or not iid:
+    if not a or a.get("pending") or not iid:
         return "no account"
     reg = region()
     if not counter_on(a, reg):
@@ -489,10 +656,10 @@ def account_rows():
     s = texts().get("settings") or {}
     eu = "eu" in (region(), a.get("region"))
     counter, marketing = counter_on(a), a.get("marketing") is True
-    mail = a.get("mail") == "sent"
+    state = s.get("pending" if a.get("pending") or not signed_in() else "verified", "")
     return [
         {"key": "account_email", "section": "account", "kind": "note", "label": s.get("email_label", "E-mail"),
-         "hint": a["email"] + (" · " + s.get("pending", "") if mail else ""), "value": None, "blocked": None, "why": None},
+         "hint": a["email"] + " · " + state, "value": None, "blocked": None, "why": None},
         {"key": "account_counter", "section": "account", "kind": "switch", "label": s.get("counter_label", ""),
          "hint": s.get("counter_hint", "") + ((" " + s.get("counter_eu_off", "")) if eu and not counter else ""),
          "value": counter, "blocked": None, "why": None,
@@ -527,9 +694,10 @@ def account_change(key, value):
 
 # ----- the form inside the panel -----
 def view():
-    """What the form draws: its words, their language, the region's variant."""
+    """What the form draws: its words, their language, the region's variant, and the "Check your e-mail" screen's
+    state in the form's place when the account waits for its e-mail (else None)."""
     lang = ui_language()
-    return {"words": words(lang), "lang": lang, "eu": region() == "eu"}
+    return {"words": words(lang), "lang": lang, "eu": region() == "eu", "wait": wait_state()}
 
 
 def page(html):

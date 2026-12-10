@@ -1,10 +1,11 @@
-# Trial: the sign-up round trip against the REAL server (claude-plus-api) from a hidden test instance, and the
-# Settings > Account section captured. Nothing of the maintainer's is touched: the instance runs on a throwaway
-# profile (see instance-shots-trial.py) whose claude-plus.local.json holds "signup_screen": true; the account is a
-# made-up @example.invalid address (no mail can reach it) and it is deleted again through Delete My Data's own path.
+# Trial: a sign-up against the REAL server (claude-plus-api) from a hidden test instance, up to the "Check your
+# e-mail" screen, and removed again. Nothing of the maintainer's is touched: the instance runs on a throwaway profile
+# (see instance-shots-trial.py) whose claude-plus.local.json holds "signup_screen": true; the address is a made-up
+# @example.invalid one. Once the Worker can send mail, such a sign-up spends one of the day's mails on an address
+# that cannot receive it.
 #   python tools/signup-live-trial.py OUT
-# OUT gets account.png (Settings > Account) and confirm.png (the delete confirmation); result.json says what each
-# step answered. Run without -I (pywebview is a user-site package). The profile is deleted at the end.
+# OUT gets wait.png (the screen); result.json says what each step answered. Run without -I (pywebview is a user-site
+# package). The profile is deleted at the end.
 import argparse, json, os, shutil, sys, tempfile, time, uuid, importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,32 +44,18 @@ def main():
         result["module_loaded"] = bool(mod)
         result["screen_due_before"] = mod.screen_due()
         email = "claudeplus-test-%s@example.invalid" % uuid.uuid4().hex[:10]
-        r = mod.signup(email, True, False, True)  # what the form's Continue calls
-        result["signup"] = {k: v for k, v in r.items() if k != "token"}
-        result["account_kept"] = bool(mod.account())
-        result["screen_due_after"] = mod.screen_due()
+        result["signup"] = mod.signup(email, True, False, True)  # what the form's Continue calls
         try:
-            time.sleep(1)
-            result["marketing_on"] = trial_set(ns, "account_marketing", True)
-            result["ping_1"] = mod.ping()
-            js("document.getElementById('gear').click()")
+            result["wait"] = (mod.wait_state() or {}).get("state")
+            result["screen_due_after"] = mod.screen_due()
+            result["status"] = mod.check_status()
+            js("signupView.show(%s, false, false)" % json.dumps(mod.view()))
             time.sleep(1.5)
-            js("document.getElementById('pacct').scrollIntoView({block:'center'})")
-            time.sleep(0.8)
-            h = ns["own_window"](ns["TITLE"])
-            result["account_png"] = trial.capture(h, os.path.join(out, "account.png"))
-            js("document.querySelector('#pacctrows .pbtn').click()")
-            time.sleep(1)
-            result["confirm_png"] = trial.capture(h, os.path.join(out, "confirm.png"))
-            js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
-            result["counter_off"] = trial_set(ns, "account_counter", False)
-            result["ping_2"] = mod.ping()
+            result["wait_png"] = trial.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "wait.png"))
         finally:
-            d = trial_set(ns, "account_delete", True)  # the same call the confirmed button makes
-            result["delete"] = d
+            result["delete"] = mod.delete_account()
             result["account_after_delete"] = mod.account()
             result["screen_due_end"] = mod.screen_due()
-            result["install_id_after_delete"] = mod.read_local().get("install_id")
             with open(os.path.join(out, "result.json"), "w") as f:
                 json.dump(result, f, indent=1, default=str)
 
@@ -77,10 +64,6 @@ def main():
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
-
-def trial_set(ns, key, value):
-    r = ns["set_setting"](key, value)
-    return {k: v for k, v in r.items() if k != "rows"} if isinstance(r, dict) else r
 
 
 if __name__ == "__main__":

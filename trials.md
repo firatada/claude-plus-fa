@@ -1607,3 +1607,13 @@ The maintainer typed "Uygundur" in an answer box, saw "Copied", pasted into the 
 - The maintainer: after one Ctrl+C of his own, no later area was copied (e2c5605 guarded every release against the panel's own last copy, so one foreign copy blocked all drags for good).
 - Now the guard lasts as long as the area worked on ([`memory/area.md`](./memory/area.md)). The area is read at the press, before the blur closes an empty box, so growing an unanswered area still counts as the same one.
 - Tests: `OwnCopyPage`, `OwnCopy` (pretend clipboards with sequence numbers) and the other area clipboard classes, 41 passed; the real clipboard not touched.
+
+## 2026-12-10 e-mail verification before use
+
+- The maintainer: nobody uses the app until the e-mail's button is pressed; sender `no-reply@firatada.com`; a designed mail with the mascot, every link a button; free tiers only.
+- Verification sits on the app's own token (`app_tokens`), not on the account: the old decoy token for a known address would now lock its owner out for good, and a stranger who signed up first would have been verified by the owner's press. Both sign-ups answer alike.
+- A second press of a used link shows the success page and changes nothing (mail scanners may press first).
+- The cron stays inside Workers Free (50 D1 queries a run): set-based SQL and Resend's batch endpoint.
+- Tests, Resend stubbed and D1 local: server 28, sign-up 89, settings 28, updates 65, context guard 7, memory budget 9, md children 17. Reply 552 of 553: `Tabs.test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab` fails on a clean HEAD copy too.
+- Live: migration 0002 and the Worker deployed; only `/health`, `/mascot.png` and `/status` with an unknown token called. No `RESEND_API_KEY` yet, no mail sent.
+- memory.md passed 50,000 characters: its sign-up section moved whole to [`memory/signup.md`](./memory/signup.md).

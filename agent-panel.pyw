@@ -399,6 +399,26 @@ def signup_page(html):
         return html, False
 
 
+def signup_press(act):
+    """A press on the sign-up screens: act(the module)'s answer, with what the screen then shows: "wait" after one
+    that worked, the whole "view" when the server no longer has the sign-up."""
+    mod = signup_py()
+    try:
+        if not mod:
+            return {"err": "disabled"}
+        r = act(mod)
+        if r.get("ok"):
+            w = mod.wait_state()
+            if w:
+                r["wait"] = w
+        elif r.get("err") == "gone":
+            r["view"] = mod.view()
+        return r
+    except Exception as e:
+        append_log(PANEL_LOG, "sign-up failed: %s" % type(e).__name__)
+        return {"err": "server"}
+
+
 def account_rows():
     """Settings > Account: [] with the switch off or no account kept, so the view is then what it always was."""
     mod = signup_py()
@@ -5529,13 +5549,17 @@ class Api:
         self._p.events.put("scale")  # a page up later than SCALE_WAIT sizes the windows by its scale now
 
     def signup_submit(self, email, terms, marketing, counter):
-        """The sign-up form's Continue: {"ok": True} or {"err": key} (agent-panel-signup.py signup())."""
-        mod = signup_py()
-        try:
-            return mod.signup(email, terms, marketing, counter) if mod else {"err": "disabled"}
-        except Exception as e:
-            append_log(PANEL_LOG, "sign-up failed: %s" % type(e).__name__)
-            return {"err": "server"}
+        """The sign-up form's Continue: {"ok": True} or {"err": key} (agent-panel-signup.py signup()); with "wait",
+        the "Check your e-mail" screen's state, when the account waits for its e-mail."""
+        return signup_press(lambda mod: mod.signup(email, terms, marketing, counter))
+
+    def signup_resend(self):
+        """Resend E-mail on that screen (resend())."""
+        return signup_press(lambda mod: mod.resend())
+
+    def signup_change(self, email):
+        """Change E-mail's Send Link (change_email())."""
+        return signup_press(lambda mod: mod.change_email(email))
 
     def update_now(self):
         self._p.used = time.time()
@@ -6411,6 +6435,7 @@ class Panel:
         # whether it stands in the cards' place now, which also keeps the Reply window away
         self.signup_form, self.gated = 'id="signup"' in html, self.signup_due
         self.gate_looked = self.renew_tried = 0.0
+        self.polled, self.polling, self.wait_seen = 0.0, False, None  # waiting for the verification e-mail's button
         # min_size=(0, 0) on every window: a minimum set as the form is made activates it (see quiet_forms())
         self.window = webview.create_window(TITLE, html=html, js_api=Api(self), width=WIDTH, height=600,
                                             min_size=(0, 0), frameless=True, easy_drag=False, background_color=BG)
@@ -8192,16 +8217,28 @@ class Panel:
         """The sign-up gate while the panel runs: without a valid attestation (expired, deleted, edited) the form
         takes the cards' place and the Reply window goes; with one again, both come back. A day-old attestation is
         renewed on a thread of its own, tried again after RENEW_EVERY when the server cannot be reached. The switch
-        turned off opens the gate."""
+        turned off opens the gate. While the account waits for its e-mail, /status is asked on a thread of its own
+        (poll_due()) and the screen follows what it says, the link's expiry included."""
         mod = signup_py()
         try:
             due = bool(mod) and mod.screen_due()
             if mod and now - self.renew_tried >= RENEW_EVERY and mod.renew_due():
                 self.renew_tried = now
                 threading.Thread(target=self.renew_signup, args=(mod,), daemon=True).start()
+            if due and not self.polling and mod.poll_due(self.polled, now):
+                self.polled, self.polling = now, True
+                threading.Thread(target=self.poll_signup, args=(mod,), daemon=True).start()
+            w = mod.wait_state(now) if due else None
         except Exception as e:
             append_log(PANEL_LOG, "sign-up check failed: %s" % type(e).__name__)
             return
+        if w != self.wait_seen:
+            self.wait_seen = w
+            if w and self.gated:
+                try:
+                    self.window.evaluate_js("signupView.update(%s)" % json.dumps(mod.view()))
+                except Exception:
+                    pass
         if due == self.gated:
             return
         self.gated = due
@@ -8211,6 +8248,20 @@ class Panel:
         except Exception:
             pass
         self.update_strip()
+
+    def poll_signup(self, mod):
+        """One /status ask. Verified: the gate is looked at again at once. Gone: the form is back, saying so."""
+        try:
+            r = mod.check_status()
+            if r == "gone":
+                self.window.evaluate_js("signupView.gone(%s)" % json.dumps(mod.view()))
+            if r in ("verified", "gone"):
+                upd_log("sign-up:", r)  # never an address or a token
+                self.gate_looked = 0.0
+        except Exception as e:
+            upd_log("sign-up status failed:", type(e).__name__)
+        finally:
+            self.polling = False
 
     def renew_signup(self, mod):
         try:
