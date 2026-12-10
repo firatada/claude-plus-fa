@@ -340,6 +340,18 @@ class PressPicks(unittest.TestCase):
         p.typed_here(tabs(2, 3))
         self.assertEqual((p.reply_pick[0], p.pick_why), ("b", "user-prompt"))
 
+    def test_a_prompt_typed_before_a_card_press_never_takes_the_tab_back(self):
+        p = self.panel()
+        tabs = lambda b: [{"s": p.find("b"), "typed": b}]
+        p.typed_here(tabs(1))  # first look
+        self.fg[0] = 20  # Enter in b's terminal, then a's card before that terminal has left the front
+        entered = time.time() - 1
+        p.pick_card("a")
+        p.typed_here(tabs(entered))  # read only now
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "card"))
+        p.typed_here(tabs(time.time() + 1))  # typed after the press: it counts
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("b", "user-prompt"))
+
     def test_what_the_press_brings_forward_is_not_followed_then_the_next_terminal_is(self):
         p = self.panel()
         p.card_press("b")

@@ -9442,13 +9442,16 @@ class Panel:
         """A prompt the user has just typed in the terminal in front shows its session. Only the transcript's typed
         prompts count (typed_prompt(): never a task's notice, another session's message or a scheduled prompt), and
         only while the user is at that terminal: a queued prompt sent later, or one that arrives in another session,
-        moves nothing."""
+        moves nothing. The prompt counts from when it was typed, not from when it is read (seconds later): a card or
+        tab the user pressed in between is the newer choice and stands."""
         fg = user32.GetForegroundWindow()
         for x in tabs:
             s, at = x["s"], x["typed"]
             before = self.typed_seen.get(s["id"])
             self.typed_seen[s["id"]] = max(at, before or 0)
             if before is None or at <= before or not fg or self.wins.get(s.get("pid")) != fg:
+                continue
+            if self.reply_pick and at < self.reply_pick[1]:
                 continue
             seen = self.front_sid
             if seen and seen[0] == fg and seen[1] != s["id"]:  # a shared terminal showing another session's tab

@@ -9,6 +9,7 @@
 # 2. What does move it: the user bringing a terminal forward, a prompt typed in the terminal in front.
 # 3. A card's press, with "alpha" shown, for each kind of terminal: behind, in front, minimised, a tab behind in a
 #    terminal holding three sessions, one there with no name of its own, one whose window is not found.
+# 4. Enter in the terminal in front, then another card pressed before the panel has read that prompt: the card holds.
 #   python tools/card-press-trial.py OUT [--pyw PATH]     (not -I: pywebview is a user-site package)
 # Prints a line per case and writes OUT/result.json and OUT/reply.png (right after the "already in front" press).
 import ctypes
@@ -23,6 +24,7 @@ import tempfile
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("instance_shots", os.path.join(HERE, "instance-shots-trial.py"))
@@ -41,6 +43,7 @@ TABS = ["charlie", "echo", "delta"]  # the shared terminal's tabs, in Ctrl+Tab o
 FG = {"h": 0}
 ACT = {"until": 0.0}  # the user holds the mouse button until then
 MINIMISED = set()
+SLOW = {"s": 0.0}  # how long a raised terminal takes to be in front (a real one restored from the tray takes a moment)
 
 
 def sid(name):
@@ -76,6 +79,7 @@ class Proxy:
         f = getattr(self._real, name)
         if name == "SetForegroundWindow":
             def front(h):
+                time.sleep(SLOW["s"])
                 FG["h"] = int(h)
                 return 1
             return front
@@ -176,7 +180,7 @@ def main():
         def line(name, o, hook=None):
             """A line appended to that session's transcript, and what the UserPromptSubmit hook would be given."""
             o.update(uuid=str(uuid.uuid4()), sessionId=sid(name), cwd="C:\\Windows",
-                     timestamp=time.strftime("%Y-%m-%dT%H:%M:%S.999Z", time.gmtime()))
+                     timestamp=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
             with open(os.path.join(home, ".claude", "projects", "C--Windows", sid(name) + ".jsonl"), "a",
                       encoding="utf-8") as f:
                 f.write(json.dumps(o) + "\n")
@@ -225,6 +229,9 @@ def main():
         happens("a prompt typed in the terminal in front", "one",
                 lambda: line("alpha", message("do it"), "do it"), moves=True)
 
+        def press_card(name):
+            panel.window.evaluate_js("(c => ['pointerdown', 'pointerup', 'click'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0, detail: 1}))))(document.querySelector('.card[data-id=\"%s\"]'))" % sid(name))
+
         def case(label, target, front, minimised=False, tab="charlie"):
             title("shared", tab)
             title("one", "alpha")
@@ -235,7 +242,7 @@ def main():
             panel.raised = None
             before = drawn()
             t = time.perf_counter()
-            panel.window.evaluate_js("(c => ['pointerdown', 'pointerup', 'click'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0, detail: 1}))))(document.querySelector('.card[data-id=\"%s\"]'))" % sid(target))
+            press_card(target)
             ok = wait(target, 6)
             ms = round((time.perf_counter() - t) * 1000)
             if label == "already in front":
@@ -254,6 +261,22 @@ def main():
         case("shared terminal, already in front", "delta", "shared", tab="delta")
         case("shared terminal, a session with no name", "echo", "one")
         case("window not found", "lost", "one")
+
+        def enter_then_card():
+            title("one", "alpha")
+            MINIMISED.clear()
+            ready = show("alpha", "one")
+            panel.raised, SLOW["s"] = None, 0.5
+            line("alpha", message("do it"))  # Enter in alpha's terminal
+            press_card("bravo")  # at once: no live pass has read the prompt yet
+            time.sleep(4)
+            SLOW["s"] = 0.0
+            r = {"case": "Enter, then another card at once", "ready": ready, "shown_4s_later": drawn(),
+                 "terminal_in_front": FG["h"] == wins["two"], "ok": ready and drawn() == "bravo"}
+            results.append(r)
+            print(json.dumps(r), flush=True)
+
+        enter_then_card()
         path = os.path.join(home, ".claude", "state", "agent-panel", "reply-tab.log")
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:

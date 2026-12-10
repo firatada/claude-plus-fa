@@ -1666,3 +1666,9 @@ The maintainer: a card opened downward too quickly as the pointer moved over it,
 
 - The Resend domain moved from `news.firatada.com` (deleted) to `firatada.com`, with a new sending-only key as `RESEND_API_KEY`. Default, `wrangler.toml`, test and docs changed; 31 server tests pass; deployed (version 24fb08a1, 14:11:32 UTC).
 - One live `/signup` of the maintainer's test address 9 s after the deploy: `mail: "failed"`, `mail_reason: "resend_403_unknown"`. Resend's log of that call (14:11:41 UTC): from `no-reply@news.firatada.com`, "This API key is not authorized to send emails from news.firatada.com". So the previous version, already holding the new key, still answered. The test account was deleted (`/status` then 401). Not repeated: one test was asked for.
+
+## 2026-12-10: a card press right after Enter lost to the prompt it followed
+
+- Report (17:41, screenshot): session B's terminal in front, the Reply window still on session A; it followed only on a screenshot drag over the terminal (`terminal-click`, 17:41:49). `reply-tab.log` held nothing since the card press of A at 17:39:41, not even `ignored`. A's prompt was typed at 17:41:31; the screenshot shows its turn 14 s old.
+- Cause, inferred from the code and reproduced (the live log keeps no press that changes nothing): `typed_here()` stamped a typed prompt with the time it was *read* (up to a few seconds after Enter). B's card pressed in between: its own refresh (`card:`) read the prompt while A's terminal was still in front and took the pick back to A, so no change was logged; the terminal then raised was only noted (`pressed()`), so it was never followed.
+- `card-press-trial.py` new case "Enter, then another card at once" (a raise made to take 0.5 s): before, B in front, A shown, no log line; after the fix (a prompt typed before the last choice is skipped), B shown. 16/16; `test-card-click.py` 25/25.
