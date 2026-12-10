@@ -12,7 +12,7 @@ JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required.
 |---|---|
 | `GET /health` | `{ok:true}` |
 | `GET /mascot.png` | The e-mail's picture (240 px PNG, cached a week). |
-| `POST /signup` | Stores the account unverified with one consent record each for terms, notice and marketing, mails the link; returns `{account_token, pending:true, mail}`, no attestation. `mail`: `sent`, `queued` (the daily cap), `failed` (Resend refused) or `disabled` (no key; everything is stored all the same). A known address gets the same answer and a token of its own: it works only once the link mailed for it is pressed, and until then nothing of that account changes. |
+| `POST /signup` | Stores the account unverified with one consent record each for terms, notice and marketing, mails the link; returns `{account_token, pending:true, mail}`, no attestation. `mail`: `sent`, `queued` (the daily cap), `failed` (Resend refused or was not reached; `mail_reason` then says why, e.g. `resend_400_validation_error` or `fetch_TypeError`, also on `/resend` and `/change-email`) or `disabled` (no key; everything is stored all the same). A known address gets the same answer and a token of its own: it works only once the link mailed for it is pressed, and until then nothing of that account changes. |
 | `GET /verify?t=` | The e-mail's button: marks that token and its account verified and shows one short page, English or Turkish by `Accept-Language`. A link works once and for 24 hours; pressed again it shows the same page and changes nothing. |
 | `POST /status` | `{account_token}`: `{verified:true, attestation}`, or `{verified:false, queued, expired}` (plus `mail:"disabled"` without the key); 401 once the account is gone. |
 | `POST /resend` | `{account_token}`: a new link, the old one stops working; `{ok, mail}`. 429 `{error:"resend_limit", scope:"hour"\|"day", retry_after}`; 409 once verified. |
@@ -60,7 +60,7 @@ A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens ne
 
 Verification mail goes through Resend's HTTPS API from `Field Agents <MAIL_FROM>` (a var in `wrangler.toml`: `no-reply@news.firatada.com`; the domain must be verified in the Resend team the key belongs to), using the Worker secret `RESEND_API_KEY`. Without the secret the Worker still runs: `/signup` stores everything, answers `mail: "disabled"` and sends nothing. The mail is a service message only: HTML with the mascot and one button, and a plain-text part carrying the address, in Turkish when the sign-up's locale is Turkish, else English (`src/mail.js`). `src/mascot.js` is made from `mascot/logo.png` by `python tools/mail-mascot.py`.
 
-Set the secret (never in the repo), in `server/`: `npx -y wrangler@4 secret put RESEND_API_KEY`, then paste the key at the prompt.
+Set the secret (never in the repo), in `server/`: `npx -y wrangler@4 secret put RESEND_API_KEY`, then paste the key at the prompt. Do not pipe it in from Windows PowerShell, which puts a byte order mark before it; the Worker cuts the key to printable ASCII all the same. A failed send logs `mail_failed`, the reason and Resend's message (addresses and keys cut out): read it with `npx -y wrangler@4 tail claude-plus-api`.
 
 ## Free plan
 

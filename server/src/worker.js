@@ -80,16 +80,31 @@ function message(env, base, to, lang, link) {
   return { from: `${MAIL_NAME} <${env.MAIL_FROM || DEFAULT_MAIL_FROM}>`, to: [to], subject: m.subject, html: m.html, text: m.text };
 }
 
+// "" when Resend took the mail, else a short reason that holds no secret and no address: "resend_<status>_<error name>",
+// or "fetch_<exception>" when the request never left. An exception's own message is never kept: it can quote the
+// header, which is the key. The key is cut to printable ASCII first: a secret piped in by Windows PowerShell starts
+// with a byte order mark, which Resend refuses ("API key is invalid") and which makes the runtime log the whole header.
 async function resend(env, path, payload) {
+  let reason;
   try {
     const r = await fetch("https://api.resend.com" + path, {
       method: "POST",
-      headers: { authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json" },
+      headers: { authorization: "Bearer " + String(env.RESEND_API_KEY).replace(/[^\x21-\x7e]/g, ""), "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return r.ok;
-  } catch { return false; }
+    if (r.ok) return "";
+    const e = await r.json().catch(() => null);
+    reason = `resend_${r.status}_${String(e?.name || "unknown").replace(/[^A-Za-z_]/g, "").slice(0, 40)}`;
+    console.log("mail_failed", reason, scrub(e?.message));
+  } catch (e) {
+    reason = "fetch_" + String(e?.name || "Error").replace(/[^A-Za-z]/g, "").slice(0, 30);
+    console.log("mail_failed", reason);
+  }
+  return reason;
 }
+
+// Resend's error text without any address or key it may quote.
+const scrub = (s) => String(s || "").replace(/\S+@\S+/g, "[address]").replace(/re_[A-Za-z0-9_]+/g, "[key]").slice(0, 200);
 
 // Takes `n` of the day's mails, all or none.
 async function reserve(env, t, n) {
@@ -107,12 +122,12 @@ const tokenFor = (env, hash) =>
 const tokenOf = async (env, token) => tokenFor(env, await sha256(token));
 const choicesOf = (k) => { try { return JSON.parse(k.choices) || {}; } catch { return {}; } };
 
-// A new link for one app token: "sent", "queued" (the day's cap), "failed" or "disabled" (no key). A link made for
-// that token before stops working as soon as the new one is made.
+// A new link for one app token: {mail: "sent", "queued" (the day's cap), "failed" (with mail_reason) or "disabled"
+// (no key)}. A link made for that token before stops working as soon as the new one is made.
 async function sendLink(env, base, k, t) {
   if (env.RESEND_API_KEY && !(await reserve(env, t, 1))) {
     await env.DB.prepare("UPDATE app_tokens SET queued_at = ? WHERE token_hash = ?").bind(t, k.token_hash).run();
-    return "queued";
+    return { mail: "queued" };
   }
   const link = newToken();
   await env.DB.batch([
@@ -121,9 +136,10 @@ async function sendLink(env, base, k, t) {
       .bind(await sha256(link), k.account_id, t, t + VERIFY_TTL_HOURS * 3600, k.token_hash),
     env.DB.prepare("UPDATE app_tokens SET queued_at = NULL WHERE token_hash = ?").bind(k.token_hash),
   ]);
-  if (!env.RESEND_API_KEY) return "disabled";
+  if (!env.RESEND_API_KEY) return { mail: "disabled" };
   const lang = languageOf(choicesOf(k).locale || k.locale);
-  return (await resend(env, "/emails", message(env, base, k.email, lang, link))) ? "sent" : "failed";
+  const reason = await resend(env, "/emails", message(env, base, k.email, lang, link));
+  return reason ? { mail: "failed", mail_reason: reason } : { mail: "sent" };
 }
 
 // The daily run's part: the mails the cap held back, oldest first, as many as today allows, in one call to Resend
@@ -154,7 +170,7 @@ export async function sendQueue(env, t) {
   ]);
   const base = env.PUBLIC_URL || PUBLIC_URL;
   const mails = made.map((m) => message(env, base, m.k.email, languageOf(choicesOf(m.k).locale || m.k.locale), m.link));
-  if (!(await resend(env, "/emails/batch", mails))) return 0; // still queued: the next run tries again
+  if (await resend(env, "/emails/batch", mails)) return 0; // still queued: the next run tries again
   await env.DB.prepare("UPDATE app_tokens SET queued_at = NULL WHERE token_hash IN " + these).bind(rows).run();
   return made.length;
 }
@@ -220,10 +236,10 @@ async function signup(env, request, t) {
     ...choiceStatements(env, choices, t, "token_hash", tokenHash),
   ]);
   const k = await tokenFor(env, tokenHash);
-  let mail = env.RESEND_API_KEY ? "sent" : "disabled";
+  let sent = { mail: env.RESEND_API_KEY ? "sent" : "disabled" };
   // a known address is mailed within the same limits as a resend, so nobody can flood it by signing up again
-  if (!k.apply || !(await overLimit(env, tokenHash, k.account_id, t))) mail = await sendLink(env, new URL(request.url).origin, k, t);
-  return json(200, { account_token: token, pending: true, mail });
+  if (!k.apply || !(await overLimit(env, tokenHash, k.account_id, t))) sent = await sendLink(env, new URL(request.url).origin, k, t);
+  return json(200, { account_token: token, pending: true, ...sent });
 }
 
 const page = (status, lang, kind) =>
@@ -275,7 +291,7 @@ async function resendMail(env, request, t) {
   if (k.verified_at) return fail(409, "already_verified");
   const over = await overLimit(env, k.token_hash, k.account_id, t);
   if (over) return json(429, { error: "resend_limit", ...over });
-  return json(200, { ok: true, mail: await sendLink(env, new URL(request.url).origin, k, t) });
+  return json(200, { ok: true, ...(await sendLink(env, new URL(request.url).origin, k, t)) });
 }
 
 // A waiting app gives another address. An account that is only this app's is renamed; otherwise (the new address is
@@ -309,7 +325,7 @@ async function changeEmail(env, request, t) {
     }
   }
   const now = await tokenFor(env, k.token_hash);
-  return json(200, { ok: true, mail: await sendLink(env, new URL(request.url).origin, now, t) });
+  return json(200, { ok: true, ...(await sendLink(env, new URL(request.url).origin, now, t)) });
 }
 
 // The marketing choice changed: a new record, unless it is what the last one says.

@@ -338,6 +338,30 @@ test("a batch Resend refuses stays queued for the next run", async () => {
   s.done();
 });
 
+test("a key stored with a byte order mark and a newline is sent clean", async () => {
+  const s = setup({ RESEND_API_KEY: "\uFEFFre_test\r\n" });
+  try {
+    assert.equal((await s.call("POST", "/signup", signupBody())).json.mail, "sent");
+    assert.equal(s.sent.at(-1).init.headers.authorization, "Bearer re_test");
+  } finally { s.done(); }
+});
+
+test("a mail that fails says why, without the key or the address", async () => {
+  const s = setup(KEY);
+  const logged = [], log = console.log;
+  console.log = (...a) => logged.push(a.join(" "));
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ name: "validation_error", message: "API key re_test is invalid for ada@example.invalid" }), { status: 400 });
+    const a = (await s.call("POST", "/signup", signupBody())).json;
+    assert.deepEqual([a.mail, a.mail_reason], ["failed", "resend_400_validation_error"]);
+    globalThis.fetch = async () => { throw new TypeError("bad header Bearer re_test"); };
+    const b = (await s.call("POST", "/resend", { account_token: a.account_token })).json;
+    assert.deepEqual([b.mail, b.mail_reason], ["failed", "fetch_TypeError"]);
+    assert.equal(logged.length, 2);
+    assert.doesNotMatch(logged.join(" "), /re_test|example/);
+  } finally { console.log = log; s.done(); }
+});
+
 test("the mascot comes from the Worker: a 240 px PNG, cached", async () => {
   const s = setup();
   const r = await handle(new Request(BASE + "/mascot.png"), s.env, T0);
