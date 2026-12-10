@@ -1649,3 +1649,11 @@ Kept: a click on the front terminal or a typing key in it also chooses it (`note
 ## 2026-12-10 Only the shown tab stands out; working tabs stop breathing
 
 The maintainer: "Only the SELECTED tab must be prominent, and make it even MORE prominent. The other tabs breathe: I never asked for that. Do nothing to the other tabs." Removed the breathing (2026-12-09) whole. Shown tab: edge and feet #bdbdbd to #6e6e6e, lift 12 % / 4 px to 22 % / 6 px, name thickened by a .45 px text stroke (a 700 weight would change its width and wrapping). The base line stays #bdbdbd, so nothing under another tab changes. White face not used: the shown tab's fill is the surface it opens into, and the others are already white. Seen at 100 % in headless Edge with ten tabs; `test-tab-order.py`, `test-states.py`, `test-reply.py Tabs HeadLink LivePage` pass.
+
+## 2026-12-10 "card" in reply-tab.log seconds after a panel start
+
+- Report: the shown tab changed with reason `card` 5 and 8 s after two starts (16:11:55, 16:43:36), no card pressed.
+- Read: `pick_card()` is reached only from the page (`Api.click`, `Api.open`); no start-up code, restore or Python path calls it. No other session's tool calls sent input at those times. At 16:43:55 a prompt was typed in the picked session's terminal, so a real press there is not ruled out. What fired the event on the live panel was not established.
+- Hidden instance (`tools/start-tab-trial.py`), old code: a `click` event with no press logged `card` (`card_press <- click`); the start showed the newest typed session ("new session") although another session's terminal was in front.
+- Fix, kept: a card counts only after button down and up on it (or Enter/Space without a modifier); the start shows the front terminal's tab, else the saved one, logged `start`. New code: the click, double click and Ctrl+Enter without a press log nothing; a full press logs `card`; start logs `- -> bravo start` (front) and `- -> alpha start` (saved).
+- `card-press-trial.py` 15/15; its and the other trials' card clicks now send down, up, click. `test-new-session.py` fails to load (`click() not found once`), the same on the commit before.

@@ -248,7 +248,7 @@ def main():
                     time.sleep(0.001)
             t = threading.Thread(target=sample, daemon=True)
             t.start()
-            panel.window.evaluate_js("document.querySelector('.card[data-id=\"%s\"]').click()" % cpt.sid(target))
+            panel.window.evaluate_js("(c => ['pointerdown', 'pointerup', 'click'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0, detail: 1}))))(document.querySelector('.card[data-id=\"%s\"]'))" % cpt.sid(target))
             if shot:
                 ist.capture(panel.hwnd, os.path.join(out, "panel.png"))
             time.sleep(max(0, 0.6 - ms() / 1000))

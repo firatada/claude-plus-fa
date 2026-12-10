@@ -1252,6 +1252,7 @@ VOICE_LOG = os.path.join(STATE_DIR, "voice.log")  # the hidden Claude Code and e
 SEND_LOG = os.path.join(STATE_DIR, "reply-send.log")  # one line per step of every Send to Session (no text sent)
 TAB_LOG = os.path.join(STATE_DIR, "reply-tab.log")  # why the Reply window's shown tab changed, session ids only
 TAB_LOG_LINES = 300
+SHOWN_FILE = os.path.join(STATE_DIR, "reply-shown.txt")  # the session id the Reply window shows, for the next start
 PRESS_SETTLE = 0.5  # seconds after a card's or tab's press while the terminal it raised is not followed
 ACT_WAIT = 2.0      # seconds a click or a switching key counts as what brought a terminal to the front
 SWITCH_KEYS = (0x01, 0x02, 0x04, 0x09, 0x12, 0x5B, 0x5C)  # mouse buttons, Tab, Alt, the Windows keys
@@ -2963,7 +2964,7 @@ WHISPER_UNSET = ("Dictation is set to \"whisper\", but no \"dictation_url\" is s
 
 def tab_log(path, old, new, why):
     """A line saying the Reply window's shown tab went from session old to new, and why (tab press, card,
-    terminal-click, terminal-key, alt-tab, windows-key, tab-key, user-prompt, new session, session closed, restore),
+    terminal-click, terminal-key, alt-tab, windows-key, tab-key, user-prompt, new session, session closed, start),
     or "ignored: ..." when a terminal in front did not take it; the last TAB_LOG_LINES lines are kept. No text, no
     names."""
     try:
@@ -2977,6 +2978,29 @@ def tab_log(path, old, new, why):
             f.writelines(lines[-(TAB_LOG_LINES - 1):] + [line])
     except OSError:
         pass
+
+
+def load_shown(path):
+    """The session the Reply window showed last, None when none was kept."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except (OSError, UnicodeError):
+        return None
+
+
+def save_shown(path, sid):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(sid)
+    except OSError:
+        pass
+
+
+def start_tab(ids, front, restored, saved):
+    """The tab the panel starts on: the session of the terminal in front (front), else the one shown before (restored:
+    handed over by the panel an update replaced; saved: SHOWN_FILE), else none, so shown_tab() takes the newest."""
+    return next((s for s in (front, restored, saved) if s in ids), None)
 
 
 def shown_tab(ids, shown, pick):
@@ -6531,7 +6555,8 @@ class Panel:
             except Exception:
                 self.drafts = None
         self.reads, self.tabs, self.reply_sid, self.reply_pick = {}, [], None, None
-        self.pick_why = "restore"  # what made reply_pick, for reply-tab.log
+        self.pick_why = "start"  # what made reply_pick, for reply-tab.log
+        self.tab_started = False  # whether the first look at the listed sessions has chosen a tab (start_pick())
         self.presses, self.press_until = 0, 0.0  # a card or tab press bringing its terminal forward (pressed())
         self.tab_order, self.tab_dragging = [], False  # the tabs' order as last kept; a tab being dragged
         self.swept = 0.0  # when the pictures pasted into answer boxes were last swept (reply_tabs())
@@ -9430,6 +9455,18 @@ class Panel:
                 continue
             self.reply_pick, self.pick_why = (s["id"], time.time()), "user-prompt"
 
+    def start_pick(self, ids):
+        """The first look after the panel starts: the tab of the terminal in front, else the one shown before. A card
+        or a tab the user has already pressed stands."""
+        if self.pick_why != "start":
+            return
+        fg = user32.GetForegroundWindow()
+        s = fg and front_session((fg, window_title(fg)), None, self.sessions,
+                                 lambda o: self.wins.get(o.get("pid")), own)
+        sid = start_tab(ids, s["id"] if s else None, self.reply_pick and self.reply_pick[0], load_shown(SHOWN_FILE))
+        if sid:
+            self.reply_pick = (sid, time.time())
+
     def update_reply(self):
         """Every live pass, scan and list change: the tabs and the session shown, and what the reply window shows
         (its head goes with update_strip()). The tab shown stays until the user changes it (shown_tab()): a tab or a
@@ -9438,11 +9475,19 @@ class Panel:
             return
         self.tabs = tabs = self.reply_tabs()
         self.typed_here(tabs)
+        ids = [x["s"]["id"] for x in tabs]
+        start = self.scanned and not self.tab_started
+        if start:
+            self.tab_started = True
+            self.start_pick(ids)
         pick = self.reply_pick[0] if self.reply_pick else None
-        sid = shown_tab([x["s"]["id"] for x in tabs], self.reply_sid, pick)
+        sid = shown_tab(ids, self.reply_sid, pick)
         if sid != self.reply_sid:
-            why = self.pick_why if sid == pick else "session closed" if self.reply_sid else "new session"
+            why = (self.pick_why if sid == pick else "start" if start else
+                   "session closed" if self.reply_sid else "new session")
             tab_log(TAB_LOG, self.reply_sid, sid, why)
+            if sid:
+                save_shown(SHOWN_FILE, sid)
         self.reply_sid = sid
         self.push_reply()
 

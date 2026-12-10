@@ -2890,6 +2890,12 @@ addEventListener("click", e => { if (swallow) { swallow = false; e.stopPropagati
 // A second click on an open session's card minimises the window its first click raised (the panel decides), so the
 // second click of a double click is ignored: a double click counts as one click there, not as raise and minimise.
 let dblAt = 0, firstClick = null;
+// Only a press the user made counts as one (it chooses the Reply window's tab): the primary button down and up on the
+// same card, or Enter or Space on the focused card. A click event that comes with neither does nothing.
+let downOn = null, pressOn = null;
+const idUnder = e => { const c = e.button === 0 && e.target.closest && e.target.closest(".card[data-id]"); return c ? c.dataset.id : null; };
+addEventListener("pointerdown", e => { downOn = idUnder(e); pressOn = null; }, true);
+addEventListener("pointerup", e => { pressOn = downOn && idUnder(e) === downOn ? downOn : null; downOn = null; }, true);
 // A press on an open session's card brings its terminal forward (agent-panel.pyw focus_session()), so it must not
 // activate the panel first: Windows would raise the panel with the strip and the Reply window over that terminal at
 // the press, and the click would put them back under it a moment later, a flicker of all three (measured
@@ -2917,14 +2923,14 @@ addEventListener("blur", () => quietSet(false));
 for (const box of [list, $("drop")]) {
 box.addEventListener("click", e => {
   const c = cardOf(e);
-  if (!c || e.detail > 1) return;
+  if (!c || e.detail > 1 || pressOn !== c.dataset.id) return;
   const p = api().click(c.dataset.id);
   firstClick = {id: c.dataset.id, p};
   p.then(r => setTimeout(() => { if (Date.now() - dblAt > (state.dbl || 500) + 100) reply(c)(r); }, (state.dbl || 500) + 50));
 });
 box.addEventListener("dblclick", e => {
   const c = cardOf(e);
-  if (!c) return;
+  if (!c || pressOn !== c.dataset.id) return;
   dblAt = Date.now();
   // nothing to open (its folder is gone, or it is open already): the single click's answer stands
   const first = firstClick && firstClick.id === c.dataset.id ? firstClick.p : Promise.resolve(null);
@@ -2944,7 +2950,7 @@ box.addEventListener("keydown", e => {
   const c = e.target.closest && e.target.closest(".card[data-id]"), s = c && find(c.dataset.id);
   if (!s) return;
   // a held key repeats about 30 times a second: only its first press counts, or a closed card opened once per repeat
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (e.repeat) return; (s.status || !s.here ? api().click(s.id) : api().open(s.id)).then(reply(c)); }
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return; (s.status || !s.here ? api().click(s.id) : api().open(s.id)).then(reply(c)); }
   else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     e.preventDefault();
     const r = c.getBoundingClientRect();

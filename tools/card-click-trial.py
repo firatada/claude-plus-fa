@@ -232,7 +232,7 @@ def main():
             if not noact:
                 set_fg(panel.hwnd)  # Windows activates a window pressed on, unless it takes no activation
             print(k, "pressed", over(), "no activation" if noact else "activated", flush=True)
-            panel.window.evaluate_js("document.querySelector('.card[data-id=\"%s\"]').click()" % sid)
+            panel.window.evaluate_js("(c => ['pointerdown', 'pointerup', 'click'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0, detail: 1}))))(document.querySelector('.card[data-id=\"%s\"]'))" % sid)
             time.sleep(2.5)
             counts = {"panel": json.loads(panel.window.evaluate_js("JSON.stringify(window.__n)")),
                       "reply": json.loads(panel.reply.evaluate_js("JSON.stringify(window.__n)"))}

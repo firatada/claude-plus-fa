@@ -97,6 +97,7 @@ def main():
         ist.capture(ns["own_window"](ns["TITLE"]), os.path.join(out, "1-list.png"))
         # a single click, then a double click, as the page's own handlers get them
         panel.window.evaluate_js("""(() => { const c = document.querySelector('.card[data-id="%s"]');
+          ['pointerdown', 'pointerup'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0})));
           c.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
           c.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}));
           c.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, detail: 2})); })()""" % GDRIVE_ID)

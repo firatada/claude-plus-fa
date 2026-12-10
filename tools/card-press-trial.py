@@ -235,7 +235,7 @@ def main():
             panel.raised = None
             before = drawn()
             t = time.perf_counter()
-            panel.window.evaluate_js("document.querySelector('.card[data-id=\"%s\"]').click()" % sid(target))
+            panel.window.evaluate_js("(c => ['pointerdown', 'pointerup', 'click'].forEach(t => c.dispatchEvent(new PointerEvent(t, {bubbles: true, button: 0, detail: 1}))))(document.querySelector('.card[data-id=\"%s\"]'))" % sid(target))
             ok = wait(target, 6)
             ms = round((time.perf_counter() - t) * 1000)
             if label == "already in front":

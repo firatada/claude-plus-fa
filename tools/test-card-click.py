@@ -268,7 +268,7 @@ class PressPicks(unittest.TestCase):
                     "shut": {"id": "shut", "status": None, "pid": None}}
 
         class P:
-            reply_pick, pick_why, presses, press_until = None, "restore", 0, 0.0
+            reply_pick, pick_why, presses, press_until = None, "start", 0, 0.0
             front_key, terminals, reply_mod, reply_sid = None, [], True, "a"
             front_sid, acted = None, float("inf")  # the user has just clicked, unless a test says otherwise
             acted_how, touch = "terminal-click", None
@@ -356,6 +356,19 @@ class PressPicks(unittest.TestCase):
 
 
 class TabLog(unittest.TestCase):
+    def test_the_panel_starts_on_the_front_terminals_tab_else_the_one_shown_before(self):
+        ns = take({"start_tab", "load_shown", "save_shown"}, set())
+        f = ns["start_tab"]
+        self.assertEqual(f(["n", "a", "b"], "b", None, "a"), "b")
+        self.assertEqual(f(["n", "a", "b"], None, None, "a"), "a")
+        self.assertEqual(f(["n", "a", "b"], None, "b", "a"), "b")  # handed over by the panel an update replaced
+        self.assertIsNone(f(["n"], None, None, "gone"))  # shown_tab() then takes the newest
+        with tempfile.TemporaryDirectory(prefix="claude-plus-test-shown-") as d:
+            path = os.path.join(d, "reply-shown.txt")
+            self.assertIsNone(ns["load_shown"](path))
+            ns["save_shown"](path, "a")
+            self.assertEqual(ns["load_shown"](path), "a")
+
     def test_the_shown_tab_stays_until_the_user_chooses(self):
         f = take({"shown_tab"}, set())["shown_tab"]
         self.assertEqual(f(["n", "a", "b"], "a", None), "a")  # a newer prompt elsewhere moves nothing
