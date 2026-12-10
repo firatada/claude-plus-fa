@@ -1639,3 +1639,9 @@ The maintainer: pressing a session's card makes the panel vanish for a moment an
 Kept: `rising()` holds the panel until the terminal is up (0.6 s at most); `put_down()` keeps it topmost over the minimise. After: 0 ms in all fifteen cases. Not measured on a real Windows Terminal: the rise delay is simulated.
 
 `test-new-session.py` stops with "click() not found once" on `ecb4e71` too; not touched.
+
+## 2026-12-10: the front terminal's session not shown in the Reply window
+
+The maintainer: a session's terminal in front, the Reply window still on another tab. Measured with `tools/tab-follow-trial.py` (hidden instance; keys, mouse and foreground simulated) on 4fa597a: followed were a click on the window, the taskbar, back from minimised, Alt+Tab, Win+number, a WT tab click, Ctrl+Tab, Ctrl+Alt+number. Not followed: Ctrl+PageDown, a click or typing in a terminal already in front (also one raised by a program, or there since a panel restart). Cause: only a *change* of the front window or tab was looked at, and only with a mouse button, Tab, Alt or Windows key.
+Kept: a click on the front terminal or a typing key in it also chooses it (`note_touch()`). A typing key does not set `acted`, so typing in one terminal while a program raises another moves nothing. After: 22 of 22 cases.
+`test-reply.py` `Tabs.test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab` still fails (the page, not touched).

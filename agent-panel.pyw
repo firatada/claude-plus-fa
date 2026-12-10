@@ -1255,6 +1255,11 @@ TAB_LOG_LINES = 300
 PRESS_SETTLE = 0.5  # seconds after a card's or tab's press while the terminal it raised is not followed
 ACT_WAIT = 2.0      # seconds a click or a switching key counts as what brought a terminal to the front
 SWITCH_KEYS = (0x01, 0x02, 0x04, 0x09, 0x12, 0x5B, 0x5C)  # mouse buttons, Tab, Alt, the Windows keys
+# keys that count as typing in the terminal in front: all but Shift, Ctrl, Alt, Caps Lock, Print Screen, the Windows
+# keys, Num and Scroll Lock, the left and right modifiers and the browser, volume and media keys
+TYPING_KEYS = tuple(k for k in range(0x08, 0xFF) if k not in (0x10, 0x11, 0x12, 0x14, 0x2C, 0x5B, 0x5C, 0x90, 0x91)
+                    and not 0xA0 <= k <= 0xB7)
+TOUCH_SETTLE = 0.3  # seconds after a click or key in the front terminal before its tab in view is read
 QUOTE = (os.path.join(os.path.dirname(os.path.abspath(__file__)), "quote-reply.py"),  # run from the repo
          os.path.join(os.path.expanduser("~"), ".claude", "hooks", "quote-reply.py"))  # installed
 VIEW_TITLE = "Field Agents Screenshot"
@@ -2957,8 +2962,10 @@ WHISPER_UNSET = ("Dictation is set to \"whisper\", but no \"dictation_url\" is s
 
 
 def tab_log(path, old, new, why):
-    """A line saying the Reply window's shown tab went from session old to new, and why (tab press, card, terminal,
-    user-prompt, new session, session closed, restore); the last TAB_LOG_LINES lines are kept. No text, no names."""
+    """A line saying the Reply window's shown tab went from session old to new, and why (tab press, card,
+    terminal-click, terminal-key, alt-tab, windows-key, tab-key, user-prompt, new session, session closed, restore),
+    or "ignored: ..." when a terminal in front did not take it; the last TAB_LOG_LINES lines are kept. No text, no
+    names."""
     try:
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
@@ -3033,6 +3040,16 @@ def front_state(hwnd, fg, top, title, name, shared):
     if shared and name and name not in title:
         return "another tab is showing"
     return ""
+
+
+def switch_how(keys):
+    """What brought a window forward, for reply-tab.log: keys is watch_clicks()'s look at SWITCH_KEYS."""
+    down = lambda *ks: any(keys[k] & 0x8001 for k in ks)
+    if down(0x12):
+        return "alt-tab"
+    if down(0x5B, 0x5C):
+        return "windows-key"
+    return "tab-key" if down(0x09) else "terminal-click"
 
 
 def own(hwnd):
@@ -6521,6 +6538,8 @@ class Panel:
         self.front_key = None  # (window, shown name) in front at the last poll turn (follow_terminal)
         self.front_sid = None  # (window, session) last seen in the window in front: a new title alone is no switch
         self.acted = 0.0  # when a mouse button or a switching key was last down (watch_clicks())
+        self.acted_how = None  # which, as reply-tab.log says it
+        self.touch = None  # (window, time, how): the last click or key in the session terminal in front
         self.typed_seen = {}  # session -> when its last typed prompt was written (typed_here())
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
@@ -7754,21 +7773,27 @@ class Panel:
 
     def watch_clicks(self):
         """Its own thread, every CLICK_EVERY, with GetAsyncKeyState (no hook: the mouse and the keyboard never wait
-        for this process, and no key is read but Ctrl and SWITCH_KEYS). It notes when a mouse button or a key that
-        switches windows was last down (self.acted: follow_terminal() takes a terminal coming forward as the user's
-        only just after one), and the last Ctrl+click of the primary mouse button on a session window, as
+        for this process). It notes when a mouse button or a key that switches windows was last down (self.acted:
+        follow_terminal() takes a terminal coming forward as the user's only just after one); while a session window
+        is in front, a click on it or a key typed in it (self.touch, note_touch(): only that something went down,
+        never which key, and nothing of it is kept); and the last Ctrl+click of the primary mouse button on a session window, as
         self.link_click = (that window, time). A press is the button going down between two looks, or Windows'
         pressed-since-last-look bit for a tap shorter than CLICK_EVERY; the window is the one under the cursor
         (WindowFromPoint's root), not only the foreground, so a Ctrl+click that also activates a terminal counts."""
         down, looking, pt = False, False, wt.POINT()
+        at, held_before = None, set()  # the session window of the last look, and what was down then
         while True:
             keys = {k: user32.GetAsyncKeyState(k) for k in SWITCH_KEYS}
             if any(v & 0x8001 for v in keys.values()):
-                self.acted = time.time()
-            if user32.GetForegroundWindow() not in self.wins.values():
+                self.acted, self.acted_how = time.time(), switch_how(keys)
+            fg = user32.GetForegroundWindow()
+            if fg not in self.wins.values():
                 down = looking = False
+                at = None
                 time.sleep(CLICK_EVERY)
                 continue
+            held_before = self.note_touch(fg, keys, held_before, fg == at)
+            at = fg
             button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
             state = keys[button]
             if not looking:  # the pressed-since bit may be from a press made elsewhere: only a held button counts
@@ -7782,6 +7807,27 @@ class Panel:
                     self.link_click = (root, time.time())
             down = held
             time.sleep(CLICK_EVERY)
+
+    def note_touch(self, fg, keys, before, same):
+        """One look at the session window fg in front: a mouse button that went down over it, or a typing key that
+        went down (with neither Alt nor a Windows key held: those switch windows), is self.touch. before: what was
+        down at the last look; same: that look saw this window too, so what was already down when it came forward
+        is no act in it. A key while a press brings a terminal forward may be the panel's own (the Ctrl+Tab walk).
+        Returns what is down now."""
+        look = {k: keys[k] if k in keys else user32.GetAsyncKeyState(k) for k in (0x01, 0x02, 0x04) + TYPING_KEYS}
+        went = {k for k, v in look.items() if v & 0x8001} - before
+        held = {k for k, v in look.items() if v & 0x8000}
+        if not same or not went:
+            return held
+        if went & {0x01, 0x02, 0x04}:
+            pt = wt.POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+            h = user32.WindowFromPoint(pt)
+            if h and user32.GetAncestor(h, 2) == fg:  # GA_ROOT: not a click on the panel or a Reply window tab
+                self.touch = (fg, time.time(), "terminal-click")
+        elif not any(keys[k] & 0x8000 for k in (0x12, 0x5B, 0x5C)) and not (self.presses or self.press_until):
+            self.touch = (fg, time.time(), "terminal-key")
+        return held
 
     def on_flash(self, flash):
         """A window flashed. When it is the link the user just Ctrl+clicked in the session window still in front
@@ -9311,12 +9357,13 @@ class Panel:
         return tabs
 
     def follow_terminal(self, raw, front):
-        """Each poll turn: when the user has brought a session's terminal to the front (a click on it, the taskbar,
-        Alt+Tab, another tab of a shared terminal), the reply window shows that session, as a tab press does. A
-        window that comes forward with no click or switching key just before (ACT_WAIT: a program raised it, a window
-        over it closed) changes nothing, nor does a new title of the session already in front. The panel's own
-        windows (the panel, the strip, the reply window) and windows that are no session's terminal leave the tab
-        alone; nothing is focused. True when the tab changed.
+        """Each poll turn: when the user is at a session's terminal, the reply window shows that session, as a tab
+        press does. That is: they brought it to the front (a click, the taskbar, Alt+Tab, another tab of a shared
+        terminal: a mouse button or a switching key within ACT_WAIT), or they clicked or typed in it while it was in
+        front (self.touch), however it got there. A window that comes forward with neither (a program raised it, a
+        window over it closed) changes nothing until it is clicked or typed in, nor does a new title of the session
+        already in front. The panel's own windows (the panel, the strip, the reply window) and windows that are no
+        session's terminal leave the tab alone; nothing is focused. True when the tab changed.
         While a press brings a terminal forward (pressed()) the window in front is only noted: the press has chosen
         the session, and the terminal on its way may show another tab (a Ctrl+Tab walk, a session with no name)."""
         before, self.front_key = self.front_key, front
@@ -9324,22 +9371,47 @@ class Panel:
         self.terminals = note_terminal(self.terminals, raw[0], set(self.wins.values()))
         if self.front_sid and self.front_sid[0] != raw[0]:
             self.front_sid = None
-        s = front_session(raw, before, self.sessions, lambda o: self.wins.get(o.get("pid")), own)
+        window = lambda o: self.wins.get(o.get("pid"))
+        s = front_session(raw, before, self.sessions, window, own)
         was = self.front_sid
         if s:
             self.front_sid = (raw[0], s["id"])
+        new_window = not before or before[0] != raw[0]
         if self.presses:
             return False
         if self.press_until:  # at least one turn past PRESS_SETTLE notes what the press left in front
             if time.time() >= self.press_until:
                 self.press_until = 0.0
             return False
-        if not s or self.front_sid == was or time.time() - self.acted > ACT_WAIT:
+        now, touch = time.time(), self.touch
+        if touch and (touch[0] != raw[0] or now - touch[1] > ACT_WAIT):
+            self.touch = touch = None  # made in a window no longer in front
+        if s and self.front_sid != was:
+            if now - self.acted <= ACT_WAIT:
+                return self.follow(s, self.acted_how or "terminal-click")
+            if touch:  # a key switched the tab inside this window (Ctrl+PageDown)
+                return self.follow(s, touch[2])
+            self.ignored(s["id"], "no click or key of yours brought it forward")
+        elif not s and new_window and raw[0] in self.wins.values():
+            self.ignored(None, "the front terminal's title shows no session")
+        if not touch or now - touch[1] < TOUCH_SETTLE:  # a click on another tab: its title comes a moment later
             return False
+        self.touch = None
+        s = front_session(raw, None, self.sessions, window, own)
+        return self.follow(s, touch[2]) if s else False
+
+    def follow(self, s, why):
+        """The user is at s's terminal: its tab is the one chosen. True when that changes the tab shown."""
         if not self.reply_mod or s["id"] not in {x["s"]["id"] for x in self.tabs}:
+            self.ignored(s["id"], "it has no tab")
             return False
-        self.reply_pick, self.pick_why = (s["id"], time.time()), "terminal"
+        self.reply_pick, self.pick_why = (s["id"], time.time()), why
         return s["id"] != self.reply_sid
+
+    def ignored(self, sid, why):
+        """A terminal that came to the front and did not take the tab, in reply-tab.log."""
+        if sid != self.reply_sid or sid is None:
+            tab_log(TAB_LOG, self.reply_sid, sid, "ignored: " + why)
 
     def typed_here(self, tabs):
         """A prompt the user has just typed in the terminal in front shows its session. Only the transcript's typed

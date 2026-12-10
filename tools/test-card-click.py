@@ -6,7 +6,7 @@
 # Run: python -I tools/test-card-click.py   (a fake user32 and fake windows: no window is touched)
 # The .pyw is never imported (that would trip its one-instance mutex): the functions are taken from it by ast; the
 # page's half runs in node.
-import ast, ctypes, json, os, re, subprocess, tempfile, unittest
+import ast, ctypes, json, os, re, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -257,9 +257,11 @@ class PressPicks(unittest.TestCase):
 
     def panel(self):
         ns = take({"front_session", "shown_name", "tab_session"},
-                  {"card_press", "pick_card", "pressed", "follow_terminal", "typed_here"})
+                  {"card_press", "pick_card", "pressed", "follow_terminal", "follow", "ignored", "typed_here"})
         self.fg = [0]
-        ns.update(re=re, PRESS_SETTLE=0.5, ACT_WAIT=2.0,
+        self.log = []
+        ns.update(re=re, PRESS_SETTLE=0.5, ACT_WAIT=2.0, TOUCH_SETTLE=0.3, TAB_LOG="",
+                  tab_log=lambda path, old, new, why: self.log.append((new, why)),
                   user32=type("U", (), {"GetForegroundWindow": lambda s: self.fg[0]})(), CLAUDE_TITLE=re.compile(r"^[^\w\s]{1,2}\s+\S"), own=lambda h: False,
                   note_terminal=lambda recent, h, wins: recent)
         sessions = {"a": {"id": "a", "status": "idle", "pid": 1}, "b": {"id": "b", "status": "idle", "pid": 2},
@@ -269,6 +271,7 @@ class PressPicks(unittest.TestCase):
             reply_pick, pick_why, presses, press_until = None, "restore", 0, 0.0
             front_key, terminals, reply_mod, reply_sid = None, [], True, "a"
             front_sid, acted = None, float("inf")  # the user has just clicked, unless a test says otherwise
+            acted_how, touch = "terminal-click", None
             wins = {1: 10, 2: 20}
             tabs = [{"s": sessions["a"]}, {"s": sessions["b"]}]
 
@@ -279,7 +282,7 @@ class PressPicks(unittest.TestCase):
         p.events = type("Q", (list,), {"put": list.append})()
         p.clicked = []
         p.click = lambda sid, toggle=True: p.clicked.append((sid, toggle, p.presses))
-        for n in ("card_press", "pick_card", "pressed", "follow_terminal", "typed_here"):
+        for n in ("card_press", "pick_card", "pressed", "follow_terminal", "follow", "ignored", "typed_here"):
             setattr(p, n, ns[n].__get__(p))
         return p
 
@@ -300,6 +303,25 @@ class PressPicks(unittest.TestCase):
         p.acted = 0.0
         p.follow_terminal((20, "✳ b"), (20, "b"))
         self.assertIsNone(p.reply_pick)
+        self.assertEqual(self.log, [("b", "ignored: no click or key of yours brought it forward")])
+
+    def test_a_key_in_the_terminal_already_in_front_shows_it(self):
+        p = self.panel()
+        p.acted = 0.0
+        front = lambda: p.follow_terminal((20, "✳ b"), (20, "b"))
+        front()  # raised by a program
+        p.touch = (20, time.time(), "terminal-key")
+        self.assertFalse(front())  # TOUCH_SETTLE not past yet
+        p.touch = (20, time.time() - 0.5, "terminal-key")
+        self.assertTrue(front())
+        self.assertEqual((p.reply_pick[0], p.pick_why, p.touch), ("b", "terminal-key", None))
+
+    def test_a_key_made_in_a_window_no_longer_in_front_is_dropped(self):
+        p = self.panel()
+        p.acted = 0.0
+        p.touch = (10, time.time() - 0.5, "terminal-key")  # typed in a's terminal, then a program raised b's
+        p.follow_terminal((20, "✳ b"), (20, "b"))
+        self.assertEqual((p.reply_pick, p.touch), (None, None))
 
     def test_a_new_title_of_the_session_in_front_is_no_switch(self):
         p = self.panel()
@@ -330,7 +352,7 @@ class PressPicks(unittest.TestCase):
         self.assertEqual(p.reply_pick[0], "b")
         front(20, "b")
         front(10, "a")
-        self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "terminal"))
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "terminal-click"))
 
 
 class TabLog(unittest.TestCase):
