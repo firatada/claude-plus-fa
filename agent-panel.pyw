@@ -1250,6 +1250,11 @@ SEND_SETTLE = 0.25     # seconds between the terminal coming in front and the pa
                        # Claude Code (a focus-in sequence) on its own, not in the same read as the pasted line
 VOICE_LOG = os.path.join(STATE_DIR, "voice.log")  # the hidden Claude Code and each take, why one went to Voice to Text (no text)
 SEND_LOG = os.path.join(STATE_DIR, "reply-send.log")  # one line per step of every Send to Session (no text sent)
+TAB_LOG = os.path.join(STATE_DIR, "reply-tab.log")  # why the Reply window's shown tab changed, session ids only
+TAB_LOG_LINES = 300
+PRESS_SETTLE = 0.5  # seconds after a card's or tab's press while the terminal it raised is not followed
+ACT_WAIT = 2.0      # seconds a click or a switching key counts as what brought a terminal to the front
+SWITCH_KEYS = (0x01, 0x02, 0x04, 0x09, 0x12, 0x5B, 0x5C)  # mouse buttons, Tab, Alt, the Windows keys
 QUOTE = (os.path.join(os.path.dirname(os.path.abspath(__file__)), "quote-reply.py"),  # run from the repo
          os.path.join(os.path.expanduser("~"), ".claude", "hooks", "quote-reply.py"))  # installed
 VIEW_TITLE = "Field Agents Screenshot"
@@ -2947,6 +2952,33 @@ def dictation_mode():
 # the line an answer box shows when "dictation" is "whisper" but no Voice to Text server is set
 WHISPER_UNSET = ("Dictation is set to \"whisper\", but no \"dictation_url\" is set in claude-plus.local.json. "
                  "Set it, or remove \"dictation\" to dictate through Claude Code.")
+
+
+def tab_log(path, old, new, why):
+    """A line saying the Reply window's shown tab went from session old to new, and why (tab press, card, terminal,
+    user-prompt, new session, session closed, restore); the last TAB_LOG_LINES lines are kept. No text, no names."""
+    try:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+        line = "%s %s -> %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), old or "-", new or "-", why)
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines(lines[-(TAB_LOG_LINES - 1):] + [line])
+    except OSError:
+        pass
+
+
+def shown_tab(ids, shown, pick):
+    """The session the Reply window shows. ids: the sessions with a tab, newest prompt first; shown: the one shown
+    until now; pick: the one the user chose last. It stays until the user chooses another: only when neither has a
+    tab (the first look, the one shown has closed) is it the newest."""
+    if pick in ids:
+        return pick
+    if shown in ids:
+        return shown
+    return ids[0] if ids else None
 
 
 def append_log(path, *a):
@@ -5599,7 +5631,7 @@ class Api:
         self._p.events.put("scale")
 
     def click(self, sid):
-        return self._p.click(sid)
+        return self._p.card_press(sid)
 
     def quiet(self, on):
         self._p.quiet(bool(on))
@@ -5608,6 +5640,7 @@ class Api:
         self._p.raise_panel()  # a right-click on an open session's card: its menu takes the keyboard (quiet())
 
     def open(self, sid):
+        self._p.pick_card(sid)
         return self._p.open(sid)
 
     def new_folders(self):
@@ -6479,9 +6512,14 @@ class Panel:
             except Exception:
                 self.drafts = None
         self.reads, self.tabs, self.reply_sid, self.reply_pick = {}, [], None, None
+        self.pick_why = "restore"  # what made reply_pick, for reply-tab.log
+        self.presses, self.press_until = 0, 0.0  # a card or tab press bringing its terminal forward (pressed())
         self.tab_order, self.tab_dragging = [], False  # the tabs' order as last kept; a tab being dragged
         self.swept = 0.0  # when the pictures pasted into answer boxes were last swept (reply_tabs())
         self.front_key = None  # (window, shown name) in front at the last poll turn (follow_terminal)
+        self.front_sid = None  # (window, session) last seen in the window in front: a new title alone is no switch
+        self.acted = 0.0  # when a mouse button or a switching key was last down (watch_clicks())
+        self.typed_seen = {}  # session -> when its last typed prompt was written (typed_here())
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
         self.raised = None  # (session id, window) the last card click raised, while nothing else came forward (put_away)
@@ -6662,8 +6700,12 @@ class Panel:
                         self.toggle_reply(False)
                     elif ev.startswith("pin:"):
                         self.toggle_pin(float(ev[4:]))
+                    elif ev.startswith("card:"):  # a card pressed: its tab at once, whatever its terminal does
+                        self.leave_box(ev[5:])
+                        self.update_reply()
+                        self.update_strip()
                     elif ev.startswith("tab:"):
-                        self.reply_pick = (ev[4:], time.time())
+                        self.reply_pick, self.pick_why = (ev[4:], time.time()), "tab press"
                         self.update_reply()
                         if not self.reply_open:
                             self.set_reply_open(True)
@@ -7654,21 +7696,24 @@ class Panel:
             user32.DispatchMessageW(ctypes.byref(msg))
 
     def watch_clicks(self):
-        """Its own thread: remembers the last Ctrl+click of the primary mouse button on a session window, as
-        self.link_click = (that window, time). While a session window is in front, Ctrl and the button are read
-        every CLICK_EVERY with GetAsyncKeyState (no hook: the mouse and the keyboard never wait for this process,
-        and no key is read but Ctrl); otherwise it only looks every 0.25 s whether one has come to the front. A press
-        is the button going down between two looks, or Windows' pressed-since-last-look bit for a tap shorter than
-        CLICK_EVERY; the window is the one under the cursor (WindowFromPoint's root), not only the foreground, so
-        a Ctrl+click that also activates a terminal counts."""
+        """Its own thread, every CLICK_EVERY, with GetAsyncKeyState (no hook: the mouse and the keyboard never wait
+        for this process, and no key is read but Ctrl and SWITCH_KEYS). It notes when a mouse button or a key that
+        switches windows was last down (self.acted: follow_terminal() takes a terminal coming forward as the user's
+        only just after one), and the last Ctrl+click of the primary mouse button on a session window, as
+        self.link_click = (that window, time). A press is the button going down between two looks, or Windows'
+        pressed-since-last-look bit for a tap shorter than CLICK_EVERY; the window is the one under the cursor
+        (WindowFromPoint's root), not only the foreground, so a Ctrl+click that also activates a terminal counts."""
         down, looking, pt = False, False, wt.POINT()
         while True:
+            keys = {k: user32.GetAsyncKeyState(k) for k in SWITCH_KEYS}
+            if any(v & 0x8001 for v in keys.values()):
+                self.acted = time.time()
             if user32.GetForegroundWindow() not in self.wins.values():
                 down = looking = False
-                time.sleep(0.25)
+                time.sleep(CLICK_EVERY)
                 continue
             button = 0x02 if user32.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: the primary button
-            state = user32.GetAsyncKeyState(button)
+            state = keys[button]
             if not looking:  # the pressed-since bit may be from a press made elsewhere: only a held button counts
                 state, looking = state & ~1, True
             held = bool(state & 0x8000)
@@ -9180,11 +9225,6 @@ class Panel:
                     t.read()
                 except OSError:
                     pass
-            try:
-                with open(os.path.join(CTX_DIR, s["id"] + ".prompt.json"), encoding="utf-8") as f:
-                    typed = float(json.load(f).get("at") or 0)
-            except (OSError, ValueError, TypeError, AttributeError):
-                typed = 0
             if self.drafts and t.prompt and t.prompt.get("at"):
                 try:  # a pinned reply's answers stay while it is pinned, an exchange's while the history lists it;
                     # Latest's go with a newer prompt
@@ -9195,7 +9235,7 @@ class Panel:
                     self.settle_drafts(s, t)  # what a later prompt carried counts as sent
                 except OSError:
                     pass
-            tabs.append({"s": s, "t": t, "typed": max(typed, (t.prompt or {}).get("at") or 0), "read": read})
+            tabs.append({"s": s, "t": t, "typed": (t.prompt or {}).get("at") or 0, "read": read})
         live = {s["path"] for s in self.sessions if s.get("status")}
         for p in [p for p in self.reads if p not in live]:
             del self.reads[p]  # a closed session is read afresh when it opens again
@@ -9214,32 +9254,66 @@ class Panel:
         return tabs
 
     def follow_terminal(self, raw, front):
-        """Each poll turn: when a session's terminal has come to the front (a click on it, Alt+Tab, a card click,
-        or another tab of a shared terminal), the reply window shows that session, as a tab press does, so it holds
-        until a prompt is typed after it. The panel's own windows (the panel, the strip, the reply window) and
-        windows that are no session's terminal leave the tab alone; nothing is focused. True when the tab changed."""
+        """Each poll turn: when the user has brought a session's terminal to the front (a click on it, the taskbar,
+        Alt+Tab, another tab of a shared terminal), the reply window shows that session, as a tab press does. A
+        window that comes forward with no click or switching key just before (ACT_WAIT: a program raised it, a window
+        over it closed) changes nothing, nor does a new title of the session already in front. The panel's own
+        windows (the panel, the strip, the reply window) and windows that are no session's terminal leave the tab
+        alone; nothing is focused. True when the tab changed.
+        While a press brings a terminal forward (pressed()) the window in front is only noted: the press has chosen
+        the session, and the terminal on its way may show another tab (a Ctrl+Tab walk, a session with no name)."""
         before, self.front_key = self.front_key, front
         # for tray_click(): follow_front() notes a terminal as it comes forward; this catches one found only later
         self.terminals = note_terminal(self.terminals, raw[0], set(self.wins.values()))
-        if not self.reply_mod or not self.tabs:
-            return False
+        if self.front_sid and self.front_sid[0] != raw[0]:
+            self.front_sid = None
         s = front_session(raw, before, self.sessions, lambda o: self.wins.get(o.get("pid")), own)
-        if not s or s["id"] not in {x["s"]["id"] for x in self.tabs}:
+        was = self.front_sid
+        if s:
+            self.front_sid = (raw[0], s["id"])
+        if self.presses:
             return False
-        self.reply_pick = (s["id"], time.time())
+        if self.press_until:  # at least one turn past PRESS_SETTLE notes what the press left in front
+            if time.time() >= self.press_until:
+                self.press_until = 0.0
+            return False
+        if not s or self.front_sid == was or time.time() - self.acted > ACT_WAIT:
+            return False
+        if not self.reply_mod or s["id"] not in {x["s"]["id"] for x in self.tabs}:
+            return False
+        self.reply_pick, self.pick_why = (s["id"], time.time()), "terminal"
         return s["id"] != self.reply_sid
+
+    def typed_here(self, tabs):
+        """A prompt the user has just typed in the terminal in front shows its session. Only the transcript's typed
+        prompts count (typed_prompt(): never a task's notice, another session's message or a scheduled prompt), and
+        only while the user is at that terminal: a queued prompt sent later, or one that arrives in another session,
+        moves nothing."""
+        fg = user32.GetForegroundWindow()
+        for x in tabs:
+            s, at = x["s"], x["typed"]
+            before = self.typed_seen.get(s["id"])
+            self.typed_seen[s["id"]] = max(at, before or 0)
+            if before is None or at <= before or not fg or self.wins.get(s.get("pid")) != fg:
+                continue
+            seen = self.front_sid
+            if seen and seen[0] == fg and seen[1] != s["id"]:  # a shared terminal showing another session's tab
+                continue
+            self.reply_pick, self.pick_why = (s["id"], time.time()), "user-prompt"
 
     def update_reply(self):
         """Every live pass, scan and list change: the tabs and the session shown, and what the reply window shows
-        (its head goes with update_strip()). The tab followed is the session the user last typed a
-        prompt in; a tab pressed holds until a prompt is typed somewhere after the press."""
+        (its head goes with update_strip()). The tab shown stays until the user changes it (shown_tab()): a tab or a
+        card pressed, a terminal brought to the front, a prompt typed in the terminal in front."""
         if not self.reply_mod or not self.strip_ready:
             return
         self.tabs = tabs = self.reply_tabs()
-        ids = [x["s"]["id"] for x in tabs]
-        sid = ids[0] if ids else None
-        if self.reply_pick and self.reply_pick[0] in ids and self.reply_pick[1] >= tabs[0]["typed"]:
-            sid = self.reply_pick[0]
+        self.typed_here(tabs)
+        pick = self.reply_pick[0] if self.reply_pick else None
+        sid = shown_tab([x["s"]["id"] for x in tabs], self.reply_sid, pick)
+        if sid != self.reply_sid:
+            why = self.pick_why if sid == pick else "session closed" if self.reply_sid else "new session"
+            tab_log(TAB_LOG, self.reply_sid, sid, why)
         self.reply_sid = sid
         self.push_reply()
 
@@ -10613,10 +10687,41 @@ class Panel:
             time.sleep(0.2)
 
     # ----- what the page asks for -----
+    def card_press(self, sid):
+        """A press on a card: the Reply window shows that session's tab at once, by the press itself (its terminal
+        may already be in front, show another tab, or not be found), then the card's click."""
+        self.pick_card(sid)
+        return self.pressed(sid, True)
+
+    def pick_card(self, sid):
+        """The card's session is the one chosen. A closed one has no tab yet: it shows once it has opened (the
+        double click that opens it), the tab shown staying until then."""
+        if self.find(sid):
+            self.reply_pick, self.pick_why = (sid, time.time()), "card"
+            self.events.put("card:" + sid)
+
+    def pressed(self, sid, toggle):
+        """click() with follow_terminal() quiet until what it brought forward has settled."""
+        self.presses += 1
+        try:
+            return self.click(sid, toggle=toggle)
+        finally:
+            self.press_until = time.time() + PRESS_SETTLE
+            self.presses -= 1
+
+    def leave_box(self, sid):
+        """An answer box holding the Reply window on another session is left (its draft kept), so the card pressed
+        shows at once also when no terminal comes forward to take the keyboard."""
+        if self.reply_ready:
+            try:
+                self.reply.evaluate_js("reply.leave(%s)" % json.dumps(sid))
+            except Exception:
+                pass
+
     def tab_click(self, sid):
         """A Reply window tab: the card's click, except that it never puts the window away, so the tab already shown
         brings its terminal forward too. What the card would say goes under that card, never in a popup."""
-        r = self.click(sid, toggle=False)
+        r = self.pressed(sid, False)
         if r:
             self.card_say(sid, r)
 

@@ -6,7 +6,7 @@
 # Run: python -I tools/test-card-click.py   (a fake user32 and fake windows: no window is touched)
 # The .pyw is never imported (that would trip its one-instance mutex): the functions are taken from it by ast; the
 # page's half runs in node.
-import ast, ctypes, json, os, re, subprocess, unittest
+import ast, ctypes, json, os, re, subprocess, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -168,7 +168,10 @@ class TabClick(unittest.TestCase):
 
     def host(self, z=(REPLY, STRIP, PANEL, TERM, OTHER), fg=OTHER):
         h = Host(z=z, fg=fg)
-        extra = take(set(), {"tab_click"})
+        extra = take(set(), {"tab_click", "pressed"})
+        extra["tab_click"].__globals__["PRESS_SETTLE"] = 0.5
+        h.p.presses, h.p.press_until = 0, 0.0
+        h.p.pressed = lambda sid, toggle: extra["pressed"](h.p, sid, toggle)
         h.p.said = []
         h.p.card_say = lambda sid, r: h.p.said.append((sid, r))
         h.tab = lambda sid="a": extra["tab_click"](h.p, sid)
@@ -220,6 +223,110 @@ class TabClick(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-reply.html"), encoding="utf-8") as f:
             self.assertIn('closest("#tabs .tab")', f.read())
         self.assertIn("self._p.tab_click(str(sid))", SRC)
+
+
+class PressPicks(unittest.TestCase):
+    """A card's press picks its tab itself (Panel.card_press), and what it brings forward is not followed."""
+
+    def panel(self):
+        ns = take({"front_session", "shown_name", "tab_session"},
+                  {"card_press", "pick_card", "pressed", "follow_terminal", "typed_here"})
+        self.fg = [0]
+        ns.update(re=re, PRESS_SETTLE=0.5, ACT_WAIT=2.0,
+                  user32=type("U", (), {"GetForegroundWindow": lambda s: self.fg[0]})(), CLAUDE_TITLE=re.compile(r"^[^\w\s]{1,2}\s+\S"), own=lambda h: False,
+                  note_terminal=lambda recent, h, wins: recent)
+        sessions = {"a": {"id": "a", "status": "idle", "pid": 1}, "b": {"id": "b", "status": "idle", "pid": 2},
+                    "shut": {"id": "shut", "status": None, "pid": None}}
+
+        class P:
+            reply_pick, pick_why, presses, press_until = None, "restore", 0, 0.0
+            front_key, terminals, reply_mod, reply_sid = None, [], True, "a"
+            front_sid, acted = None, float("inf")  # the user has just clicked, unless a test says otherwise
+            wins = {1: 10, 2: 20}
+            tabs = [{"s": sessions["a"]}, {"s": sessions["b"]}]
+
+        p = P()
+        p.typed_seen = {}
+        p.sessions = list(sessions.values())
+        p.find = sessions.get
+        p.events = type("Q", (list,), {"put": list.append})()
+        p.clicked = []
+        p.click = lambda sid, toggle=True: p.clicked.append((sid, toggle, p.presses))
+        for n in ("card_press", "pick_card", "pressed", "follow_terminal", "typed_here"):
+            setattr(p, n, ns[n].__get__(p))
+        return p
+
+    def test_the_press_picks_before_any_window_moves(self):
+        p = self.panel()
+        p.card_press("b")
+        self.assertEqual((p.reply_pick[0], p.pick_why, p.events), ("b", "card", ["card:b"]))
+        self.assertEqual(p.clicked, [("b", True, 1)])
+        self.assertEqual(p.presses, 0)
+
+    def test_a_closed_card_is_picked_for_when_it_opens(self):
+        p = self.panel()
+        p.card_press("shut")
+        self.assertEqual(p.reply_pick[0], "shut")
+
+    def test_a_window_the_user_did_not_bring_forward_is_not_followed(self):
+        p = self.panel()
+        p.acted = 0.0
+        p.follow_terminal((20, "✳ b"), (20, "b"))
+        self.assertIsNone(p.reply_pick)
+
+    def test_a_new_title_of_the_session_in_front_is_no_switch(self):
+        p = self.panel()
+        p.follow_terminal((10, "✳ a"), (10, "a"))
+        p.reply_pick = ("b", 0)  # chosen elsewhere meanwhile
+        p.follow_terminal((10, "✳ a, fixing it"), (10, "a, fixing it"))
+        self.assertEqual(p.reply_pick[0], "b")
+
+    def test_a_typed_prompt_counts_only_in_the_terminal_in_front(self):
+        p = self.panel()
+        tabs = lambda a, b: [{"s": p.find("a"), "typed": a}, {"s": p.find("b"), "typed": b}]
+        p.typed_here(tabs(1, 1))  # first look
+        self.fg[0] = 20
+        p.typed_here(tabs(2, 1))  # in a session whose terminal is not in front
+        self.assertIsNone(p.reply_pick)
+        p.typed_here(tabs(2, 3))
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("b", "user-prompt"))
+
+    def test_what_the_press_brings_forward_is_not_followed_then_the_next_terminal_is(self):
+        p = self.panel()
+        p.card_press("b")
+        front = lambda h, name: p.follow_terminal((h, "✳ " + name), (h, name))
+        self.assertFalse(front(10, "x"))  # another tab on the way
+        self.assertEqual(p.reply_pick[0], "b")
+        p.press_until = 1.0  # PRESS_SETTLE has passed
+        self.assertFalse(front(10, "y"))  # the last turn of the press: noted only
+        self.assertFalse(front(10, "y"))
+        self.assertEqual(p.reply_pick[0], "b")
+        front(20, "b")
+        front(10, "a")
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "terminal"))
+
+
+class TabLog(unittest.TestCase):
+    def test_the_shown_tab_stays_until_the_user_chooses(self):
+        f = take({"shown_tab"}, set())["shown_tab"]
+        self.assertEqual(f(["n", "a", "b"], "a", None), "a")  # a newer prompt elsewhere moves nothing
+        self.assertEqual(f(["n", "a", "b"], "a", "b"), "b")
+        self.assertEqual(f(["n", "a"], "a", "gone"), "a")
+        self.assertEqual(f(["n", "b"], "a", None), "n")  # the one shown has closed
+        self.assertIsNone(f([], "a", "a"))
+
+    def test_the_last_300_lines_ids_only(self):
+        ns = take({"tab_log"}, set())
+        ns["TAB_LOG_LINES"] = 300
+        with tempfile.TemporaryDirectory(prefix="claude-plus-test-tablog-") as d:
+            path = os.path.join(d, "reply-tab.log")
+            for i in range(305):
+                ns["tab_log"](path, "s%d" % i, "s%d" % (i + 1), "card")
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        self.assertEqual(len(lines), 300)
+        self.assertRegex(lines[-1], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d s304 -> s305 card$")
+        self.assertIn("s5 -> s6", lines[0])
 
 
 PAGE = r"""

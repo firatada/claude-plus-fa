@@ -1621,3 +1621,11 @@ The maintainer typed "Uygundur" in an answer box, saw "Copied", pasted into the 
 ## 2026-12-10: "Not copied" that nothing cleared
 
 The maintainer (screenshot): the red *Not copied* stayed on an area's box even after selecting the area again. A picture had been copied after the first key, so the refusal was right, but the same blocks dragged again counted as the same area and were refused too. Kept: the label is a button that copies over anything, and a drag over exactly the same blocks copies over anything; grown, shrunk and moved stay protected. Tests: `test-reply.py` `NotCopiedPage` (pretend clipboard), `OwnCopyPage`; the page stub's `copy_area` now answers the text, as the panel does (answering `true` read as a failure and put the new button in Tab's way). Seen in headless Edge at 100 %: the label before and after the press.
+
+## 2026-12-10: the Reply window's tab jumping, and a card press that showed nothing
+
+The maintainer: the shown tab must stay where they put it; it jumped when a session elsewhere finished, and a card press often did not show that session. Measured with `tools/card-press-trial.py` in the hidden test instance, old code (9f1151c): the tab moved for another session's message (1.1 s; one was found for real in a `prompt.json`, `<cross-session-message ...>`, which `prompt-recall.py` does not skip), a scheduled prompt (1.8 s), a queued prompt written when its turn ended (1.5 s; in 5 days of transcripts 19 such lines, up to 42 s after typing), the front terminal retitled (0.2 s) and a terminal raised by a program (25 ms). A background task's notice did not move it. A card press showed nothing in 4 of 7 cases: terminal already in front, shared terminal already in front, a session with no name in a shared terminal, window not found (only the terminal coming forward set the tab). New code: 15 of 15, a card press shows its tab in 28 to 75 ms.
+
+Dropped: filtering more message kinds out of "last typed in" (a new kind would move the tab again). Kept: the tab is sticky, and a typed prompt counts only in the terminal in front.
+
+`test-reply.py` `Tabs.test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab` fails on 9f1151c too; not touched.

@@ -144,7 +144,7 @@ def run(args, out, base, act=None, reply=None, keep=(), setup=None):
                  "watch_releases"):  # never asks GitHub; a trial writes updates.json itself
         if hasattr(P, name) and name not in keep:
             setattr(P, name, lambda self, *a, **k: None)
-    if hasattr(P, "follow_terminal"):
+    if hasattr(P, "follow_terminal") and "follow_terminal" not in keep:
         P.follow_terminal = lambda self, *a, **k: False
     ns["tray"] = lambda *a, **k: None
     ns["hotkey_loop"] = lambda events: None

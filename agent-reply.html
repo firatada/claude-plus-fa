@@ -4113,6 +4113,7 @@ window.reply = {
       left.delete(sid);
     }
     if (holding() && S) { held = state; pending = true; return natural(); }
+    held = null;  // a state held earlier is older than this one: never drawn over it
     S = state;
     apply();
     return natural();
@@ -4129,6 +4130,8 @@ window.reply = {
     if ("hist" in h && h.hist !== histSaved) { histSaved = typeof h.hist === "boolean" ? h.hist : null; drawHist(); }
     return drawHead(h);
   },
+  // the card of session sid was pressed: a box holding another session is left, so nothing holds the switch
+  leave(sid) { if (typing() && S && S.sid !== sid) document.activeElement.blur(); },
   cancelDrag: () => dragCancel(),  // Escape, taken by agent-panel.pyw while a tab or a pin's chip is dragged
   snapshot: () => JSON.stringify(snapshot()),
   restore(snap) { pendingRestore = snap; if (S) restoreNow(); },
