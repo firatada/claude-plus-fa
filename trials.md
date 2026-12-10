@@ -1661,3 +1661,8 @@ The maintainer: "Only the SELECTED tab must be prominent, and make it even MORE 
 ## 2026-12-10 the opened card waits for the pointer to rest
 
 The maintainer: a card opened downward too quickly as the pointer moved over it, distracting and making it unclear where to click. `PEEK_WAIT` 500 -> 1000 ms (value assumed), and a movement over `PEEK_STILL` 4 px on the same card restarts it. Hidden test instance, three made-up cards, synthetic mouse moves: passing over all three (0.8 s) opened none; at rest it opened after 1020 ms (a 2 px tremble did not restart it); the next card was shut at 700 ms and open at 1400 ms; after a 20 px move at 700 ms it was still shut at 1300 ms and opened later. A made-up transcript for the opened card must be compact JSON (no space after `:`), or it has no prompt and never opens.
+
+## 2026-12-10: sign-up mail sender moved to no-reply@firatada.com
+
+- The Resend domain moved from `news.firatada.com` (deleted) to `firatada.com`, with a new sending-only key as `RESEND_API_KEY`. Default, `wrangler.toml`, test and docs changed; 31 server tests pass; deployed (version 24fb08a1, 14:11:32 UTC).
+- One live `/signup` of the maintainer's test address 9 s after the deploy: `mail: "failed"`, `mail_reason: "resend_403_unknown"`. Resend's log of that call (14:11:41 UTC): from `no-reply@news.firatada.com`, "This API key is not authorized to send emails from news.firatada.com". So the previous version, already holding the new key, still answered. The test account was deleted (`/status` then 401). Not repeated: one test was asked for.

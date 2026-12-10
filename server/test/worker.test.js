@@ -97,12 +97,12 @@ test("without the signing key a verified account gets 503, not an attestation", 
   s.done();
 });
 
-test("the sender is Field Agents <no-reply@news.firatada.com>, in the code and in wrangler.toml", async () => {
-  assert.equal(DEFAULT_MAIL_FROM, "no-reply@news.firatada.com");
-  assert.match(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8"), /^MAIL_FROM = "no-reply@news\.firatada\.com"/m);
+test("the sender is Field Agents <no-reply@firatada.com>, in the code and in wrangler.toml", async () => {
+  assert.equal(DEFAULT_MAIL_FROM, "no-reply@firatada.com");
+  assert.match(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8"), /^MAIL_FROM = "no-reply@firatada\.com"/m);
   const s = setup(KEY);
   await s.call("POST", "/signup", signupBody());
-  assert.equal(mailAt(s).from, "Field Agents <no-reply@news.firatada.com>");
+  assert.equal(mailAt(s).from, "Field Agents <no-reply@firatada.com>");
   assert.equal(s.sent[0].url, "https://api.resend.com/emails");
   s.done();
 });
