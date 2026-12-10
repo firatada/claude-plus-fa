@@ -7149,17 +7149,18 @@ class TypedPage(unittest.TestCase):
         self.assertEqual(self.o["e"], [True, 0])
 
 
-# The person's own copy wins (the maintainer: typed in a box, Ctrl+C there, dragged a bigger area, Ctrl+V brought the
-# quoted blocks): the release writes nothing over it, nor does typing in the new box. T.board is a pretend clipboard
-# with a sequence number; the stand-in refuses as the panel does (OwnCopy runs the panel's own code).
+# The person's own copy wins while the same area is worked on (the maintainer: typed in a box, Ctrl+C there, dragged a
+# bigger area, Ctrl+V brought the quoted blocks): that release writes nothing over it, nor does typing in the new box.
+# A new area (a drag elsewhere, a click opening a box, after a box was dismissed) copies over anything. T.board is a
+# pretend clipboard with a sequence number; the stand-in refuses as the panel does (OwnCopy runs the panel's own code).
 OWN_COPY_TEST = r"""<pre id="tout"></pre><script>
 const later = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   T.board = ""; T.seq = 1; T.wrote = ""; T.writes = [];
   T_API.clip_seq = () => Promise.resolve(T.seq);
-  T_API.copy_area = (text, answers, expect, quick, since) => {
+  T_API.copy_area = (text, answers, expect, quick, since, fresh) => {
     const e = expect === undefined ? null : expect, s = since === undefined ? null : since;
-    if ((s !== null && s !== T.seq) || (e !== null && e !== T.board) || (e === null && s === null && T.board && T.board !== T.wrote))
+    if ((s !== null && s !== T.seq) || (e !== null && e !== T.board) || (e === null && s === null && !fresh && T.board && T.board !== T.wrote))
       return Promise.resolve(null);
     T.board = T.wrote = [text, ...(answers || []).map(a => a.text)].join("|"); T.seq++; T.writes.push(T.board);
     return Promise.resolve(T.board);
@@ -7194,12 +7195,37 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}));
   await later(40);
   o.newBox = state();
-  await drag(3, 4);  // another drag, still over the person's copy
-  o.again = state();
-  T.board = T.wrote;  // the clipboard holds the panel's own copy again: a drag copies as before
-  document.activeElement.blur(); await later(40);
+  await drag(1, 2);  // shrunk: still that area
+  o.shrunk = state();
+  const mine = t => { T.board = t; T.seq++; };
+  const leaveBox = async () => { if (document.activeElement) document.activeElement.blur(); await later(40); };
+  await leaveBox();
+  await drag(3, 4);  // a fresh drag elsewhere, over the person's copy
+  o.fresh = state();
+  mine("mine 2");
+  await drag(3, 4);  // the same area again, its empty box closed by the press itself
+  o.sameEmpty = state();
+  await leaveBox();
+  document.getElementById("replies").click(); await later(20);
+  const esc = async () => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})); await later(40); };
+  reply.show({sid: "s2", name: "y", replies: [{id: "m2", when: "10:01", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  await drag(0, 1);
+  o.first = state()[0];
+  mine("mine 3");
+  await leaveBox();
   await drag(3, 4);
-  o.own = state();
+  o.second = state()[0];
+  await esc();  // its empty box closed
+  mine("mine 4");
+  await drag(3, 4);
+  o.closed = state()[0];
+  await leaveBox();
+  mine("mine 5");
+  click(2); await later(20);
+  o.clicked = T.board;
+  type("ok"); await later(400);
+  o.clickTyped = state()[0];
   document.getElementById("tout").textContent = JSON.stringify(o);
 })().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>
@@ -7223,10 +7249,22 @@ class OwnCopyPage(unittest.TestCase):
 
     def test_typing_in_the_new_box_writes_nothing_either(self):
         self.assertEqual(self.o["newBox"], ["yes", 1, [["Not copied", "m1#0-2"]]])
-        self.assertEqual(self.o["again"][:2], ["yes", 1])
+        self.assertEqual(self.o["shrunk"][:2], ["yes", 1])
 
-    def test_over_its_own_copy_a_drag_copies_as_before(self):
-        self.assertEqual(self.o["own"][:2], ["Four.\n\nFive.", 2])
+    def test_a_fresh_drag_copies_over_the_persons_copy(self):
+        self.assertEqual(self.o["fresh"][:2], ["Four.\n\nFive.", 2])
+
+    def test_the_same_area_stays_protected_when_the_press_closes_its_empty_box(self):
+        self.assertEqual(self.o["sameEmpty"][:2], ["mine 2", 2])
+
+    def test_two_areas_one_after_the_other_both_copy(self):
+        self.assertEqual((self.o["first"], self.o["second"]), ("One.\n\nTwo.", "Four.\n\nFive."))
+
+    def test_a_closed_area_dragged_again_is_a_new_one(self):
+        self.assertEqual(self.o["closed"], "Four.\n\nFive.")
+
+    def test_a_click_opened_box_writes_on_its_first_change(self):
+        self.assertEqual((self.o["clicked"], self.o["clickTyped"]), ("mine 5", "Three.|ok"))
 
 
 class OwnCopy(unittest.TestCase):
@@ -7277,7 +7315,13 @@ class OwnCopy(unittest.TestCase):
     def person(self, text, picture=False):
         self.clip.update(text=text, picture=picture, seq=self.clip["seq"] + 1)
 
-    def test_a_release_never_replaces_what_the_person_copied(self):
+    def test_a_new_areas_release_writes_over_anything(self):
+        for text, picture in (("mine", False), (None, True)):
+            self.person(text, picture)
+            self.assertEqual(self.api.copy_area("C", [], None, False, None, True), "C")
+            self.assertEqual((self.clip["text"], self.clip["picture"]), ("C", False))
+
+    def test_the_same_areas_release_never_replaces_what_the_person_copied(self):
         self.assertEqual(self.api.copy_area("A"), "A")  # an empty clipboard: nothing to lose
         self.assertEqual(self.api.copy_area("B"), "B")  # over its own copy
         for text, picture in (("mine", False), (None, True), ("B", True)):

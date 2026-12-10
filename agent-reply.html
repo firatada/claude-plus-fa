@@ -60,7 +60,7 @@
      The area (2026-11-25): a drag that starts anywhere in the replies, on text too, draws a rectangle (past the top or
      bottom edge the replies scroll); every block it touches is tinted whole while it is drawn. Let go, the rectangle
      and the tint go at once (no frame inside a frame), and those blocks go on the clipboard as Claude wrote them
-     (never over something the person copied: "Not copied"), with
+     (while the same area is worked on, never over something the person copied: "Not copied"), with
      a short "Copied" at the frame's corner; there is no Copy button. To change an area, drag again. A click still
      opens the answer box; a double click selects a word and a triple click a paragraph (Ctrl+C copies them). Esc
      while drawing drops it.
@@ -964,6 +964,13 @@ function areaMarkdown(texts, picks) {
 // count); a paragraph's own answer keeps "<message id>#<n>". Its answer goes after the area's last line, led by the
 // number of blocks and the area's first line (agent-reply.py answer_block()).
 function areaKey(rid, a, b) { return `${rid}#${a}-${b}`; }
+// Whether two boxes' keys share a block (pure, node-tested): blocks of one reply that cross; two rows keys of one table
+// only when their rows cross
+function crosses(k, l) {
+  const span = x => { const g = partOf(x); return g && (g.n !== undefined ? {rid: g.rid, a: g.n, b: g.n, rows: g} : g); };
+  const p = span(k), q = span(l);
+  return !!p && !!q && p.rid === q.rid && p.a <= q.b && q.a <= p.b && (!p.rows || !q.rows || p.rows.a <= q.rows.b && q.rows.a <= p.rows.b);
+}
 // The page's own copy of the answers follows the panel's store (agent-reply.py stale()): an answer the store no
 // longer holds stays here only while its reply can be shown (Latest, a pin or an exchange the history lists, as the
 // store keeps them: one typed in the last 300 ms is not
@@ -1711,6 +1718,7 @@ function unframeOwn(p) {
 function closeBox(row) {  // only an empty box closes (no text, no picture or file); the whole reply's box never does
   if (!row || row.id === "whole" || boxFilled(row)) return;
   aopened.delete(row.dataset.for);
+  if (!pinnedArea(row.dataset.for)) areaOver(row.dataset.for);  // dismissed
   if (row.classList.contains("area")) { if (!pinnedArea(row.dataset.for)) unframe(row); return; }  // a pinned part stays framed
   if (pinnedArea(row.dataset.for)) return;  // a block pinned from its box: the box stays, holding its Pin
   const p = paraOf(row);
@@ -2855,7 +2863,7 @@ document.addEventListener("click", e => {
     const act = !p ? "" : clickAction({own: liveOn(), detail: e.detail, box: !!box, text: !!(box && boxFilled(box)),
       moved: dragged(e), selected});
     tipHide();
-    if (act === "open") openBox(p, undefined, true).focus();
+    if (act === "open") { areaOver(p.dataset.key); workOn(p.dataset.key); openBox(p, undefined, true).focus(); }  // a new area
     else if (act === "close" && !pinnedArea(box.dataset.for)) closeBox(box);
     else if (act === "focus" || act === "close") box.firstChild.focus();  // a pinned block's box stays: the click focuses it
     return;
@@ -3386,6 +3394,7 @@ function paste(list, from) {
   const sid = S.sid, name = S.name;
   clearTimeout(sendJob);
   sendState = {sid, from, name, done: false};
+  areaOver(null);
   tipHide();
   // what runs is said where it was pressed: a reply's own foot draws it from sendState (sendSync()), the bottom bar here
   if (from) { sendNote = null; say(""); } else note("", "Pasting into " + name + "…", false, true);
@@ -3526,7 +3535,7 @@ function areaScroll() {  // while a drag is near or past the top or bottom edge:
 // copied stay tinted for a moment (areaTint()).
 function areaEnd() {
   if (!adrag) return;
-  const bs = areaBlocks(), rw = areaRows(bs), els = rw ? rw.rows : bs.map(b => b.el);
+  const bs = areaBlocks(), rw = areaRows(bs), els = rw ? rw.rows : bs.map(b => b.el), was = adrag.was;
   areaClear();
   if (!bs.length) return;  // it touched nothing
   const row = areaSync(bs, rw), frame = row && row.closest(".agroup"), key = row ? row.dataset.for : null;
@@ -3534,12 +3543,29 @@ function areaEnd() {
   const rf = !frame && row && row.classList.contains("area") && row.closest("table") ? [...row.closest("table").querySelectorAll(`tr[data-rf="${CSS.escape(key)}"]`)] : null;
   const c = key && clipOf(key);  // one reply: what its box answers comes along (an area taken in has one already)
   const text = c ? c.text : areaMarkdown(shownReplies().map(r => r.text), areaPicks(bs));
-  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els);
+  // the area being worked on, extended, shrunk or moved: the drag shares a block with it (across two replies, with no
+  // box of its own, a touched block of it)
+  const same = !!was && !!S && was.sid === S.sid &&
+    (key ? crosses(key, was.key) : bs.some(b => crosses(`${b.el.closest(".reply").dataset.id}#${b.n}`, was.key)));
+  work = key && S ? {sid: S.sid, key} : same ? was : null;
+  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els, !same);
 }
-// the touched blocks as Claude wrote them, on the clipboard, unless it holds something the person copied (the panel
-// writes only over its own last copy or an empty clipboard); the keyboard stays where it is. The blocks stay tinted
-// from the release on (areaTint(), no gap after the drag's tint), the tint dropped if the copy fails
-function areaCopy(text, list, els, key, blocks) {
+// The area being worked on, {sid, key}: one area from the drag, click or typing that started it, however drags grow,
+// shrink or move it (key follows), until its box is dismissed, it is sent, or another one replaces it (a drag sharing no
+// block with it, a click opening a box, typing in another box). Only while it lasts is the person's own copy protected:
+// a new area's first copy is written whatever the clipboard holds (asked 2026-12-10: after one Ctrl+C no later drag
+// copied).
+let work = null;
+function workOn(key) { if (S) work = {sid: S.sid, key}; }
+function areaOver(key) {  // key's area is over (dismissed, or opened anew; null: sent): its next copy starts afresh
+  if (key === null || work && work.key === key) work = null;
+  if (key === null || typedDead && typedDead.endsWith("|" + key)) typedDead = null;
+  if (clip && (key === null || clip.key === key)) clip.over = true;  // a copy already on its way still goes
+}
+// the touched blocks as Claude wrote them, on the clipboard; the keyboard stays where it is. fresh: a new area, written
+// over anything; else only over the panel's own last copy or an empty clipboard. The blocks stay tinted from the
+// release on (areaTint(), no gap after the drag's tint), the tint dropped if the copy fails
+function areaCopy(text, list, els, key, blocks, fresh) {
   clearTimeout(clipJob);
   clip = null;
   typedDead = null;
@@ -3548,7 +3574,7 @@ function areaCopy(text, list, els, key, blocks) {
   boxNote(null);
   const src = JSON.stringify({text, answers: list});  // what was copied, and what "Copied" was last said for
   const c = key && S ? {sid: S.sid, key, text: null, src, told: src} : null;
-  const r = Promise.resolve(api().copy_area(text, list, null)).catch(() => false).then(out => {
+  const r = Promise.resolve(api().copy_area(text, list, null, false, null, fresh)).catch(() => false).then(out => {
     if (out) areaCopied(els);
     else { areaTint(null); say(out === null ? NOT_OVER : COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
     if (c && typeof out === "string") c.text = out;
@@ -3621,7 +3647,9 @@ function clipPush(c, p, leaving) {
 // box is typed in or a drag copies.
 function clipTyped(t) {
   const key = t.parentElement.dataset.for;
-  if (!key || !S || (clip && clip.key === key && clip.sid === S.sid) || !clipOf(key)) return;  // the whole reply's box has no blocks
+  if (!key || !S || !clipOf(key)) return;  // the whole reply's box has no blocks
+  if (!work || work.key !== key || work.sid !== S.sid) workOn(key);
+  if (clip && !clip.over && clip.key === key && clip.sid === S.sid) return;
   if (typedDead === S.sid + "|" + key) return;
   clearTimeout(clipJob);
   clipJob = null;
@@ -3734,8 +3762,9 @@ $("body").addEventListener("pointerdown", e => {
   const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre"), live: liveOn()};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   if (areaPress(c) !== "area") return;
+  const was = work;  // before the press leaves an empty box, which closes it: a drag may be growing that very area
   if (typing()) document.activeElement.blur();  // as a press outside a box always did: the box is left
-  apend = Object.assign({id: e.pointerId, c, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
+  apend = Object.assign({id: e.pointerId, c, was, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
 });
 // a press that may draw the area starts no text selection and clears one left from before (the click still comes, so
 // a paragraph's box or a link opens as before; a double or triple click's later clicks do nothing: clickAction())
@@ -3748,10 +3777,10 @@ addEventListener("pointermove", e => {
   if (apend && e.pointerId === apend.id) {
     if (!(e.buttons & 1)) { apend = null; return; }
     if (Math.hypot(e.clientX - apend.cx, e.clientY - apend.cy) < AREA_MOVE) return;
-    const at = {x: apend.x, y: apend.y};
+    const at = {x: apend.x, y: apend.y}, was = apend.was;
     apend = null;
     try { $("body").setPointerCapture(e.pointerId); } catch (_) {}
-    adrag = {id: e.pointerId, at, cx: e.clientX, cy: e.clientY};
+    adrag = {id: e.pointerId, at, cx: e.clientX, cy: e.clientY, was};
     document.body.classList.add("areaing", "drawing");
     getSelection().removeAllRanges();
     tipHide();

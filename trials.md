@@ -1601,3 +1601,9 @@ The maintainer typed "Uygundur" in an answer box, saw "Copied", pasted into the 
 
 ## 2026-12-10: a bigger drag overwrote the maintainer's own Ctrl+C
 - Reported: typed in a block's box, Ctrl+C there, dragged a bigger area, Ctrl+V in the new box pasted the quoted blocks. Cause: `areaCopy()` called `copy_area(text, list, null)` on every release and nothing guarded that write (the follow and a typed box's first write were guarded). Now a release writes only over an empty clipboard or the panel's own last area copy. Tests: `test-reply.py` `OwnCopyPage`, `OwnCopy` (stand-in clipboards); `test-copy.py` updated, not run (it uses the real clipboard).
+
+## 2026-12-10 the own-copy guard gets a lifetime
+
+- The maintainer: after one Ctrl+C of his own, no later area was copied (e2c5605 guarded every release against the panel's own last copy, so one foreign copy blocked all drags for good).
+- Now the guard lasts as long as the area worked on ([`memory/area.md`](./memory/area.md)). The area is read at the press, before the blur closes an empty box, so growing an unanswered area still counts as the same one.
+- Tests: `OwnCopyPage`, `OwnCopy` (pretend clipboards with sequence numbers) and the other area clipboard classes, 41 passed; the real clipboard not touched.
