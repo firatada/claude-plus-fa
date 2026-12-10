@@ -44,7 +44,7 @@ def main():
         result["module_loaded"] = bool(mod)
         result["screen_due_before"] = mod.screen_due()
         email = "claudeplus-test-%s@example.invalid" % uuid.uuid4().hex[:10]
-        result["signup"] = mod.signup(email, True, False, True)  # what the form's Continue calls
+        result["signup"] = mod.signup(email, True, False)  # what the form's Continue calls
         try:
             result["wait"] = (mod.wait_state() or {}).get("state")
             result["screen_due_after"] = mod.screen_due()

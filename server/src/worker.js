@@ -1,4 +1,4 @@
-// claude-plus-api: sign-up, consent log and anonymous counter for claude-plus-fa.
+// claude-plus-api: sign-up and consent log for claude-plus-fa.
 // Cloudflare Worker + D1. No secrets here: RESEND_API_KEY and ATTEST_KEY are Worker secrets.
 // Never log an e-mail, a token or an IP.
 
@@ -13,7 +13,6 @@ export const RESEND_PER_HOUR = 3;              // new links one account may ask 
 export const RESEND_PER_DAY = 6;               // and in a day
 export const MARKETING_RECORD_KEEP_YEARS = 5;  // after /delete, marketing consent records (no e-mail, no ids) are kept this long
 export const UNVERIFIED_ACCOUNT_DAYS = 7;      // an account never verified is deleted after this
-export const PING_IDLE_DAYS = 400;             // a counter row not seen for this long is deleted
 export const ATTEST_DAYS = 90;                 // a sign-up attestation is good this long; the app renews it daily
 export const MAX_BODY_BYTES = 2048;
 export const DEFAULT_MAIL_FROM = "no-reply@firatada.com";
@@ -38,14 +37,10 @@ const day = (t) => new Date(t * 1000).toISOString().slice(0, 10);
 // ---- validation: strict, unknown keys refused ----
 const is = {
   email: (v) => typeof v === "string" && v.length <= 254 && /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v),
-  uuid: (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v),
   version: (v) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/.test(v),
   locale: (v) => typeof v === "string" && v.length <= 20 && /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,2}$/.test(v),
-  os: (v) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._ +-]{0,39}$/.test(v),
-  region: (v) => v === "eu" || v === "other",
   token: (v) => typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v),
   bool: (v) => typeof v === "boolean",
-  boolOrNull: (v) => v === null || typeof v === "boolean",
 };
 
 function check(body, spec) {
@@ -73,7 +68,7 @@ async function readBody(request, spec) {
 }
 
 async function limited(env, request, kind) {
-  const rl = kind === "ping" ? env.RL_PING : kind === "status" ? env.RL_STATUS : env.RL_STRICT;
+  const rl = kind === "status" ? env.RL_STATUS : env.RL_STRICT;
   if (!rl) return false;
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   try { return !(await rl.limit({ key: kind + ":" + ip })).success; } catch { return false; }
@@ -194,38 +189,31 @@ const consentRow = (env, purpose, value, version, t, where, key) =>
   env.DB.prepare(`INSERT INTO consents (account_id, purpose, value, text_version, source, created_at) SELECT id, ?, ?, ?, 'app', ? FROM accounts WHERE ${where} = ?`)
     .bind(purpose, value ? 1 : 0, version, t, key);
 
-// The install row and one consent record each, for the account `where` = `key` finds (none: nothing is written).
-function choiceStatements(env, c, t, where, key) {
-  const stmts = [
-    env.DB.prepare(`INSERT OR REPLACE INTO installs (install_id, account_id, counter_region, counter_consent, created_at) SELECT ?, id, ?, ?, ? FROM accounts WHERE ${where} = ?`)
-      .bind(c.install_id, c.region, c.counter === null ? null : c.counter ? 1 : 0, t, key),
-    consentRow(env, "terms", true, c.terms_version, t, where, key),
-    consentRow(env, "notice", true, c.notice_version, t, where, key),
-    consentRow(env, "marketing", c.marketing, c.notice_version, t, where, key),
-  ];
-  if (c.counter !== null) stmts.push(consentRow(env, "counter", c.counter, c.notice_version, t, where, key));
-  return stmts;
-}
+// One consent record each, for the account `where` = `key` finds (none: nothing is written).
+const choiceStatements = (env, c, t, where, key) => [
+  consentRow(env, "terms", true, c.terms_version, t, where, key),
+  consentRow(env, "notice", true, c.notice_version, t, where, key),
+  consentRow(env, "marketing", c.marketing, c.notice_version, t, where, key),
+];
 
 // The account is made unverified and a link is mailed. An address already registered gets the same answer and a token
 // of its own, which works only once the link mailed for it is pressed by whoever reads that address; until then
 // nothing of that account changes and the token opens nothing.
 async function signup(env, request, t) {
   const { v, err } = await readBody(request, {
-    email: [is.email, true], install_id: [is.uuid, true], terms_version: [is.version, true], notice_version: [is.version, true],
-    marketing_consent: [is.bool, true], counter_consent: [is.boolOrNull, true], counter_region: [is.region, true],
-    app_version: [is.version, true], locale: [is.locale, true],
+    email: [is.email, true], terms_version: [is.version, true], notice_version: [is.version, true],
+    marketing_consent: [is.bool, true], locale: [is.locale, true],
   });
   if (err) return err;
   const email = v.email.toLowerCase();
   const token = newToken(), tokenHash = await sha256(token);
   const choices = {
-    install_id: v.install_id.toLowerCase(), region: v.counter_region, counter: v.counter_consent, marketing: v.marketing_consent,
+    marketing: v.marketing_consent,
     terms_version: v.terms_version, notice_version: v.notice_version, locale: v.locale,
   };
   await env.DB.batch([
-    env.DB.prepare("INSERT OR IGNORE INTO accounts (email, token_hash, created_at, locale, app_version) VALUES (?, ?, ?, ?, ?)")
-      .bind(email, tokenHash, t, v.locale, v.app_version),
+    env.DB.prepare("INSERT OR IGNORE INTO accounts (email, token_hash, created_at, locale) VALUES (?, ?, ?, ?)")
+      .bind(email, tokenHash, t, v.locale),
     env.DB.prepare("INSERT INTO app_tokens (token_hash, account_id, created_at, choices, apply) SELECT ?, id, ?, ?, token_hash <> ? FROM accounts WHERE email = ?")
       .bind(tokenHash, t, JSON.stringify(choices), tokenHash, email),
     // only a new account matches its token_hash, so a known address writes nothing here
@@ -312,7 +300,7 @@ async function changeEmail(env, request, t) {
     } else {
       await env.DB.batch([
         drop,
-        q("INSERT OR IGNORE INTO accounts (email, token_hash, created_at, locale, app_version) SELECT ?, ?, ?, locale, app_version FROM accounts WHERE id = ?",
+        q("INSERT OR IGNORE INTO accounts (email, token_hash, created_at, locale) SELECT ?, ?, ?, locale FROM accounts WHERE id = ?",
           email, await sha256(newToken()), t, k.account_id),
         q("UPDATE app_tokens SET account_id = (SELECT id FROM accounts WHERE email = ?), apply = 1 WHERE token_hash = ?", email, k.token_hash),
         q("UPDATE mail_requests SET account_id = (SELECT id FROM accounts WHERE email = ?) WHERE token_hash = ?", email, k.token_hash), // the count follows
@@ -324,48 +312,19 @@ async function changeEmail(env, request, t) {
   return json(200, { ok: true, mail: await sendLink(env, new URL(request.url).origin, now, t) });
 }
 
-async function ping(env, request, t) {
-  const { v, err } = await readBody(request, { install_id: [is.uuid, true], app_version: [is.version, true], os: [is.os, true], region: [is.region, true] });
-  if (err) return err;
-  const id = v.install_id.toLowerCase();
-  const inst = await env.DB.prepare("SELECT counter_region, counter_consent FROM installs WHERE install_id = ?").bind(id).first();
-  const eu = v.region === "eu" || inst?.counter_region === "eu";
-  const consent = inst ? inst.counter_consent : null;
-  // EU: only with a granted consent. Elsewhere: unless this install declined or withdrew.
-  if (!(consent === 1 || (!eu && consent !== 0))) return fail(403, "counter_not_allowed");
-  const d = day(t);
-  await env.DB.prepare(
-    "INSERT INTO pings (install_id, first_seen, last_seen, app_version, os, region) VALUES (?, ?, ?, ?, ?, ?) " +
-    "ON CONFLICT(install_id) DO UPDATE SET last_seen = excluded.last_seen, app_version = excluded.app_version, os = excluded.os, region = excluded.region")
-    .bind(id, d, d, v.app_version, v.os, v.region).run();
-  return json(200, { ok: true });
-}
-
+// The marketing choice changed: a new record, unless it is what the last one says.
 async function consent(env, request, t) {
-  const { v, err } = await readBody(request, { account_token: [is.token, true], marketing_consent: [is.bool, false], counter_consent: [is.bool, false] });
+  const { v, err } = await readBody(request, { account_token: [is.token, true], marketing_consent: [is.bool, true] });
   if (err) return err;
-  if (!("marketing_consent" in v) && !("counter_consent" in v)) return fail(400, "invalid");
   const k = await tokenOf(env, v.account_token);
   if (!k) return fail(401, "unknown_token");
   if (!k.verified_at) return fail(403, "unverified");
-  const acc = { id: k.account_id };
-  const latest = (p) => env.DB.prepare("SELECT value, text_version FROM consents WHERE account_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1").bind(acc.id, p).first();
-  const stmts = [];
-  const now = {};
-  for (const [key, purpose] of [["marketing_consent", "marketing"], ["counter_consent", "counter"]]) {
-    const cur = await latest(purpose);
-    now[purpose] = cur ? cur.value === 1 : null;
-    if (!(key in v) || (cur && (cur.value === 1) === v[key])) continue;
-    now[purpose] = v[key];
-    stmts.push(env.DB.prepare("INSERT INTO consents (account_id, purpose, value, text_version, source, created_at) VALUES (?, ?, ?, ?, 'app', ?)")
-      .bind(acc.id, purpose, v[key] ? 1 : 0, cur ? cur.text_version : "unknown", t));
-    if (purpose === "counter") {
-      stmts.push(env.DB.prepare("UPDATE installs SET counter_consent = ? WHERE account_id = ?").bind(v[key] ? 1 : 0, acc.id));
-      if (!v[key]) stmts.push(env.DB.prepare("DELETE FROM pings WHERE install_id IN (SELECT install_id FROM installs WHERE account_id = ?)").bind(acc.id));
-    }
+  const cur = await env.DB.prepare("SELECT value, text_version FROM consents WHERE account_id = ? AND purpose = 'marketing' ORDER BY id DESC LIMIT 1").bind(k.account_id).first();
+  if (!cur || (cur.value === 1) !== v.marketing_consent) {
+    await env.DB.prepare("INSERT INTO consents (account_id, purpose, value, text_version, source, created_at) VALUES (?, 'marketing', ?, ?, 'app', ?)")
+      .bind(k.account_id, v.marketing_consent ? 1 : 0, cur ? cur.text_version : "unknown", t).run();
   }
-  if (stmts.length) await env.DB.batch(stmts);
-  return json(200, { ok: true, marketing_consent: now.marketing, counter_consent: now.counter });
+  return json(200, { ok: true, marketing_consent: v.marketing_consent });
 }
 
 // A fresh attestation for a verified account that still exists.
@@ -379,14 +338,12 @@ async function attest(env, request, t) {
   return a ? json(200, { attestation: a }) : fail(503, "no_key");
 }
 
-// Deletes the e-mail, the install ids and the pings of the accounts `which` selects (a condition on an account id;
+// Deletes the e-mail and the records of the accounts `which` selects (a condition on an account id;
 // `a` fills its placeholder). Marketing consent records stay without any id (see the constant). Set-based, so the
 // number of queries does not grow with the number of accounts.
 function deleteAccountStatements(env, id, t, which = "= ?", a = id) {
   const q = (sql, ...x) => env.DB.prepare(sql).bind(...x);
   return [
-    q(`DELETE FROM pings WHERE install_id IN (SELECT install_id FROM installs WHERE account_id ${which})`, a),
-    q(`DELETE FROM installs WHERE account_id ${which}`, a),
     q(`DELETE FROM verify_tokens WHERE account_id ${which}`, a),
     q(`DELETE FROM app_tokens WHERE account_id ${which}`, a),
     q(`DELETE FROM mail_requests WHERE account_id ${which}`, a),
@@ -421,7 +378,6 @@ export async function purge(env, t) {
     q("DELETE FROM verify_tokens WHERE expires_at < ?", t),
     q("DELETE FROM mail_requests WHERE created_at < ?", t - DAY),
     q("DELETE FROM mail_days WHERE day < ?", day(t - 7 * DAY)),
-    q("DELETE FROM pings WHERE last_seen < ?", day(t - PING_IDLE_DAYS * DAY)),
     q("DELETE FROM consents WHERE account_deleted_at IS NOT NULL AND account_deleted_at < ?", t - Math.round(MARKETING_RECORD_KEEP_YEARS * 365 * DAY)),
   ]);
 }
@@ -442,7 +398,6 @@ const ROUTES = {
   "POST /status": [status, "status"],
   "POST /resend": [resendMail, "strict"],
   "POST /change-email": [changeEmail, "strict"],
-  "POST /ping": [ping, "ping"],
   "POST /consent": [consent, "strict"],
   "POST /delete": [remove, "strict"],
   "POST /attest": [attest, "strict"],

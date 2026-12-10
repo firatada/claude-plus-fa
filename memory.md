@@ -177,8 +177,8 @@ This file is an index: before changing or answering anything about a topic that 
 ## Reply to passages and the reply window
 - The ":N" reply (markers, quoted text, the numbered lists, attribution) and the reply window beside the strip (tabs, the tab following the terminal in front, replies from the transcript, markdown with tables, answer boxes and the pictures and files pasted or dropped into them at the caret, the box answering the whole reply, drafts, the quick answers in an empty box): [`memory/reply.md`](./memory/reply.md); pinned replies and pinned framed parts, their chips: [`memory/pins.md`](./memory/pins.md); Copy, each reply's own Send to Session at its foot and Send All to Session sending the answered replies as one answer: [`memory/send.md`](./memory/send.md); the area that copies part of the replies or answers it as a whole (a new area copies over anything; your own copy is kept only while the same area is worked on): [`memory/area.md`](./memory/area.md); dictation with Space held: [`memory/dictation.md`](./memory/dictation.md); the history list at its left (a session's earlier exchanges, read back from the transcript's end, an older one shown with its own prompt over its replies, Latest with its prompt under them): [`memory/history.md`](./memory/history.md).
 
-## Sign-up and counter server
-- Behind `"signup_screen"` (off by default): the sign-up form and its gate in Field Agents, e-mail verification before use ("Check your e-mail"), Settings → Account, the anonymous counter, and the Cloudflare Worker in `server/`: [`memory/signup.md`](./memory/signup.md).
+## Sign-up server
+- Behind `"signup_screen"` (off by default): the sign-up form and its gate in Field Agents, e-mail verification before use ("Check your e-mail"), Settings → Account, and the Cloudflare Worker in `server/`: [`memory/signup.md`](./memory/signup.md).
 
 ## Tests
 - Every unit test, page check and window check, what each covers and how it runs: [`memory/tests.md`](./memory/tests.md).

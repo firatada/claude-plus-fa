@@ -12,7 +12,7 @@ database_name = "claude-plus-api"
 database_id = "6416311f-ea52-4485-b0b3-6c9a2b63f0bd"
 migrations_dir = "migrations"
 
-# Daily run: clean-up (accounts unverified for 7 days, expired links, idle pings, old marketing records), then the
+# Daily run: clean-up (accounts unverified for 7 days, expired links, old marketing records), then the
 # mails the daily cap held back.
 [triggers]
 crons = ["17 3 * * *"]
@@ -22,11 +22,6 @@ crons = ["17 3 * * *"]
 name = "RL_STRICT"
 namespace_id = "1001"
 simple = { limit = 5, period = 60 }
-
-[[ratelimits]]
-name = "RL_PING"
-namespace_id = "1002"
-simple = { limit = 30, period = 60 }
 
 # The app waiting for its e-mail asks /status every 4 s (15 a minute).
 [[ratelimits]]

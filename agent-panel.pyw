@@ -361,7 +361,7 @@ COMMANDS = (
 )
 
 
-# The first-run sign-up and the anonymous counter (agent-panel-signup.py), behind "signup_screen": true in
+# The first-run sign-up (agent-panel-signup.py), behind "signup_screen": true in
 # claude-plus.local.json, false unless set. With it false none of this runs: no row, no form, no call to the server.
 SIGNUP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-signup.py")
 GATE_EVERY = 2          # seconds between two looks at the sign-up gate (check_gate())
@@ -649,7 +649,7 @@ def set_setting(key, value):
         else:
             out = ok("On. Claude is asked to start servers and scripts hidden." if value else
                      "Off. Claude's commands may open windows again.")
-    elif key in ("account_counter", "account_marketing", "account_delete"):
+    elif key in ("account_marketing", "account_delete"):
         mod = signup_py()
         if not mod:
             out = err("Not saved: there is no such setting.")
@@ -5548,10 +5548,10 @@ class Api:
         self._p.push(force=True)
         self._p.events.put("scale")  # a page up later than SCALE_WAIT sizes the windows by its scale now
 
-    def signup_submit(self, email, terms, marketing, counter):
+    def signup_submit(self, email, terms, marketing):
         """The sign-up form's Continue: {"ok": True} or {"err": key} (agent-panel-signup.py signup()); with "wait",
         the "Check your e-mail" screen's state, when the account waits for its e-mail."""
-        return signup_press(lambda mod: mod.signup(email, terms, marketing, counter))
+        return signup_press(lambda mod: mod.signup(email, terms, marketing))
 
     def signup_resend(self):
         """Resend E-mail on that screen (resend())."""
@@ -8209,7 +8209,6 @@ class Panel:
                     if not self.ask_github() and (self.upd_check or {}).get("phase") == "checkfail":
                         self.upd_check = None  # an answer came since Check for Updates failed: the About line says it
                     self.push()
-                    self.send_ping()  # the anonymous counter rides the daily check
             first = False
             time.sleep(UPD_LOOK)
 
@@ -8268,19 +8267,6 @@ class Panel:
             upd_log("sign-up renewal:", mod.renew())  # never an id or a token
         except Exception as e:
             upd_log("sign-up renewal failed:", type(e).__name__)
-
-    def send_ping(self):
-        """The anonymous counter's daily call, on the daily check: nothing at all unless "signup_screen" is true, an
-        account is kept (the sign-up screen was answered) and the counter's consent allows it (the EU: only a yes;
-        elsewhere: unless declined). The server is never asked otherwise. A failure is silent; the next check tries
-        again. One line in updates.log says what happened, never an id or a token."""
-        mod = signup_py()
-        if not mod:
-            return
-        try:
-            upd_log("counter:", mod.ping())
-        except Exception as e:
-            upd_log("counter failed:", repr(e)[:200])
 
     def ask_github(self):
         """One ask for the latest release, the daily check's or Check for Updates', one at a time: the answer and the

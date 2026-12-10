@@ -1,29 +1,25 @@
-# Unit tests for the first-run sign-up, its Settings > Account section and the anonymous counter's ping
+# Unit tests for the first-run sign-up and its Settings > Account section
 # (agent-panel-signup.py, agent-signup.html, their parts of agent-panel.pyw and agent-panel.html), against a local
 # stand-in for the server (claude-plus-api, server/README.md): nothing here reaches the real one.
 #   - THE SWITCH: "signup_screen" is false when absent or anything but true; with it false there is no network call
-#     (urlopen is a tripwire), no form in the panel's page, no Account row, no ping, no module loaded, from every entry
+#     (urlopen is a tripwire), no form in the panel's page, no Account row, no module loaded, from every entry
 #     point the panel has; the installer, the updater's list and the repo never set it;
-#   - the region rule: the EU, the EEA, the UK and Switzerland are "eu", elsewhere "other", a region that cannot be
-#     read is "eu";
-#   - the install id: a random uuid made once and kept beside the user's other keys; a file that is not JSON is left alone;
-#   - the sign-up body: exactly the server's fields, the counter box's tick sent in the EU and null elsewhere, the
-#     marketing box a bool of its own, a refusal of the marketing box or the counter still signs up; no call for an
-#     empty or wrong e-mail or an unticked Terms; a server that is down, slow to answer, too busy or wrong leaves nothing kept;
-#   - consent changes: a Settings switch is a call to /consent and is kept only once the server took it; the EU's
-#     counter is off until a yes, elsewhere on until a no;
-#   - Delete My Data: /delete with the token, then the account and the install id are gone here and the form is due
+#   - the sign-up body: exactly the server's five fields, the marketing box a bool of its own, a refusal of it still
+#     signs up; no call for an empty or wrong e-mail or an unticked Terms; a server that is down, slow to answer, too
+#     busy or wrong leaves nothing kept;
+#   - NO COUNTER: no ping is ever sent, even with an old version's fields in the local files; the form and Settings
+#     have no counter control;
+#   - consent changes: the Settings switch is a call to /consent and is kept only once the server took it;
+#   - Delete My Data: /delete with the token, then the account is gone here and the form is due
 #     again, handed to the page at once; a refusal clears nothing; a server that no longer knows the token clears here too;
-#   - the ping: nothing without the switch, an account, or the region's consent; the body is the four fields only;
-#     a failure is silent;
-#   - the panel's side: Settings rows (none with the switch off, four with an account), the changes through
-#     set_setting(), send_ping(), signup_page(), the page's signup_submit, and show_at_start() (a form that is due shows
+#   - the panel's side: Settings rows (none with the switch off, three with an account), the changes through
+#     set_setting(), signup_page(), the page's signup_submit, and show_at_start() (a form that is due shows
 #     the panel and brings it forward, even one that was hidden before an update);
 #   - the panel's real page in headless Edge at its 280 px: the form in the cards' place and centred in it, no card,
 #     search, foot or window button beside it, no sideways scroll, the panel's hero big over the title (smaller at a small height, gone with the form), Continue in sight at the usual height, at a small
 #     height the form's own area scrolls and not the window; after Continue the cards are there; after Delete My Data
 #     the form is back at once; on the top dock the form drops under the strip;
-#   - the form: the EU variant (an unticked box) and the other (a switch, on), the Privacy Notice and the Terms open
+#   - the form: one optional box, unticked, the note under the e-mail field, the Privacy Notice and the Terms open
 #     and close in place under their links, the notice link has no box, Continue looks unavailable until the e-mail looks right and the Terms are ticked
 #     and a press then marks the fields and calls nothing, a wrong e-mail is marked with its reason, an optional box
 #     never gates it, a failure says so at the button and keeps what was typed, a second press does nothing;
@@ -152,8 +148,6 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
         Stub.calls.clear()
         Stub.mode.clear()
-        self.real_region = S.region
-        self.addCleanup(lambda: setattr(S, "region", self.real_region))
 
     def local(self, **kw):
         with open(S.local_path(), "w", encoding="utf-8") as f:
@@ -166,14 +160,10 @@ class Base(unittest.TestCase):
         with open(S.local_path(), encoding="utf-8") as f:
             return json.load(f)
 
-    def region_is(self, r):
-        S.region = lambda: r
-
-    def signed_up(self, region="other", marketing=False, counter=None, mail="sent"):
+    def signed_up(self, marketing=False, mail="sent"):
         """An account kept on this PC, verified."""
-        S.save_account({"email": "a@example.invalid", "token": TOKEN, "attestation": attest(), "mail": mail, "region": region,
-                        "marketing": marketing, "counter": counter, "at": 1})
-        self.read_id = S.install_id()
+        S.save_account({"email": "a@example.invalid", "token": TOKEN, "attestation": attest(), "mail": mail,
+                        "marketing": marketing, "at": 1})
 
     # the panel's functions taken out of agent-panel.pyw by ast, as the other tests do
     fake_self = object()
@@ -205,7 +195,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
             tree = ast.parse(f.read())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("send_ping", "show_at_start", "check_gate", "renew_signup", "poll_signup", "update_strip")]
+        fns = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("show_at_start", "check_gate", "renew_signup", "poll_signup", "update_strip")]
         space = {}
         exec(compile(ast.Module(body=fns, type_ignores=[]), "agent-panel.pyw", "exec"), ns, space)
         return type("P", (), space)
@@ -228,7 +218,7 @@ class Switch(Base):
             with open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 text = "".join(l for l in f if not l.lstrip().startswith("#"))  # a comment may say what the key does
             self.assertIsNone(re.search(r"signup_screen[\"']?\s*[:=]\s*[\"']?true", text, re.I), name)
-            self.assertIsNone(re.search(r"(save_local|write_local)\(\s*[\"']signup_screen", text), name)
+            self.assertIsNone(re.search(r"save_local\(\s*[\"']signup_screen", text), name)
         u = load("u", os.path.join(ROOT, "agent-panel-update.py"))
         listed = [m[0] for m in u.MANIFEST]
         for need in ("agent-panel-signup.py", "agent-signup.html", "agent-panel-signup-texts.json"):
@@ -249,21 +239,19 @@ class Switch(Base):
         for setup in (lambda: None, lambda: self.local(signup_screen=False),
                       lambda: self.local(signup_screen=False, install_id="x")):
             setup()
-            self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "disabled"})
-            self.assertEqual(S.set_consent("counter", True), {"err": "disabled"})
+            self.assertEqual(S.signup("a@example.invalid", True, False), {"err": "disabled"})
+            self.assertEqual(S.set_consent("marketing", True), {"err": "disabled"})
             self.assertEqual(S.delete_account(), {"err": "disabled"})
             self.assertEqual(S.resend(), {"err": "disabled"})
             self.assertEqual(S.change_email("b@example.invalid"), {"err": "disabled"})
             self.assertEqual(S.check_status(), "off")
             self.assertFalse(S.poll_due(0))
             self.assertIsNone(S.wait_state())
-            self.assertEqual(S.ping(), "off")
             self.assertEqual(S.account_rows(), [])
             self.assertFalse(S.screen_due())
             self.assertEqual(S.page(PANEL_HTML), PANEL_HTML)  # the panel's page as it was
         # even with an account file left over, the switch off keeps every entry point quiet
-        S.save_account({"email": "a@example.invalid", "token": TOKEN, "region": "eu", "counter": True})
-        self.assertEqual(S.ping(), "off")
+        S.save_account({"email": "a@example.invalid", "token": TOKEN})
         self.assertEqual(S.account_rows(), [])
         self.assertEqual(Stub.calls, [])
         # the panel's side
@@ -271,10 +259,8 @@ class Switch(Base):
         self.assertFalse(ns["signup_on"]())
         self.assertIsNone(ns["signup_py"]())
         self.assertEqual(ns["account_rows"](), [])
-        Panel = self.methods(ns)
-        Panel.send_ping(self.fake_self)
         self.assertEqual(ns["signup_page"](PANEL_HTML), (PANEL_HTML, False))  # no form
-        self.assertEqual(api_of(ns).signup_submit("a@example.invalid", True, False, False), {"err": "disabled"})
+        self.assertEqual(api_of(ns).signup_submit("a@example.invalid", True, False), {"err": "disabled"})
         self.assertEqual(api_of(ns).signup_resend(), {"err": "disabled"})
         self.assertEqual(api_of(ns).signup_change("a@example.invalid"), {"err": "disabled"})
         self.assertEqual(ns["logged"], [])  # nothing even logged
@@ -284,107 +270,29 @@ class Switch(Base):
         self.assertFalse([k for k in keys if k.startswith("account")])
 
 
-class Region(Base):
-    def test_the_rule(self):
-        for iso in ("DE", "FR", "IE", "GR", "SE", "PL", "NO", "IS", "LI", "GB", "CH", "de", "gb"):
-            self.assertEqual(S.region_of(iso), "eu", iso)
-        for iso in ("TR", "US", "JP", "BR", "IN", "AE", "XK", "AU"):
-            self.assertEqual(S.region_of(iso), "other", iso)
-        for unreadable in (None, "", "D", "DEU"):
-            self.assertEqual(S.region_of(unreadable), "eu", unreadable)  # when in doubt, ask
-
-    def test_every_member_state_is_there(self):
-        eu27 = "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split()
-        self.assertEqual(len(eu27), 27)
-        for iso in eu27 + ["IS", "LI", "NO", "GB", "CH"]:
-            self.assertIn(iso, S.EU_REGION)
-        self.assertEqual(len(S.EU_REGION), 32)
-
-    def test_a_failed_read_is_eu(self):
-        real = ctypes_windll_break()
-        try:
-            self.assertIsNone(S.region_iso2())
-            self.assertEqual(S.region(), "eu")
-        finally:
-            real()
-
-    def test_this_pc_reads(self):
-        iso = S.region_iso2()
-        self.assertTrue(iso is None or len(iso) == 2)
-        self.assertIn(S.region(), ("eu", "other"))
-
-
-def ctypes_windll_break():
-    """GetUserGeoID made to fail, as on a PC with no region set; the call to undo it."""
-    real = S.ctypes
-    S.ctypes = type("C", (), {"windll": property(lambda self: (_ for _ in ()).throw(OSError("no region")))})()
-    return lambda: setattr(S, "ctypes", real)
-
-
-class InstallId(Base):
-    def test_made_once_and_kept_beside_other_keys(self):
-        self.local(keepalive=True)
-        a = S.install_id()
-        self.assertRegex(a, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-        self.assertEqual(S.install_id(), a)
-        self.assertEqual(self.read_local(), {"keepalive": True, "install_id": a})
-
-    def test_not_derived_from_the_machine(self):
-        self.local()
-        a = S.install_id()
-        os.remove(S.local_path())
-        self.local()
-        self.assertNotEqual(S.install_id(), a)
-
-    def test_a_file_that_is_not_json_is_left_alone(self):
-        with open(S.local_path(), "w") as f:
-            f.write("{oops")
-        self.assertIsNone(S.install_id())
-        with open(S.local_path()) as f:
-            self.assertEqual(f.read(), "{oops")
-
-
 class Signup(Base):
-    def go(self, email="Me@Example.invalid", terms=True, marketing=False, counter=True):
-        return S.signup(email, terms, marketing, counter)
+    def go(self, email="Me@Example.invalid", terms=True, marketing=False):
+        return S.signup(email, terms, marketing)
 
     def test_the_body_is_the_servers_fields_and_nothing_else(self):
         self.on(keepalive=True)
-        self.region_is("eu")
-        self.assertEqual(self.go(marketing=True, counter=True), {"ok": True, "pending": True})
+        self.assertEqual(self.go(marketing=True), {"ok": True, "pending": True})
         path, headers, body = Stub.calls[0]
         self.assertEqual(path, "/signup")
         self.assertEqual(headers.get("Content-Type"), "application/json")
         self.assertNotIn("Origin", headers)
-        self.assertEqual(set(body), {"email", "install_id", "terms_version", "notice_version", "marketing_consent",
-                                     "counter_consent", "counter_region", "app_version", "locale"})
-        self.assertEqual((body["email"], body["marketing_consent"], body["counter_consent"], body["counter_region"]),
-                         ("Me@Example.invalid", True, True, "eu"))
-        self.assertEqual(body["install_id"], self.read_local()["install_id"])
+        self.assertEqual(set(body), {"email", "terms_version", "notice_version", "marketing_consent", "locale"})  # no counter field
+        self.assertEqual((body["email"], body["marketing_consent"]), ("Me@Example.invalid", True))
         self.assertEqual(body["terms_version"], S.text_version())
-        self.assertRegex(body["app_version"], r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$")
         self.assertRegex(body["locale"], r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,2}$")
-
-    def test_eu_counter_is_the_boxes_tick_and_elsewhere_null_unless_switched_off(self):
-        self.on()
-        self.region_is("eu")
-        self.go(counter=False)
-        self.assertIs(Stub.calls[-1][2]["counter_consent"], False)  # a refusal is recorded, and Continue still works
-        self.region_is("other")
-        self.go(counter=True)  # the switch left on: no consent is asked there
-        self.assertIsNone(Stub.calls[-1][2]["counter_consent"])
-        self.assertEqual(Stub.calls[-1][2]["counter_region"], "other")
-        self.go(counter=False)  # switched off: recorded, and the counter does not run
-        self.assertIs(Stub.calls[-1][2]["counter_consent"], False)
-        self.assertFalse(S.counter_on(S.account(), "other"))
+        self.assertEqual(self.read_local(), {"signup_screen": True, "keepalive": True})  # no install id is made
 
     def test_account_is_kept_and_never_the_marketing_box_gate(self):
         self.on()
-        self.region_is("other")
         self.assertEqual(self.go(marketing=False), {"ok": True, "pending": True})
         a = S.account()
-        self.assertEqual((a["email"], a["token"], a["marketing"], a["counter"], a["region"]),
-                         ("me@example.invalid", TOKEN, False, None, "other"))
+        self.assertEqual((a["email"], a["token"], a["marketing"]), ("me@example.invalid", TOKEN, False))
+        self.assertFalse([k for k in a if k.startswith("counter") or k == "region"])
         self.assertTrue(S.screen_due())  # the gate stays shut while it waits
 
     def test_nothing_is_sent_for_a_missing_or_wrong_input(self):
@@ -420,18 +328,17 @@ class Signup(Base):
         self.assertEqual(S.check_status(), "verified")
         rows = {r["key"]: r for r in S.account_rows()}
         self.assertEqual(rows["account_email"]["hint"], "me@example.invalid · Verified")
-        self.assertEqual([r["kind"] for r in rows.values()], ["note", "switch", "switch", "button"])  # no resend button
+        self.assertEqual([r["kind"] for r in rows.values()], ["note", "switch", "button"])  # no resend button
 
 
 class Waiting(Base):
     def setUp(self):
         super().setUp()
         self.on()
-        self.region_is("other")
 
     def sign(self, **mode):
         Stub.mode.update(mode)
-        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True, "pending": True})
+        self.assertEqual(S.signup("a@example.invalid", True, False), {"ok": True, "pending": True})
         Stub.mode.clear()
         Stub.calls.clear()
 
@@ -450,7 +357,6 @@ class Waiting(Base):
         again.HOME, again.PUBLIC_KEY = self.tmp, S.PUBLIC_KEY
         self.assertEqual(again.wait_state(), {"email": "a@example.invalid", "state": "waiting"})
         self.assertTrue(again.screen_due())
-        self.assertEqual(S.ping(), "no account")  # nothing is counted before it is verified
         self.assertFalse(S.renew_due())
 
     def test_status_before_and_after(self):
@@ -628,9 +534,6 @@ class Consent(Base):
         self.assertEqual(S.set_consent("marketing", True), {"ok": True})
         self.assertEqual(Stub.calls[-1][0:1] + (Stub.calls[-1][2],), ("/consent", {"account_token": TOKEN, "marketing_consent": True}))
         self.assertIs(S.account()["marketing"], True)
-        self.assertEqual(S.set_consent("counter", False), {"ok": True})
-        self.assertEqual(Stub.calls[-1][2], {"account_token": TOKEN, "counter_consent": False})
-        self.assertIs(S.account()["counter"], False)
 
     def test_a_refusal_changes_nothing_here(self):
         self.on()
@@ -643,42 +546,32 @@ class Consent(Base):
         self.assertEqual(S.set_consent("marketing", True), {"err": "offline"})
         self.assertIs(S.account()["marketing"], False)
 
-    def test_only_two_purposes_and_a_bool(self):
+    def test_only_marketing_and_a_bool(self):
         self.on()
         self.signed_up()
         self.assertEqual(S.set_consent("terms", True), {"err": "disabled"})
-        self.assertEqual(S.set_consent("counter", "yes"), {"err": "disabled"})
+        self.assertEqual(S.set_consent("counter", True), {"err": "disabled"})
+        self.assertEqual(S.set_consent("marketing", "yes"), {"err": "disabled"})
         self.assertEqual(Stub.calls, [])
 
-    def test_eu_counter_is_off_until_a_yes_elsewhere_on_until_a_no(self):
-        a = {"region": "eu", "counter": None}
-        self.assertFalse(S.counter_on(a, "eu"))
-        self.assertTrue(S.counter_on(dict(a, counter=True), "eu"))
-        self.assertFalse(S.counter_on(dict(a, counter=False), "eu"))
-        o = {"region": "other", "counter": None}
-        self.assertTrue(S.counter_on(o, "other"))
-        self.assertFalse(S.counter_on(dict(o, counter=False), "other"))
-        self.assertTrue(S.counter_on(dict(o, counter=True), "other"))
-        # a PC that moved: the server counts it as EU once either says so, so does the app
-        self.assertFalse(S.counter_on(o | {"region": "eu"}, "other"))
-        self.assertFalse(S.counter_on(o, "eu"))
-
-    def test_rows_show_the_state_and_the_eu_line(self):
-        self.on()
-        self.region_is("eu")
-        self.signed_up(region="eu", counter=None)
-        rows = {r["key"]: r for r in S.account_rows()}
-        self.assertEqual(list(rows), ["account_email", "account_counter", "account_marketing", "account_delete"])
-        self.assertIs(rows["account_counter"]["value"], False)
-        self.assertIn("Off until you agree.", rows["account_counter"]["hint"])
-        self.assertIs(rows["account_marketing"]["value"], False)
-        self.assertEqual({r["section"] for r in rows.values()}, {"account"})
-        self.assertEqual([r["kind"] for r in rows.values()], ["note", "switch", "switch", "button"])
-        self.assertEqual(rows["account_delete"]["label"], "Delete My Data")
+    def test_settings_have_no_counter_row(self):
+        self.on(install_id="11111111-1111-4111-8111-111111111111")
+        self.signed_up()
+        S.save_account(dict(S.account(), region="eu", counter=True))  # as an older version left it
+        rows = S.account_rows()
+        self.assertEqual([r["key"] for r in rows], ["account_email", "account_marketing", "account_delete"])
+        self.assertEqual({r["section"] for r in rows}, {"account"})
+        self.assertEqual([r["kind"] for r in rows], ["note", "switch", "button"])
+        self.assertIs(rows[1]["value"], False)
+        self.assertEqual(rows[2]["label"], "Delete My Data")
+        self.assertNotRegex(json.dumps(rows), r"(?i)counter|install id")
+        ns = self.panel_ns()
+        self.assertTrue(ns["set_setting"]("account_counter", True)["err"])
+        self.assertEqual(Stub.calls, [])
 
 
 class Delete(Base):
-    def test_a_delete_clears_the_account_and_the_install_id(self):
+    def test_a_delete_clears_the_account(self):
         self.on(keepalive=True)
         self.signed_up()
         self.assertEqual(S.delete_account(), {"ok": True, "gone": False})
@@ -687,8 +580,6 @@ class Delete(Base):
         self.assertIsNone(S.account())
         self.assertEqual(self.read_local(), {"signup_screen": True, "keepalive": True})  # the other keys stay
         self.assertTrue(S.screen_due())  # the form is due again
-        new = S.install_id()
-        self.assertNotEqual(new, self.read_id)  # and the next account has a new id
 
     def test_a_refusal_clears_nothing(self):
         self.on()
@@ -699,7 +590,6 @@ class Delete(Base):
         S.SERVER = "http://127.0.0.1:1"
         self.assertEqual(S.delete_account(), {"err": "offline"})
         self.assertIsNotNone(S.account())
-        self.assertEqual(self.read_local()["install_id"], self.read_id)
 
     def test_a_server_that_no_longer_knows_the_token_clears_here_too(self):
         self.on()
@@ -725,61 +615,22 @@ class Delete(Base):
         self.assertTrue([r for r in out["rows"] if r["key"] == "account_delete"])  # the button stays
 
 
-class Ping(Base):
-    def test_nothing_without_an_account(self):
-        self.on()
-        self.assertEqual(S.ping(), "no account")
-        self.assertEqual(Stub.calls, [])
-
-    def test_the_eu_needs_a_yes(self):
-        self.on()
-        self.region_is("eu")
-        self.signed_up(region="eu", counter=None)
-        self.assertEqual(S.ping(), "no consent")
-        self.signed_up(region="eu", counter=False)
-        self.assertEqual(S.ping(), "no consent")
-        self.assertEqual(Stub.calls, [])
-        self.signed_up(region="eu", counter=True)
-        self.assertEqual(S.ping(), "sent")
-        path, headers, body = Stub.calls[-1]
-        self.assertEqual(path, "/ping")
-        self.assertEqual(set(body), {"install_id", "app_version", "os", "region"})  # nothing about the user
-        self.assertEqual(body["install_id"], self.read_id)
-        self.assertEqual(body["region"], "eu")
-        self.assertRegex(body["os"], r"^Windows( \d+)?$")
-
-    def test_elsewhere_it_runs_unless_declined(self):
-        self.on()
-        self.region_is("other")
-        self.signed_up(region="other", counter=None)
-        self.assertEqual(S.ping(), "sent")
-        self.signed_up(region="other", counter=True)
-        self.assertEqual(S.ping(), "sent")
-        n = len(Stub.calls)
-        self.signed_up(region="other", counter=False)
-        self.assertEqual(S.ping(), "no consent")
-        self.assertEqual(len(Stub.calls), n)
-
-    def test_a_failure_is_silent(self):
-        self.on()
-        self.region_is("other")
+class NoCounter(Base):
+    def test_no_ping_is_ever_sent_even_with_the_old_fields_present(self):
+        self.on(install_id="11111111-1111-4111-8111-111111111111")
         self.signed_up()
-        Stub.mode["status"] = 500
-        self.assertEqual(S.ping(), "failed")
-        S.SERVER = "http://127.0.0.1:1"
-        self.assertEqual(S.ping(), "failed")
-
-    def test_the_panel_pings_on_the_daily_check_and_logs_no_id(self):
-        self.on()
-        self.region_is("other")
-        self.signed_up()
-        ns = self.panel_ns()
-        P = self.methods(ns)
-        P.send_ping(self.fake_self)
-        self.assertEqual(ns["logged"], [("counter:", "sent")])
-        self.assertEqual(len(Stub.calls), 1)
-        self.assertNotIn(TOKEN, repr(ns["logged"]))
-        self.assertNotIn(self.read_id, repr(ns["logged"]))
+        S.save_account(dict(S.account(), region="other", counter=True, counter_consent=True,
+                            attestation=attest(age=2 * 86400)))
+        self.assertFalse(S.screen_due())  # the old account still opens the gate
+        self.assertEqual(S.renew(), "renewed")
+        self.assertEqual(S.set_consent("marketing", True), {"ok": True})
+        self.assertEqual(S.delete_account(), {"ok": True, "gone": False})
+        self.assertEqual([c[0] for c in Stub.calls], ["/attest", "/consent", "/delete"])
+        for name in ("ping", "install_id", "region", "counter_on"):
+            self.assertFalse(hasattr(S, name), name)
+        for name in ("agent-panel.pyw", "agent-panel-signup.py", "agent-signup.html"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), r"/ping|send_ping|su-counter|install_id|GetUserGeoID", name)
 
 
 class InPanel(Base):
@@ -820,15 +671,12 @@ class InPanel(Base):
 
     def test_the_pages_calls(self):
         self.on()
-        self.region_is("eu")
-        self.assertTrue(S.view()["eu"])
+        self.assertEqual(sorted(S.view()), ["lang", "wait", "words"])
         self.assertEqual(S.view()["words"]["button"], S.words(S.view()["lang"])["button"])
-        self.region_is("other")
-        self.assertFalse(S.view()["eu"])
         api = api_of(self.panel_ns())
-        self.assertEqual(api.signup_submit("a@example.invalid", False, False, False), {"err": "no_terms"})
+        self.assertEqual(api.signup_submit("a@example.invalid", False, False), {"err": "no_terms"})
         want = {"email": "a@example.invalid", "state": "waiting"}
-        self.assertEqual(api.signup_submit("a@example.invalid", True, False, False), {"ok": True, "pending": True, "wait": want})
+        self.assertEqual(api.signup_submit("a@example.invalid", True, False), {"ok": True, "pending": True, "wait": want})
         self.assertTrue(S.screen_due())
         self.assertEqual(S.view()["wait"], want)
         self.assertEqual(api.signup_resend(), {"ok": True, "wait": want})
@@ -860,13 +708,13 @@ class Texts(Base):
         for lang in ("en", "tr"):
             self.assertIn("{link}", t[lang]["email_note"])
             self.assertIn("{link}", t[lang]["terms"])
-            for k in ("counter_label", "counter_consent", "counter_off", "marketing_text", "button", "hide", "text_foot"):
+            for k in ("marketing_text", "button", "hide", "text_foot"):
                 self.assertTrue(t[lang][k].strip(), (lang, k))
         # no word of the sign-up text may sit in the page: it comes from the file
         with open(os.path.join(ROOT, "agent-signup.html"), encoding="utf-8") as f:
             page = f.read()
         for lang in ("en", "tr"):
-            for k in ("heading", "email_note", "optional", "marketing_label", "counter_off", "button"):
+            for k in ("heading", "email_note", "optional", "marketing_label", "button"):
                 self.assertNotIn(t[lang][k], page, (lang, k))
 
     def test_a_missing_turkish_key_falls_back_to_english(self):
@@ -881,12 +729,15 @@ class Texts(Base):
                 self.assertTrue(t[lang][k][0].startswith("## "), (lang, k))
                 self.assertTrue(any(l.startswith("### ") for l in t[lang][k]), (lang, k))
         self.assertIn("[contact e-mail]", "".join(t["en"]["privacy_text"]))  # the draft's open facts stay visible
+        self.assertNotRegex(json.dumps(t, ensure_ascii=False), r"(?i)usage counter|install id|sayac|sayaç|kurulum kimli|Windows version")
+        self.assertEqual(t["en"]["email_note"], "Your e-mail is only for updates and staying in touch. Field Agents never sends your sessions or files. {link}")
+        self.assertEqual(t["tr"]["email_note"], "E-postanız yalnızca güncellemeler ve iletişim içindir. Field Agents session veya dosyalarınızı asla göndermez. {link}")
 
 
 class Gate(Base):
     def keep(self, attestation, **kw):
-        S.save_account(dict({"email": "a@example.invalid", "token": TOKEN, "region": "other", "marketing": False,
-                             "counter": None, "attestation": attestation}, **kw))
+        S.save_account(dict({"email": "a@example.invalid", "token": TOKEN, "marketing": False,
+                             "attestation": attestation}, **kw))
 
     def test_only_a_signed_attestation_opens_it(self):
         self.on()
@@ -923,7 +774,7 @@ class Gate(Base):
         old = attest(age=91 * 86400)
         self.keep(old)
         self.assertTrue(S.screen_due())
-        self.assertEqual(S.signup("a@example.invalid", True, False, False), {"err": "offline"})  # the retry line
+        self.assertEqual(S.signup("a@example.invalid", True, False), {"err": "offline"})  # the retry line
         self.assertEqual(S.account()["attestation"], old)  # nothing lost
 
     def test_renewal_once_a_day(self):
@@ -953,16 +804,15 @@ class Gate(Base):
 
     def test_the_form_renews_this_pcs_own_account_instead_of_signing_up_again(self):
         self.on()
-        self.region_is("other")
         self.keep(attest(age=91 * 86400))
-        self.assertEqual(S.signup("A@example.invalid", True, False, True), {"ok": True})
+        self.assertEqual(S.signup("A@example.invalid", True, False), {"ok": True})
         self.assertEqual([c[0] for c in Stub.calls], ["/attest"])
         self.assertFalse(S.screen_due())
         # an account the server dropped: a new sign-up
         Stub.calls.clear()
         Stub.mode["attest_status"] = 401
         self.keep(attest(age=91 * 86400))
-        self.assertEqual(S.signup("a@example.invalid", True, False, True), {"ok": True, "pending": True})
+        self.assertEqual(S.signup("a@example.invalid", True, False), {"ok": True, "pending": True})
         self.assertEqual([c[0] for c in Stub.calls], ["/attest", "/signup"])
 
     def test_delete_my_data_removes_the_attestation(self):
@@ -1030,8 +880,8 @@ class Worker(unittest.TestCase):
         const env = { DB: makeDb(), ATTEST_KEY: k.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64") };
         const post = async (path, body) => (await handle(new Request("https://api.test" + path, { method: "POST",
           headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), env)).json();
-        const r = await post("/signup", { email: "a@example.invalid", install_id: "11111111-1111-4111-8111-111111111111", terms_version: "1",
-          notice_version: "1", marketing_consent: false, counter_consent: null, counter_region: "other", app_version: "1", locale: "en" });
+        const r = await post("/signup", { email: "a@example.invalid", terms_version: "1", notice_version: "1",
+          marketing_consent: false, locale: "en" });
         const before = await post("/status", { account_token: r.account_token });
         env.DB.raw.exec("UPDATE app_tokens SET verified_at = 1");  // the e-mail's button, pressed
         const after = await post("/status", { account_token: r.account_token });
@@ -1098,8 +948,7 @@ MEASURE = r"""<script>
   if (window.__only === "layout") { parent.document.getElementById("tout").textContent = JSON.stringify(o); return; }
   o.start = {heading: q("heading").textContent, lang: el("signup").lang, pageLang: document.documentElement.lang,
              ticked: [...el("signup").querySelectorAll("input[type=checkbox]")].map(c => c.checked),
-             counterSwitch: q("counter-row").classList.contains("switch"), counterRole: q("counter").getAttribute("role"),
-             counterText: [...q("counter-row").querySelectorAll(".su-t > *")].filter(e => !e.hidden).map(e => e.textContent),
+             counter: !!q("counter-row") || !!q("counter"),
              emailNote: q("email-note").textContent, noticeLink: q("email-note").querySelector(".su-link").textContent,
              noticeBoxes: q("email-note").querySelectorAll("input").length, go: q("go").getAttribute("aria-disabled"),
              buttons: [...q("form").querySelectorAll("button")].filter(b => !b.hidden && !b.classList.contains("su-clr") && !b.classList.contains("su-link")).map(b => b.textContent.trim()),
@@ -1143,8 +992,7 @@ MEASURE = r"""<script>
   type("me@example.invalid"); await wait(30);
   o.good = mark();
   // an optional box never gates it, the Terms do
-  const was = q("counter").checked;
-  tick("marketing", true); tick("marketing", false); tick("counter", !was); tick("counter", was);
+  tick("marketing", true); tick("marketing", false);
   await wait(10);
   o.optionalAlone = mark();
   q("go").click(); await wait(30);
@@ -1159,7 +1007,7 @@ MEASURE = r"""<script>
   // the call under way: the button spins; a second press does nothing
   let answer;
   window.__next = new Promise(r => { answer = r; });
-  tick("marketing", true); tick("counter", true);
+  tick("marketing", true);
   q("go").click(); await wait(30);
   q("go").click(); q("go").click(); await wait(30);
   o.busy = Object.assign(mark(), {cls: q("go").className, spin: !!q("go").querySelector(".su-spin")});
@@ -1192,25 +1040,25 @@ MEASURE = r"""<script>
 </script>"""
 
 
-def panel_with_form(eu, lang):
+def panel_with_form(lang):
     """agent-panel.html as the panel serves it with the switch on and no account."""
     d = tempfile.mkdtemp(prefix="claude-plus-test-signup-")
-    real = S.HOME, S.region, S.ui_language
+    real = S.HOME, S.ui_language
     try:
         os.makedirs(os.path.join(d, ".claude"))
-        S.HOME, S.region, S.ui_language = d, lambda: "eu" if eu else "other", lambda: lang
+        S.HOME, S.ui_language = d, lambda: lang
         with open(S.local_path(), "w") as f:
             json.dump({"signup_screen": True}, f)
         return S.page(PANEL_HTML)
     finally:
-        S.HOME, S.region, S.ui_language = real
+        S.HOME, S.ui_language = real
         shutil.rmtree(d, ignore_errors=True)
 
 
-def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, only="", script=None):
+def edge_page(lang="en", reduced=False, width=280, height=900, top=False, only="", script=None):
     if not EDGE:
         raise unittest.SkipTest("Microsoft Edge is not installed")
-    page = panel_with_form(eu, lang)
+    page = panel_with_form(lang)
     stub = ("<script>onerror = (m, f, l, c) => { window.__err = m + ' @' + l + ':' + c; }; window.__calls = []; window.__next = null; window.__setting = null; window.__only = %s; %s"
             "const stubApi = {"
             "set_setting: () => Promise.resolve(window.__setting), settings: () => Promise.resolve([]), "
@@ -1255,10 +1103,10 @@ def edge_page(eu, lang="en", reduced=False, width=280, height=900, top=False, on
 class Page(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.eu, cls.other = edge_page(True), edge_page(False)
+        cls.o = edge_page()
 
     def test_the_form_stands_where_the_cards_are_and_nothing_else(self):
-        for o in (self.eu, self.other):
+        for o in (self.o,):
             v = o["layout"]
             self.assertTrue(v["shown"])
             self.assertEqual(v["visible"], [])  # no search, list, foot, count or window button
@@ -1268,25 +1116,25 @@ class Page(unittest.TestCase):
             self.assertEqual(v["area"][3], 900)  # ... to the panel's bottom
 
     def test_it_is_centred_in_that_area(self):
-        for o in (self.eu, self.other):
+        for o in (self.o,):
             v = o["layout"]
             self.assertAlmostEqual(v["leftGap"], v["rightGap"], delta=1)
             self.assertAlmostEqual(v["above"] - 8, v["below"] - 16, delta=1)  # the area's own padding aside
             self.assertGreater(v["above"], 20)
 
     def test_it_fits_the_narrow_panel(self):
-        for o in (self.eu, self.other, edge_page(True, "tr", only="layout")):
+        for o in (self.o, edge_page("tr", only="layout")):
             v = o["layout"]
             self.assertEqual(v["wide"], [280, 280, 280, 280])
             self.assertEqual(v["past"], 0)
         # Continue in sight without scrolling, on a 1080 and on a 768 high screen's panel, either language
         for height in (1040, 728):
             for lang in ("en", "tr"):
-                v = edge_page(True, lang, height=height, only="layout")["layout"]
+                v = edge_page(lang, height=height, only="layout")["layout"]
                 self.assertLessEqual(v["go"][1], height, (height, lang, v))
 
     def test_the_hero_stands_big_over_the_title(self):
-        for o in (self.eu, self.other):
+        for o in (self.o,):
             h = o["layout"]["hero"]
             self.assertTrue(h["seen"])
             self.assertEqual((h["w"], h["h"]), (112, 112))  # 40 % of the panel's width
@@ -1294,11 +1142,11 @@ class Page(unittest.TestCase):
             self.assertAlmostEqual(h["off"], 0, delta=1)
             self.assertTrue(h["strip"].startswith('url("data:image'))
             self.assertFalse(o["after"]["hero"])  # gone with the form
-        low = edge_page(True, height=420, only="layout")["layout"]["hero"]
+        low = edge_page(height=420, only="layout")["layout"]["hero"]
         self.assertEqual((low["w"], low["gap"]), (32, 8))  # smaller where there is no room
 
     def test_a_low_panel_scrolls_the_form_not_the_window(self):
-        v = edge_page(True, height=420, only="layout")["layout"]
+        v = edge_page(height=420, only="layout")["layout"]
         page, window, content, area = v["tall"]
         self.assertEqual(page, window)
         self.assertGreater(content, area)
@@ -1306,7 +1154,7 @@ class Page(unittest.TestCase):
         self.assertEqual(v["headerTop"], 0)
 
     def test_on_the_top_dock_it_drops_under_the_strip(self):
-        v = edge_page(True, width=1280, height=486, top=True, only="layout")["layout"]
+        v = edge_page(width=1280, height=486, top=True, only="layout")["layout"]
         self.assertTrue(v["shown"])
         self.assertEqual(v["visible"], [])
         left, top, right, bottom = v["area"]
@@ -1315,27 +1163,27 @@ class Page(unittest.TestCase):
         self.assertLessEqual(bottom, 486)
 
     def test_after_continue_the_cards_are_there(self):
-        for o in (self.eu, self.other):
+        for o in (self.o,):
             self.assertFalse(o["after"]["form"])
             self.assertEqual(o["after"]["cards"], 2)
             for need in ("find", "list", "bottom", "gear", "count"):
                 self.assertIn(need, o["after"]["visible"])
 
     def test_after_delete_my_data_the_form_is_back_at_once(self):
-        d = self.eu["deleted"]
+        d = self.o["deleted"]
         self.assertTrue(d["form"])
         self.assertEqual(d["visible"], [])
         self.assertEqual(d["done"], "Your data is deleted.")
         self.assertEqual((d["value"], d["ticked"], d["goText"]), ("", False, "Continue"))
 
     def test_the_gate_closing_while_running_and_esc_does_not_open_it(self):
-        g = self.eu["gate"]
+        g = self.o["gate"]
         self.assertEqual((g["form"], g["visible"]), (True, []))
         self.assertEqual(g["afterEsc"], {"form": True, "visible": []})
         self.assertEqual(g["kept"], "half@typ")  # a form already there is left as typed
 
     def test_the_first_look_has_nothing_ticked_and_the_right_variant(self):
-        for o in (self.eu, self.other):
+        for o in (self.o,):
             self.assertEqual(o["start"]["go"], "true")
             self.assertEqual(o["start"]["buttons"], ["Continue"])  # one button, no Skip
             self.assertEqual(o["start"]["emailNote"], S.words("en")["email_note"].replace("{link}", "Privacy Notice"))
@@ -1343,18 +1191,13 @@ class Page(unittest.TestCase):
             self.assertEqual(o["start"]["noticeBoxes"], 0)  # a link, never a box
             self.assertEqual(o["start"]["termsText"], "I accept the Terms of Use.")
             self.assertEqual(o["start"]["focus"], "su-email")
-        # the EU: an unticked consent box; elsewhere a switch, on
-        eu, other = self.eu["start"], self.other["start"]
-        self.assertEqual(eu["ticked"], [False, False, False])
-        self.assertEqual(other["ticked"], [False, True, False])
-        self.assertEqual((eu["counterSwitch"], eu["counterRole"]), (False, "checkbox"))
-        self.assertEqual((other["counterSwitch"], other["counterRole"]), (True, "switch"))
-        self.assertEqual(eu["counterText"], ["Usage counter", "Count my install.", "Tells us roughly how many people use Field Agents and which versions, so we know what to fix. Turn it off any time in Settings."])
-        self.assertEqual(other["counterText"], ["Usage counter", "Tells us roughly how many people use Field Agents and which versions, so we know what to fix. Turn it off any time in Settings."])
+        self.assertEqual(self.o["start"]["ticked"], [False, False])  # marketing and Terms, nothing else
+        self.assertFalse(self.o["start"]["counter"])
+        self.assertEqual(self.o["start"]["emailNote"], "Your e-mail is only for updates and staying in touch. Field Agents never sends your sessions or files. Privacy Notice")
 
     def test_the_legal_texts_open_in_place(self):
         for key, title in (("privacy", "Privacy Notice for claude-plus-fa"), ("terms", "Terms of Use for claude-plus-fa")):
-            r = self.eu[key]
+            r = self.o[key]
             self.assertEqual(r["shut"], {"expanded": "false", "seen": False, "height": 0})
             self.assertEqual((r["open"]["expanded"], r["open"]["seen"]), ("true", True))
             self.assertTrue(100 < r["open"]["height"] <= 330, r["open"])  # its own box: Continue stays near
@@ -1362,29 +1205,29 @@ class Page(unittest.TestCase):
             self.assertEqual(r["wide"], 0)
             self.assertTrue(r["title"].startswith(title), r["title"])
             self.assertGreater(r["headings"], 5)
-            self.assertEqual(r["foot"], "Version v1")
+            self.assertEqual(r["foot"], "Version v2")
             self.assertEqual((r["hidden"], r["again"]), (r["shut"], r["shut"]))
             self.assertTrue(r["focusBack"])
             self.assertFalse(r["ticked"])  # opening the Terms does not tick them
-        self.assertAlmostEqual(self.eu["privacy"]["moved"], 0, delta=1)  # the pressed link stays where it was
+        self.assertAlmostEqual(self.o["privacy"]["moved"], 0, delta=1)  # the pressed link stays where it was
 
     def test_ticking_the_terms_closes_an_open_text(self):
-        a, shown, shut = self.eu["accept"], [True, "true"], [False, "false"]
+        a, shown, shut = self.o["accept"], [True, "true"], [False, "false"]
         self.assertEqual(a["before"], [shown, shown])
         self.assertEqual(a["ticked"], [shut, shut])
         self.assertEqual(a["unticked"], [shut, shut])
         self.assertEqual(a["again"], [shown, shut])
 
     def test_notice_comes_before_the_optional_boxes_and_terms_last(self):
-        order = self.eu["start"]["order"]
+        order = self.o["start"]["order"]
         self.assertEqual(order.index("email-note") + 1, order.index("privacy"))
         self.assertLess(order.index("privacy"), order.index("optional"))
         self.assertLess(order.index("optional"), order.index("marketing-row"))
-        self.assertLess(order.index("counter-row"), order.index("terms-row"))
+        self.assertLess(order.index("marketing-row"), order.index("terms-row"))
         self.assertLess(order.index("terms-row"), order.index("go"))
 
     def test_a_press_that_is_not_ready_marks_the_fields_and_calls_nothing(self):
-        o = self.eu["empty"]
+        o = self.o["empty"]
         self.assertIn("bad", o["email"])
         self.assertEqual(o["emailWhy"], "Enter your e-mail.")
         self.assertIn("bad", o["terms"])
@@ -1393,43 +1236,41 @@ class Page(unittest.TestCase):
         self.assertEqual(o["shaking"], 2)
 
     def test_a_wrong_address_is_marked_with_its_reason_and_clears_when_right(self):
-        self.assertIn("bad", self.eu["bad"]["email"])
-        self.assertEqual(self.eu["bad"]["emailWhy"], "Check your e-mail. It should look like name@example.com.")
-        self.assertNotIn("bad", self.eu["good"]["email"])
-        self.assertEqual(self.eu["good"]["emailWhy"], "")
+        self.assertIn("bad", self.o["bad"]["email"])
+        self.assertEqual(self.o["bad"]["emailWhy"], "Check your e-mail. It should look like name@example.com.")
+        self.assertNotIn("bad", self.o["good"]["email"])
+        self.assertEqual(self.o["good"]["emailWhy"], "")
 
     def test_only_the_terms_gate_continue(self):
-        self.assertEqual(self.eu["good"]["go"], "true")  # the e-mail alone is not enough
-        self.assertEqual(self.eu["optionalAlone"]["go"], "true")  # optional boxes ticked and unticked change nothing
-        self.assertEqual(self.eu["pressNoTerms"]["calls"], 0)
-        self.assertEqual(self.eu["ready"]["go"], "false")
-        self.assertEqual(self.eu["ready"]["calls"], 0)
+        self.assertEqual(self.o["good"]["go"], "true")  # the e-mail alone is not enough
+        self.assertEqual(self.o["optionalAlone"]["go"], "true")  # optional boxes ticked and unticked change nothing
+        self.assertEqual(self.o["pressNoTerms"]["calls"], 0)
+        self.assertEqual(self.o["ready"]["go"], "false")
+        self.assertEqual(self.o["ready"]["calls"], 0)
 
     def test_a_failure_is_said_at_the_button_and_nothing_typed_is_lost(self):
-        o = self.eu["failed"]
+        o = self.o["failed"]
         self.assertEqual(o["err"], "We could not reach the server. Check your connection and try again.")
         self.assertEqual(o["value"], "me@example.invalid")
         self.assertEqual(o["goText"], "Continue")
         self.assertEqual(o["go"], "false")  # it can be pressed again
-        self.assertEqual(self.eu["failedArgs"], ["me@example.invalid", True, False, False])
-        self.assertEqual(self.other["failedArgs"], ["me@example.invalid", True, False, True])  # the switch left on
+        self.assertEqual(self.o["failedArgs"], ["me@example.invalid", True, False])
 
     def test_the_second_press_does_nothing_and_the_button_spins(self):
-        o = self.eu["busy"]
+        o = self.o["busy"]
         self.assertEqual(o["calls"], 2)  # the failed one and this one: three presses, one call
         self.assertTrue(o["spin"])
         self.assertEqual(o["goText"], "Continuing")
-        self.assertEqual(self.eu["busyArgs"], ["me@example.invalid", True, True, True])
-        self.assertEqual(self.other["busyArgs"], ["me@example.invalid", True, True, True])
+        self.assertEqual(self.o["busyArgs"], ["me@example.invalid", True, True])
 
     def test_turkish_and_reduced_motion(self):
-        tr = edge_page(True, "tr")
+        tr = edge_page("tr")
         self.assertEqual((tr["start"]["lang"], tr["start"]["pageLang"]), ("tr", "en"))
         self.assertEqual(tr["start"]["heading"], "Hesabınızı oluşturun")
         self.assertEqual(tr["start"]["noticeLink"], "Gizlilik Bildirimi")
-        self.assertEqual(tr["privacy"]["foot"], "Sürüm v1")
+        self.assertEqual(tr["privacy"]["foot"], "Sürüm v2")
         self.assertEqual(tr["start"]["buttons"], ["Devam"])
-        rm = edge_page(True, reduced=True)
+        rm = edge_page(reduced=True)
         self.assertEqual(rm["empty"]["calls"], 0)
 
 
@@ -1512,7 +1353,7 @@ WAIT_MEASURE = r"""<script>
 class WaitPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.o = edge_page(True, script=WAIT_MEASURE)
+        cls.o = edge_page(script=WAIT_MEASURE)
 
     def test_continue_leads_to_check_your_email(self):
         v = self.o["waiting"]
@@ -1573,7 +1414,7 @@ class WaitPage(unittest.TestCase):
         self.assertEqual((g["wait"], g["form"], g["said"]), (False, True, S.words("en")["gone"]))
 
     def test_turkish(self):
-        v = edge_page(True, "tr", script=WAIT_MEASURE, only="waiting")["waiting"]
+        v = edge_page("tr", script=WAIT_MEASURE, only="waiting")["waiting"]
         self.assertEqual(v["heading"], "E-postanızı kontrol edin")
         self.assertEqual(v["buttons"], ["E-postayı Yeniden Gönder", "E-postayı Değiştir"])
         self.assertEqual(v["wide"], [280, 280, 280])

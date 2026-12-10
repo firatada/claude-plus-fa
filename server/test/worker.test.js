@@ -8,8 +8,6 @@ import { readFileSync } from "node:fs";
 import { makeDb } from "./d1.js";
 
 const T0 = Date.UTC(2026, 11, 1, 12) ; // ms
-const ID1 = "11111111-1111-4111-8111-111111111111";
-const ID2 = "22222222-2222-4222-8222-222222222222";
 const BASE = "https://api.test";
 
 function setup(extra = {}) {
@@ -28,8 +26,8 @@ function setup(extra = {}) {
   return { env, sent, call, done: () => { globalThis.fetch = realFetch; } };
 }
 const signupBody = (o = {}) => ({
-  email: "Ada@Example.invalid", install_id: ID1, terms_version: "2026-12-01.1", notice_version: "2026-12-01.1",
-  marketing_consent: false, counter_consent: true, counter_region: "eu", app_version: "1.6.0", locale: "tr-TR", ...o,
+  email: "Ada@Example.invalid", terms_version: "2026-12-01.1", notice_version: "2026-12-01.1",
+  marketing_consent: false, locale: "tr-TR", ...o,
 });
 const rows = (env, sql, ...a) => env.DB.raw.prepare(sql).all(...a);
 const mailAt = (s, i = -1) => JSON.parse(s.sent.at(i).init.body);
@@ -140,7 +138,7 @@ test("without RESEND_API_KEY everything is stored, nothing is sent and the answe
   const r = await s.call("POST", "/signup", signupBody());
   assert.equal(r.json.mail, "disabled");
   assert.equal(s.sent.length, 0);
-  for (const t of ["accounts", "installs", "app_tokens", "verify_tokens"]) assert.equal(rows(s.env, `SELECT * FROM ${t}`).length, 1, t);
+  for (const t of ["accounts", "app_tokens", "verify_tokens"]) assert.equal(rows(s.env, `SELECT * FROM ${t}`).length, 1, t);
   assert.deepEqual((await status(s, r.json.account_token)).json, { verified: false, queued: false, expired: false, mail: "disabled" });
   assert.deepEqual((await s.call("POST", "/resend", { account_token: r.json.account_token })).json, { ok: true, mail: "disabled" });
   assert.equal(rows(s.env, "SELECT * FROM mail_days").length, 0);
@@ -164,8 +162,7 @@ test("signup stores the account, lower-cased e-mail, hashed token and one record
   assert.notEqual(acc.token_hash, r.json.account_token);
   assert.equal(acc.token_hash.length, 64);
   const c = rows(s.env, "SELECT purpose, value, text_version, source FROM consents ORDER BY id");
-  assert.deepEqual(c.map((x) => [x.purpose, x.value, x.source]), [["terms", 1, "app"], ["notice", 1, "app"], ["marketing", 1, "app"], ["counter", 1, "app"]]);
-  assert.equal(rows(s.env, "SELECT * FROM installs")[0].counter_consent, 1);
+  assert.deepEqual(c.map((x) => [x.purpose, x.value, x.source]), [["terms", 1, "app"], ["notice", 1, "app"], ["marketing", 1, "app"]]);
   assert.equal(rows(s.env, "SELECT * FROM verify_tokens").length, 1);
   assert.doesNotMatch(JSON.stringify(rows(s.env, "SELECT * FROM verify_tokens")), new RegExp(r.json.account_token));
   s.done();
@@ -174,23 +171,21 @@ test("signup stores the account, lower-cased e-mail, hashed token and one record
 test("a known address: same answer, nothing changes until its own link is pressed", async () => {
   const s = setup({ ...KEY, ATTEST_KEY });
   const first = await verified(s, signupBody({ marketing_consent: false }));
-  const b = await s.call("POST", "/signup", signupBody({ email: "ADA@example.invalid", install_id: ID2, marketing_consent: true, counter_consent: false }), at(10));
+  const b = await s.call("POST", "/signup", signupBody({ email: "ADA@example.invalid", marketing_consent: true }), at(10));
   assert.deepEqual(Object.keys(b.json).sort(), ["account_token", "mail", "pending"]);
   assert.equal(b.json.mail, "sent");
   const second = b.json.account_token;
   assert.equal(rows(s.env, "SELECT * FROM accounts").length, 1);
-  assert.equal(rows(s.env, "SELECT * FROM installs").length, 1);
-  assert.equal(rows(s.env, "SELECT * FROM consents").length, 4);
+  assert.equal(rows(s.env, "SELECT * FROM consents").length, 3);
   assert.equal((await status(s, second)).json.verified, false);
   assert.equal((await s.call("POST", "/consent", { account_token: second, marketing_consent: true })).status, 403);
   // deleting with the unproved token removes that token only
-  const other = (await s.call("POST", "/signup", signupBody({ install_id: ID2 }), at(20))).json.account_token;
+  const other = (await s.call("POST", "/signup", signupBody(), at(20))).json.account_token;
   assert.equal((await s.call("POST", "/delete", { account_token: other }, at(21))).status, 200);
   assert.equal((await status(s, first, at(22))).json.verified, true);
   // pressing the second's link: it works, and its own choices are recorded
   await press(s, verifyLink(s, -2), at(30));
   assert.equal((await status(s, second, at(31))).json.verified, true);
-  assert.equal(rows(s.env, "SELECT * FROM installs").length, 2);
   assert.deepEqual(rows(s.env, "SELECT value FROM consents WHERE purpose = 'marketing' ORDER BY id").map((x) => x.value), [0, 1]);
   s.done();
 });
@@ -198,7 +193,7 @@ test("a known address: same answer, nothing changes until its own link is presse
 test("signing up again with someone's address never opens it, and cannot flood it", async () => {
   const s = setup({ ...KEY, ATTEST_KEY });
   const stranger = (await s.call("POST", "/signup", signupBody())).json.account_token;
-  const owner = (await s.call("POST", "/signup", signupBody({ install_id: ID2 }), at(10))).json.account_token;
+  const owner = (await s.call("POST", "/signup", signupBody(), at(10))).json.account_token;
   await press(s, verifyLink(s), at(20));
   assert.equal((await status(s, owner, at(21))).json.verified, true);
   assert.equal((await status(s, stranger, at(21))).json.verified, false, "the owner's press verifies the owner's token only");
@@ -287,7 +282,7 @@ test("change-email: a new link to the new address, the old one dead, same limits
 test("change-email to an address that has an account touches nothing of it", async () => {
   const s = setup({ ...KEY, ATTEST_KEY });
   const theirs = await verified(s, signupBody({ email: "them@example.invalid", marketing_consent: false }));
-  const mine = (await s.call("POST", "/signup", signupBody({ email: "typo@example.invalid", install_id: ID2, marketing_consent: true }), at(5))).json.account_token;
+  const mine = (await s.call("POST", "/signup", signupBody({ email: "typo@example.invalid", marketing_consent: true }), at(5))).json.account_token;
   const r = await s.call("POST", "/change-email", { account_token: mine, email: "them@example.invalid" }, at(10));
   assert.deepEqual(r.json, { ok: true, mail: "sent" });
   assert.deepEqual(rows(s.env, "SELECT email FROM accounts").map((x) => x.email), ["them@example.invalid"], "the mistyped account is gone");
@@ -295,7 +290,7 @@ test("change-email to an address that has an account touches nothing of it", asy
   assert.equal((await status(s, theirs, at(11))).json.verified, true);
   await press(s, verifyLink(s), at(20));
   assert.equal((await status(s, mine, at(21))).json.verified, true);
-  assert.equal(rows(s.env, "SELECT * FROM installs").length, 2);
+  assert.equal(rows(s.env, "SELECT * FROM consents WHERE purpose = 'terms'").length, 2);
   s.done();
 });
 
@@ -356,42 +351,38 @@ test("the mascot comes from the Worker: a 240 px PNG, cached", async () => {
   s.done();
 });
 
-test("ping gating: EU needs consent, other region passes, withdrawal refuses and deletes the row", async () => {
+test("there is no counter: /ping is 404, its fields are refused, /consent takes marketing only", async () => {
   const s = setup();
-  const ping = (id, region, now = T0) => s.call("POST", "/ping", { install_id: id, app_version: "1.6.0", os: "Windows 10", region }, { now });
-  // EU install without consent (counter_consent null)
-  const noc = await s.call("POST", "/signup", signupBody({ counter_consent: null, counter_region: "eu" }));
-  const proved = () => s.env.DB.raw.exec("UPDATE app_tokens SET verified_at = 1");
-  proved();
-  assert.equal((await ping(ID1, "eu")).status, 403);
-  assert.equal((await ping(ID1, "other")).status, 403, "the recorded EU region still counts");
-  assert.equal(rows(s.env, "SELECT * FROM pings").length, 0);
-  // unknown install: EU refused, other accepted
-  assert.equal((await ping(ID2, "eu")).status, 403);
-  assert.equal((await ping(ID2, "other")).status, 200);
-  assert.equal(rows(s.env, "SELECT * FROM pings").length, 1);
-  // grant the counter
-  assert.equal((await s.call("POST", "/consent", { account_token: noc.json.account_token, counter_consent: true })).status, 200);
-  assert.equal((await ping(ID1, "eu", T0)).status, 200);
-  assert.equal((await ping(ID1, "eu", T0 + 3 * 86400000)).status, 200);
-  const p = rows(s.env, "SELECT * FROM pings WHERE install_id = ?", ID1)[0];
-  assert.equal(p.first_seen, "2026-12-01");
-  assert.equal(p.last_seen, "2026-12-04");
-  assert.deepEqual(Object.keys(p).sort(), ["app_version", "first_seen", "install_id", "last_seen", "os", "region"]);
-  // withdraw: refused from now on, the row is gone
-  const w = await s.call("POST", "/consent", { account_token: noc.json.account_token, counter_consent: false });
-  assert.equal(w.json.counter_consent, false);
-  assert.equal(rows(s.env, "SELECT * FROM pings WHERE install_id = ?", ID1).length, 0);
-  assert.equal((await ping(ID1, "eu")).status, 403);
-  assert.equal((await ping(ID1, "other")).status, 403);
-  // a non-EU install that withdrew is refused too
-  const o = await s.call("POST", "/signup", signupBody({ email: "b@example.invalid", install_id: ID2, counter_consent: true, counter_region: "other" }));
-  assert.equal((await ping(ID2, "other")).status, 200);
-  proved();
-  await s.call("POST", "/consent", { account_token: o.json.account_token, counter_consent: false });
-  assert.equal((await ping(ID2, "other")).status, 403);
-  assert.equal(rows(s.env, "SELECT * FROM pings WHERE install_id = ?", ID2).length, 0);
+  assert.equal((await s.call("POST", "/ping", { install_id: "x", app_version: "1", os: "Windows 10", region: "eu" })).status, 404);
+  assert.equal((await s.call("GET", "/ping")).status, 404);
+  for (const old of [{ install_id: "11111111-1111-4111-8111-111111111111" }, { counter_consent: true }, { counter_region: "eu" }, { app_version: "1.6.0" }])
+    assert.equal((await s.call("POST", "/signup", signupBody(old))).status, 400, JSON.stringify(old));
+  const token = (await s.call("POST", "/signup", signupBody())).json.account_token;
+  s.env.DB.raw.exec("UPDATE app_tokens SET verified_at = 1");
+  assert.equal((await s.call("POST", "/consent", { account_token: token, counter_consent: true })).status, 400);
+  const tables = rows(s.env, "SELECT name FROM sqlite_master WHERE type = 'table'").map((x) => x.name);
+  assert.ok(!tables.includes("pings") && !tables.includes("installs"), tables.join());
   s.done();
+});
+
+test("the counter's migration applies to a database holding the old data and keeps the rest", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const sql = (f) => readFileSync(new URL("../migrations/" + f, import.meta.url), "utf8");
+  db.exec(sql("0001_init.sql"));
+  db.exec(sql("0002_verify_before_use.sql"));
+  db.exec("INSERT INTO accounts (email, token_hash, created_at, locale, app_version) VALUES ('a@example.invalid', 'h1', 5, 'tr-TR', '1.5.0')");
+  db.exec("INSERT INTO installs VALUES ('i1', 1, 'eu', 1, 5)");
+  db.exec("INSERT INTO pings VALUES ('i1', '2026-12-01', '2026-12-01', '1.5.0', 'Windows 10', 'eu')");
+  for (const p of ["terms", "notice", "marketing", "counter"]) db.exec(`INSERT INTO consents (account_id, purpose, value, text_version, source, created_at) VALUES (1, '${p}', 1, 'v', 'app', 5)`);
+  db.prepare("INSERT INTO app_tokens (token_hash, account_id, created_at, choices) VALUES ('h1', 1, 5, ?)")
+    .run(JSON.stringify({ install_id: "i1", region: "eu", counter: true, marketing: true, terms_version: "v", notice_version: "v", locale: "tr-TR" }));
+  db.exec(sql("0003_drop_counter.sql"));
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('pings', 'installs')").all(), []);
+  assert.deepEqual(db.prepare("PRAGMA table_info(accounts)").all().map((c) => c.name), ["id", "email", "token_hash", "created_at", "verified_at", "locale"]);
+  assert.deepEqual(db.prepare("SELECT purpose FROM consents ORDER BY id").all().map((c) => c.purpose), ["terms", "notice", "marketing"]);
+  assert.deepEqual(Object.keys(JSON.parse(db.prepare("SELECT choices FROM app_tokens").get().choices)).sort(), ["locale", "marketing", "notice_version", "terms_version"]);
+  assert.equal(db.prepare("SELECT email FROM accounts").get().email, "a@example.invalid");
 });
 
 test("consent change adds a new record and keeps the old; a repeat adds nothing", async () => {
@@ -400,7 +391,7 @@ test("consent change adds a new record and keeps the old; a repeat adds nothing"
   const tok = r.json.account_token;
   s.env.DB.raw.exec("UPDATE app_tokens SET verified_at = 1");
   const a = await s.call("POST", "/consent", { account_token: tok, marketing_consent: true }, { now: T0 + 5000 });
-  assert.deepEqual(a.json, { ok: true, marketing_consent: true, counter_consent: true });
+  assert.deepEqual(a.json, { ok: true, marketing_consent: true });
   await s.call("POST", "/consent", { account_token: tok, marketing_consent: true });
   await s.call("POST", "/consent", { account_token: tok, marketing_consent: false }, { now: T0 + 9000 });
   const m = rows(s.env, "SELECT value, text_version FROM consents WHERE purpose = 'marketing' ORDER BY id");
@@ -411,14 +402,12 @@ test("consent change adds a new record and keeps the old; a repeat adds nothing"
   s.done();
 });
 
-test("delete removes e-mail, installs and pings; only marketing records stay, with no id, and expire", async () => {
+test("delete removes the e-mail and its records; only marketing records stay, with no id, and expire", async () => {
   const s = setup();
   const r = await s.call("POST", "/signup", signupBody({ marketing_consent: true }));
-  await s.call("POST", "/ping", { install_id: ID1, app_version: "1.6.0", os: "Windows 10", region: "eu" });
-  assert.equal(rows(s.env, "SELECT * FROM pings").length, 1);
   const d = await s.call("POST", "/delete", { account_token: r.json.account_token }, { now: T0 + 1000 });
   assert.equal(d.status, 200);
-  for (const t of ["accounts", "installs", "pings", "verify_tokens", "app_tokens", "mail_requests"]) assert.equal(rows(s.env, `SELECT * FROM ${t}`).length, 0, t);
+  for (const t of ["accounts", "verify_tokens", "app_tokens", "mail_requests"]) assert.equal(rows(s.env, `SELECT * FROM ${t}`).length, 0, t);
   const left = rows(s.env, "SELECT * FROM consents");
   assert.deepEqual(left.map((x) => [x.purpose, x.account_id]), [["marketing", null]]);
   assert.ok(left[0].account_deleted_at);
@@ -433,7 +422,7 @@ test("the daily run deletes accounts unverified for 7 days, with their data, and
   const s = setup({ ...KEY, ATTEST_KEY });
   assert.equal(UNVERIFIED_ACCOUNT_DAYS, 7);
   const kept = await verified(s, signupBody({ email: "kept@example.invalid" }));
-  const waiting = (await s.call("POST", "/signup", signupBody({ email: "never@example.invalid", install_id: ID2, marketing_consent: true }))).json.account_token;
+  const waiting = (await s.call("POST", "/signup", signupBody({ email: "never@example.invalid", marketing_consent: true }))).json.account_token;
   await s.call("POST", "/resend", { account_token: waiting }, at(10));
   const joined = (await s.call("POST", "/signup", signupBody({ email: "kept@example.invalid" }), at(20))).json.account_token;
   await daily(s.env, T0 / 1000 + 6 * 86400);
@@ -441,7 +430,6 @@ test("the daily run deletes accounts unverified for 7 days, with their data, and
   assert.equal(rows(s.env, "SELECT * FROM verify_tokens").length, 0, "expired links are dropped");
   await daily(s.env, T0 / 1000 + 8 * 86400);
   assert.deepEqual(rows(s.env, "SELECT email FROM accounts").map((x) => x.email), ["kept@example.invalid"]);
-  assert.equal(rows(s.env, "SELECT * FROM installs").length, 1);
   assert.equal(rows(s.env, "SELECT * FROM app_tokens").length, 1);
   assert.equal(rows(s.env, "SELECT * FROM mail_requests").length, 0);
   assert.deepEqual(rows(s.env, "SELECT purpose FROM consents WHERE account_id IS NULL").map((x) => x.purpose), ["marketing"]);
@@ -489,9 +477,7 @@ test("malformed input is refused", async () => {
   const s = setup();
   const bad = [
     signupBody({ email: "not-an-email" }),
-    signupBody({ install_id: "123" }),
     signupBody({ marketing_consent: "yes" }),
-    signupBody({ counter_region: "us" }),
     signupBody({ locale: "x" }),
     signupBody({ extra: 1 }),
     (({ email, ...rest }) => rest)(signupBody()),
@@ -502,7 +488,6 @@ test("malformed input is refused", async () => {
   assert.equal((await s.call("POST", "/signup", null, { raw: "{not json" })).status, 400);
   assert.equal((await s.call("POST", "/signup", signupBody({ locale: "x".repeat(3000) }))).status, 413);
   assert.equal((await s.call("POST", "/signup", signupBody(), { headers: { "content-type": "text/plain" } })).status, 415);
-  assert.equal((await s.call("POST", "/ping", { install_id: ID1, app_version: "1", os: "<b>", region: "eu" })).status, 400);
   assert.equal((await s.call("GET", "/signup")).status, 405);
   assert.equal((await s.call("POST", "/nope", {})).status, 404);
   assert.equal(rows(s.env, "SELECT * FROM accounts").length, 0);

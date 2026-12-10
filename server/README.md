@@ -1,28 +1,27 @@
 # claude-plus-api
 
-The small server behind claude-plus-fa's sign-up and anonymous counter. A Cloudflare Worker with a D1 database, on Cloudflare's free plan. It is not part of the release zip and is never installed on a user's PC.
+The small server behind claude-plus-fa's sign-up. A Cloudflare Worker with a D1 database, on Cloudflare's free plan. It is not part of the release zip and is never installed on a user's PC.
 
 Live address: https://claude-plus-api.firatada-com.workers.dev (workers.dev, no custom domain yet).
 
 ## Endpoints
 
-JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required. CORS is closed: no `Access-Control-*` header is sent and a request carrying an `Origin` header is refused, so only the app can call it. Per IP, Cloudflare's rate limit allows 5 calls a minute on `/signup`, `/verify`, `/resend`, `/change-email`, `/consent`, `/delete`, `/attest`, and 30 each on `/status` and `/ping`; over it the answer is 429. The limit is Cloudflare's own and approximate (counted per location, so a burst over many connections can pass a few extra calls).
+JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required. CORS is closed: no `Access-Control-*` header is sent and a request carrying an `Origin` header is refused, so only the app can call it. Per IP, Cloudflare's rate limit allows 5 calls a minute on `/signup`, `/verify`, `/resend`, `/change-email`, `/consent`, `/delete`, `/attest`, and 30 on `/status`; over it the answer is 429. The limit is Cloudflare's own and approximate (counted per location, so a burst over many connections can pass a few extra calls).
 
 | Call | Does |
 |---|---|
 | `GET /health` | `{ok:true}` |
 | `GET /mascot.png` | The e-mail's picture (240 px PNG, cached a week). |
-| `POST /signup` | Stores the account unverified with one consent record each for terms, notice, marketing and (when asked) the counter, mails the link; returns `{account_token, pending:true, mail}`, no attestation. `mail`: `sent`, `queued` (the daily cap), `failed` (Resend refused) or `disabled` (no key; everything is stored all the same). A known address gets the same answer and a token of its own: it works only once the link mailed for it is pressed, and until then nothing of that account changes. |
+| `POST /signup` | Stores the account unverified with one consent record each for terms, notice and marketing, mails the link; returns `{account_token, pending:true, mail}`, no attestation. `mail`: `sent`, `queued` (the daily cap), `failed` (Resend refused) or `disabled` (no key; everything is stored all the same). A known address gets the same answer and a token of its own: it works only once the link mailed for it is pressed, and until then nothing of that account changes. |
 | `GET /verify?t=` | The e-mail's button: marks that token and its account verified and shows one short page, English or Turkish by `Accept-Language`. A link works once and for 24 hours; pressed again it shows the same page and changes nothing. |
 | `POST /status` | `{account_token}`: `{verified:true, attestation}`, or `{verified:false, queued, expired}` (plus `mail:"disabled"` without the key); 401 once the account is gone. |
 | `POST /resend` | `{account_token}`: a new link, the old one stops working; `{ok, mail}`. 429 `{error:"resend_limit", scope:"hour"\|"day", retry_after}`; 409 once verified. |
 | `POST /change-email` | `{account_token, email}`: another address for an unverified sign-up and a new link to it, same limits; 409 once verified. An account already at that address is not touched: this token joins it, to be proved by the link. |
-| `POST /ping` | `{install_id, app_version, os, region}`: counts an install as active. Accepted if the install has counter consent, or its region is not `eu` and it has not declined or withdrawn. |
-| `POST /consent` | `{account_token, marketing_consent?, counter_consent?}`: a change, withdrawal included, becomes a new consent record. Withdrawing the counter deletes that install's counter row. 403 while unverified. |
-| `POST /delete` | `{account_token}`: deletes the e-mail, the install ids and the counter rows. An unverified token on an account that is not only its own deletes just itself. |
+| `POST /consent` | `{account_token, marketing_consent}`: a change, withdrawal included, becomes a new consent record. 403 while unverified. |
+| `POST /delete` | `{account_token}`: deletes the e-mail and the account's records (see `MARKETING_RECORD_KEEP_YEARS`). An unverified token on an account that is not only its own deletes just itself. |
 | `POST /attest` | `{account_token}`: a fresh `{attestation}` for a verified account; 403 `unverified`, 401 once it is gone, 503 without the signing key. |
 
-`signup` takes `{email, install_id, terms_version, notice_version, marketing_consent, counter_consent (bool or null), counter_region ("eu"|"other"), app_version, locale}`; unknown fields are refused.
+`signup` takes `{email, terms_version, notice_version, marketing_consent, locale}`; unknown fields are refused.
 
 ## Attestation
 
@@ -32,14 +31,12 @@ New pair, in `server/` (stores the private key, prints the public one): `node -e
 
 ## What it stores
 
-- `accounts`: e-mail (lower-cased), created and verified times, locale, app version (`token_hash` is left from the first schema and opens nothing).
+- `accounts`: e-mail (lower-cased), created and verified times, locale (`token_hash` is left from the first schema and opens nothing).
 - `app_tokens`: SHA-256 of each app copy's token, its account, verified time, whether its mail is queued, and until it is verified the sign-up's choices.
-- `installs`: install id, its account, counter region, counter consent state.
-- `consents`: one row per event, never updated: purpose (`terms`, `notice`, `marketing`, `counter`), value, text version, source `app`, time.
+- `consents`: one row per event, never updated: purpose (`terms`, `notice`, `marketing`), value, text version, source `app`, time.
 - `verify_tokens`: SHA-256 of each link's token, the app token it verifies, expiry, used time.
 - `mail_requests`: who asked for a new link and when, for the limits; kept a day.
 - `mail_days`: how many mails went out each day, for the cap.
-- `pings`: install id, first and last day seen, last app version, OS name, region. No IP, no e-mail, no account column; the only way to tie a counter row to an account is its install id in `installs`, which `/delete` and a counter withdrawal remove together.
 
 Tokens are random and only their hashes are kept. The Worker logs nothing and keeps no IP; the IP goes only to Cloudflare's rate limiter and, as for every Worker, Cloudflare's own logs.
 
@@ -54,11 +51,10 @@ Tokens are random and only their hashes are kept. The Worker logs nothing and ke
 | `QUEUE_KEEP_DAYS` | 3 | a mail held back by the cap waits this long, then is dropped |
 | `UNVERIFIED_ACCOUNT_DAYS` | 7 | an account never verified is deleted with its data |
 | `MARKETING_RECORD_KEEP_YEARS` | 5 | after `/delete`, marketing consent records stay this long, with no e-mail and no id, only the purpose, value, text version, time and delete time; the other records go at once |
-| `PING_IDLE_DAYS` | 400 | a counter row not seen for this long is deleted |
 
 ## The daily run
 
-A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens never proved, expired links, old request and day counts, idle counter rows and expired marketing records; then it sends the queued mails, oldest first, as many as the day's cap allows, in one call to Resend's batch address. It uses a fixed number of queries however many rows there are. The cap counts per UTC day, so a queued mail goes out at the next 03:17.
+A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens never proved, expired links, old request and day counts and expired marketing records; then it sends the queued mails, oldest first, as many as the day's cap allows, in one call to Resend's batch address. It uses a fixed number of queries however many rows there are. The cap counts per UTC day, so a queued mail goes out at the next 03:17.
 
 ## E-mail
 

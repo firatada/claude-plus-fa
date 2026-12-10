@@ -16,7 +16,7 @@
      under it, an empty required one at the press; the button looks disabled but a press says what is missing and
      shakes it), mobile-design.md (no sideways scroll at the panel's 280 px), design.md (in a narrow card an action
      spans its width; no word alone on a last line; what appears is animated), the sign-up consent rules (nothing
-     pre-ticked in the EU, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates
+     pre-ticked, nothing bundled, no box on the notice, the Terms on their own line, a refusable box never gates
      the button), user-facing-text.md (say each thing once; the long text stays closed until asked), design.md "What
      opens... is animated" and "Nothing moves after it is drawn", mascot.md (frame 0 only under reduced motion, as every
      hero here). The Privacy Notice and the Terms open in place, under the line that names them, never in a browser; ticking the Terms
@@ -106,14 +106,6 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
 #signup .su-chk.opt:hover .su-t b { color: var(--text); }
 #signup .su-chk.on .su-t b { color: var(--text); font-weight: 600; }
 #signup .su-chk:hover { background: var(--hover-bg); }
-/* outside the EU the counter starts on: the same box as a switch (the panel's .sw look), at the row's end */
-#signup .su-chk.switch .su-box { order: 1; margin-left: auto; position: relative; width: 36px; height: 20px; border: 0;
-  border-radius: 10px; background: var(--thumb); transition: background-color .16s; }
-#signup .su-chk.switch .su-box::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
-  border-radius: 50%; background: var(--on-accent); transition: transform .16s var(--ease); }
-#signup .su-chk.switch .su-box svg { display: none; }
-#signup .su-chk.switch input:checked + .su-box { background: var(--blue); }
-#signup .su-chk.switch input:checked + .su-box::before { transform: translateX(16px); }
 #su-terms-row { margin-top: 12px; }
 #su-go {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; margin-top: 8px;
@@ -190,9 +182,6 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     <label class="su-chk opt" id="su-marketing-row"><input type="checkbox" id="su-marketing"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
       <span class="su-t"><b id="su-marketing-b"></b><span id="su-marketing-s"></span></span></label>
-    <label class="su-chk opt" id="su-counter-row"><input type="checkbox" id="su-counter"><span class="su-box"><svg viewBox="0 0 12 12"
-      fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
-      <span class="su-t"><b id="su-counter-b"></b><span id="su-counter-s"></span><span id="su-counter-off"></span></span></label>
 
     <label class="su-chk" id="su-terms-row"><input type="checkbox" id="su-terms" aria-describedby="su-terms-w"><span class="su-box"><svg viewBox="0 0 12 12"
       fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5"/></svg></span>
@@ -238,7 +227,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
   const $ = id => document.getElementById("su-" + id);
   const view = document.getElementById("signup");
   const EMAIL = /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;  // the server's own check
-  const BOXES = ["marketing", "counter", "terms"];
+  const BOXES = ["marketing", "terms"];
   let W = null, tried = false, busy = false, left = false;
   let waiting = null, asking = false;  // the "Check your e-mail" screen's {email, state}; a press of its own under way
   const api = () => window.pywebview.api;
@@ -302,7 +291,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("go").append(t);
     $("go").classList.toggle("busy", !!spinning);
   }
-  // the form as new, in the words and the region's variant given
+  // the form as new, in the words given
   function fill(v) {
     W = v.words;
     tried = busy = left = asking = false;
@@ -319,14 +308,6 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("optional").textContent = W.optional;
     $("marketing-b").textContent = W.marketing_label;
     $("marketing-s").textContent = W.marketing_text;
-    // the EU: a box of its own, unticked; elsewhere a switch, on
-    $("counter-row").classList.toggle("switch", !v.eu);
-    $("counter").setAttribute("role", v.eu ? "checkbox" : "switch");
-    $("counter").checked = !v.eu;
-    $("counter-b").textContent = W.counter_label;
-    $("counter-s").textContent = v.eu ? W.counter_consent : "";
-    $("counter-s").hidden = !v.eu;
-    $("counter-off").textContent = W.counter_off;
     withLink($("terms-b"), W.terms, W.terms_link, "terms-read");
     for (const [read, title, lines] of [["privacy", W.notice_link, W.privacy_text], ["terms-read", W.terms_link, W.terms_text]]) {
       legal($(read + "-text"), lines);
@@ -518,7 +499,7 @@ body.signed :is(#find, #list, #bottom) { animation: su-drop .16s var(--ease); }
     $("err").textContent = "";
     $("done").hidden = true;
     let r;
-    try { r = await api().signup_submit($("email").value.trim(), $("terms").checked, $("marketing").checked, $("counter").checked); }
+    try { r = await api().signup_submit($("email").value.trim(), $("terms").checked, $("marketing").checked); }
     catch (x) { r = {err: "server"}; }
     if (r && r.ok) { if (r.wait) waitScreen(r.wait); else close(); return; }  // the spinner turns until the form is gone
     busy = false;  // the form stays as typed, with the reason at the button
