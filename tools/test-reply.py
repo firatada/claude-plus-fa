@@ -5066,7 +5066,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   T_API.pin = (...a) => { T.pins.push(a); return Promise.resolve(null); };
   T_API.send = () => { T.sent++; return Promise.resolve(null); };
   const reps = [{id: "m1", when: "10:30", text: "Let me look.\n\nSecond paragraph."}, {id: "m2", when: "10:31", text: "Which one?"}];
-  const head = live => reply.head({tabs: [{sid: "s1", name: "gameclub", dot: live ? "work" : "open", when: "10:31", on: true, full: "gameclub"}],
+  const head = live => reply.head({tabs: [{sid: "s1", name: "gameclub", dot: "open", when: "10:31", on: true, full: "gameclub"}],
     meta: {name: "gameclub", where: "C:\\x", line: live ? "working on your prompt of 10:29" : "last reply 10:31"}, open: true, hist: false});
   const state = (live, extra) => Object.assign({sid: "s1", name: "gameclub", replies: reps, live, answers: {}, selections: [],
     note: "", pins: [], quick: [{text: "Agreed."}], history: {rows: [], more: false}, older: null}, extra || {});
@@ -5972,7 +5972,7 @@ TABS_TEST = r"""<pre id="tout"></pre><script>
   const names = ["order_processing", "audio_capture", "claude-plus", "warehouse-portal", "mindmap", "photoframe",
     "game club", "falcon", "beta"];
   const head = (n, quiet) => ({tabs: names.concat(["sales-forecasts", "one two three four five six seven eight"]).slice(0, n).map((x, i) => ({sid: "s" + i, name: x,
-    dot: quiet ? "open" : i === 1 ? "work" : i === 2 ? "ask" : "open", on: i === 0, full: x})), meta: null, open: true});
+    dot: !quiet && i === 2 ? "ask" : "open", on: i === 0, full: x})), meta: null, open: true});
   const lines = nm => { const g = document.createRange(); g.selectNodeContents(nm); return [...g.getClientRects()].filter(l => l.width); };
   const look = () => [...document.querySelectorAll(".tab")].map(t => {
     const nm = t.querySelector(".nm"), r = t.getBoundingClientRect();
@@ -6074,7 +6074,7 @@ class Tabs(unittest.TestCase):
             # [x, y, rx, ry, turn, large, sweep, to x, to y]: from the side's own pixel out onto the line's row
             for arc, x, side, sweep in zip(g["arcs"], (left + .5, right - .5), (-1, 1), (1, 0)):
                 self.assertEqual(arc, [x, bottom - .5 - 6, 6, 6, 0, 0, sweep, x + side * 6, bottom - .5])
-            self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)", "rgb(189, 189, 189)"))
+            self.assertEqual((g["fill"], g["stroke"]), ("rgb(249, 249, 249)", "rgb(110, 110, 110)"))
             for i, (l, r, y) in enumerate(p["tabs"]):  # the line lies under both sides of every other tab, no gap
                 if i != p["on"]:
                     for x in (l, r - 1):

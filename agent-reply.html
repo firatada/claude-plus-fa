@@ -87,7 +87,7 @@
   --bg: #f9f9f9; --panel: #ffffff; --surface2: #f2f2f2; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672;
   --faint: #687189; --violet: #5c3bcd; --blue: #1b4df5; --green: #16a34a; --red: #e11d48; --red-deep: #be123c;
   --hit: #dbe4ff; --ans-bg: #f5f8ff; --r-ctl: 10px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88);
-  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --tab-line-on: #bdbdbd; --tab-pulse: #8c8c8c; --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
+  --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2); --tab-line-on: #bdbdbd; --tab-edge-on: #6e6e6e; --snap: cubic-bezier(0.23, 1, 0.32, 1); --edge: 20px; --grip: 6px;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 /* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
@@ -200,7 +200,7 @@ body.sizing { user-select: none; }
 #bases { position: absolute; left: calc(-1 * var(--edge)); top: 0; z-index: 1; pointer-events: none; }
 #bases rect { fill: var(--tab-line-on); }
 #bases .f { fill: var(--bg); }
-#bases .s { fill: none; stroke: var(--tab-line-on); }
+#bases .s { fill: none; stroke: var(--tab-edge-on); }
 .tabs { flex: 1 1 0; display: grid; gap: 6px; min-width: 0; grid-auto-rows: var(--tabh); }
 .tab {
   position: relative; min-width: 0; min-height: var(--tabh); padding: 0 6px; display: grid; align-content: center;
@@ -208,14 +208,18 @@ body.sizing { user-select: none; }
   text-align: center;
 }
 .tab:hover { background: var(--hover-bg); }
-/* the one shown: an edge a step darker than --line (the base line's and its feet's grey), the head's grey, and a soft lift on its top and sides alone
-   (clipped at its foot, so nothing is drawn under it or over the base line's joints) */
-.tab.on { background: var(--bg); border-color: var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: inset(-4px -4px 0 -4px); }
+/* the one shown, and only it, stands out (asked 2026-12-10): an edge and feet clearly darker than every other line
+   (--tab-edge-on; the base line keeps --tab-line-on), the head's grey, a stronger soft lift on its top and sides alone
+   (inside the 6 px gap, clipped at its foot, so nothing is drawn on a neighbour, under it or over the base line's joints)
+   and a heavier name. The name is thickened by a stroke, not a weight, so it keeps its width and nothing moves */
+.tab.on { background: var(--bg); border-color: var(--tab-edge-on); box-shadow: 0 1px 6px rgba(0, 0, 0, .22); clip-path: inset(-6px -6px 0 -6px); }
+.tab.on .nm { -webkit-text-stroke: .45px currentColor; }
 /* pressed, a tab's name gives way, not the tab: its sides stay on the line and on its feet */
 .tab:active .nm, #fold:active, #close:active { transform: scale(.97); }
-/* a tab being dragged (dragStart()): lifted off the row with the shown one's edge and lift, a little see-through, over
-   the base line; the others slide to make room */
+/* a tab being dragged (dragStart()): lifted off the row with a grey edge and a soft lift (the shown one keeps its own
+   darker edge), a little see-through, over the base line; the others slide to make room */
 .tab.drag { z-index: 2; border: 1px solid var(--tab-line-on); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); clip-path: none; opacity: .85; }
+.tab.on.drag { border-color: var(--tab-edge-on); }
 .tabs.dragging .tab:not(.drag) { transition: transform .12s var(--snap); }
 .tab .nm { position: relative; min-width: 0; font: 600 12px/13px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   overflow: hidden; }
@@ -223,23 +227,6 @@ body.sizing { user-select: none; }
 .tab .nm.any { white-space: normal; overflow-wrap: anywhere; }
 .tab .nm.cut { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
   -webkit-line-clamp: 2; }
-/* a tab whose session works (head dot "work": the turn runs, as #working says for the shown one) breathes in its outline only
-   (asked 2026-12-09, twice: the face stays still): the edge goes from its own resting grey to --tab-pulse, a neutral grey a step
-   darker than --tab-line-on, on the History unsent row's 2 s curve. The base line under a working tab, and the shown one's feet,
-   are drawn in #bases and carry the same beat (.w there); beat() puts every edge animation on the timeline's zero, after each
-   redraw, so all breathe in step and a redraw never restarts it. Reduced motion: no animation, the edge steady at --tab-pulse
-   and a dotted underline of the name, so the mark is not colour alone */
-.tab.work { animation: edge 2s ease-in-out infinite; }
-#bases rect.w { animation: edgeFill 2s ease-in-out infinite; }
-#bases .s.w { animation: edgeStroke 2s ease-in-out infinite; }
-@keyframes edge { 50% { border-color: var(--tab-pulse); } }
-@keyframes edgeFill { 50% { fill: var(--tab-pulse); } }
-@keyframes edgeStroke { 50% { stroke: var(--tab-pulse); } }
-@media (prefers-reduced-motion: reduce) {
-  .tab.work { animation: none; border-color: var(--tab-pulse); } #bases rect.w { animation: none; fill: var(--tab-pulse); }
-  #bases .s.w { animation: none; stroke: var(--tab-pulse); }
-  .tab.work .nm { text-decoration: underline dotted; text-underline-offset: 2px; }
-}
 .tab .dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ask { background: var(--red); }
 @keyframes turn { to { transform: rotate(360deg); } }
@@ -4118,7 +4105,7 @@ window.reply = {
     apply();
     return natural();
   },
-  // h: {tabs: [{sid, name, dot: "ask"/"work"/"open", when, on, full}], meta: {where, line}, open}; null: no
+  // h: {tabs: [{sid, name, dot: "ask"/"open", when, on, full}], meta: {where, line}, open}; null: no
   // session is open (agent-panel.pyw hides the window then)
   head(h) {
     if (!h) return natural();
@@ -4150,7 +4137,7 @@ function drawHead(h) {
     else h = {...h, tabs: [...h.tabs].sort((a, b) => at(a.sid) - at(b.sid))};
   }
   const before = tabRects();
-  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}${t.dot === "work" ? " work" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
+  $("tabs").innerHTML = h.tabs.map(t => `<button type="button" class="tab${t.on ? " on" : ""}" tabindex="-1" data-sid="${esc(t.sid)}" data-tip="${esc(t.full)}" aria-pressed="${t.on}"><span class="nm">${esc(t.name).replace(/[_\-.\/\\]/g, "$&<wbr>")}</span>${t.dot === "ask" ? `<span class="dot ask" aria-hidden="true"></span>` : ""}</button>`).join("");
   tabFit();
   glide(before);
   const f = $("fold");
@@ -4201,20 +4188,19 @@ function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as 
   const svg = $("bases"), d = devicePixelRatio, px = v => Math.round(v * d), lw = Math.max(1, Math.floor(d)), m = lw / 2;
   const at = svg.getBoundingClientRect(), W = px(document.documentElement.clientWidth);
   const rows = new Map();
-  let feet = "", works = "";
+  let feet = "";
   [...$("tabs").children].forEach((t, i) => {
     const r = slots ? slots[i] : restRect(t), on = slots ? i === onAt : t.classList.contains("on");
     const x0 = px(r.left - at.left), x1 = px(r.right - at.left), y = px(r.bottom - at.top);
     if (!rows.has(y)) rows.set(y, null);
-    const w = t.classList.contains("work");
-    if (!on) { if (w) works += `<rect class="w" x="${x0}" y="${y - lw}" width="${x1 - x0}" height="${lw}"/>`; return; }
+    if (!on) return;
     const R = px(FOOT_ON), cy = y - m, top = cy - R;
     rows.set(y, [Math.ceil(x0 + m - R), Math.floor(x1 - m + R)]);  // the line stops where the feet end
     feet = `<g data-i="${i}">` + [-1, 1].map(side => {
       const c = side < 0 ? x0 + m : x1 - m, e = c + side * R, inner = side < 0 ? x0 + lw : x1 - lw;
       const arc = `M${c} ${top}A${R} ${R} 0 0 ${side < 0 ? 1 : 0} ${e} ${cy}`;
       // the tab's fill under the curve, over its straight side and down over the line
-      return `<path class="f" d="${arc}V${y}H${inner}V${top}Z"/><path class="s${w ? " w" : ""}" stroke-width="${lw}" d="${arc}"/>`;
+      return `<path class="f" d="${arc}V${y}H${inner}V${top}Z"/><path class="s" stroke-width="${lw}" d="${arc}"/>`;
     }).join("") + "</g>";
   });
   const H = Math.max(0, ...rows.keys());
@@ -4223,11 +4209,8 @@ function drawBases(slots, onAt) {  // slots, onAt: during a drag, the places as 
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const line = (y, a, b) => `<rect x="${a}" y="${y - lw}" width="${b - a}" height="${lw}"/>`;
   svg.innerHTML = [...rows].map(([y, gap]) => gap ? line(y, 0, gap[0]) + line(y, gap[1], W) : line(y, 0, W)).join("")
-    + works + feet;
-  beat();
+    + feet;
 }
-// every edge animation of the tabs and their base line starts at the timeline's zero: one beat, never restarted by a redraw
-function beat() { for (const a of document.getAnimations()) if (/^edge/.test(a.animationName || "")) a.startTime = 0; }
 function nameFit(nm) {
   const tries = NAME_SIZES.flatMap(px => [["", 1, px], ["two", 2, px]]).concat(NAME_SIZES.map(px => ["any", 2, px]));
   for (const [way, lines, px] of tries) {

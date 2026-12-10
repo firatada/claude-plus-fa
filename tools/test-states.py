@@ -192,9 +192,9 @@ class ReplyPage(unittest.TestCase):
             self.edge(o[k], dsf)
         tab = o["tab"]  # a folder tab: the darker grey edge on its top and sides, none under it, the head's grey, a soft lift
         self.assertEqual((tab["os"], tab["sh"], tab["bs"], tab["bg"]),
-                         ("none", "rgba(0, 0, 0, 0.12) 0px 1px 4px 0px", "solid", "rgb(249, 249, 249)"))
-        self.assertEqual(tab["clip"], "inset(-4px -4px 0px)")
-        self.assertEqual((tab["bc"][:2], tab["bw"][2]), (["rgb(189, 189, 189)"] * 2, "0px"))
+                         ("none", "rgba(0, 0, 0, 0.22) 0px 1px 6px 0px", "solid", "rgb(249, 249, 249)"))
+        self.assertEqual(tab["clip"], "inset(-6px -6px 0px)")
+        self.assertEqual((tab["bc"][:2], tab["bw"][2]), (["rgb(110, 110, 110)"] * 2, "0px"))
         for w in tab["bw"][:2]:
             self.assertTrue(1 <= round(float(w[:-2]) * dsf, 3) <= 1.5, tab["bw"])
         self.assertEqual(o["tabOff"]["os"], "none")

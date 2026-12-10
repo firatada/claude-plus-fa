@@ -9502,7 +9502,7 @@ class Panel:
             s = x["s"]
             reps = x["t"].replies(self.live_of(s))
             name = s.get("name") or s.get("title") or "Claude Code"
-            dot = "ask" if s.get("waiting") else "work" if s["status"] == "busy" else "open"
+            dot = "ask" if s.get("waiting") else "open"
             when = time.strftime("%H:%M", time.localtime(reps[-1]["at"])) if reps and reps[-1]["at"] else ""
             on = s["id"] == self.reply_sid
             tabs.append({"sid": s["id"], "name": name, "dot": dot, "on": on,
@@ -9510,7 +9510,7 @@ class Panel:
             if on:
                 p = x["t"].prompt
                 pt = time.strftime("%H:%M", time.localtime(p["at"])) if p and p.get("at") else None
-                if dot == "work":
+                if s["status"] == "busy" and not s.get("waiting"):
                     line = "working on your prompt of %s" % pt if pt else "working"
                 elif reps:
                     line = "last reply %s" % when + (", after your prompt of %s" % pt if pt else "")
