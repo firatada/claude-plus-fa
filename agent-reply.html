@@ -525,6 +525,9 @@ body.drawing #body, body.drawing #body * { cursor: crosshair !important; }
   background: var(--panel); color: var(--blue); font: 500 12px/18px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
   animation: fade .16s ease-out; }
 .cnote.err { color: var(--red-deep); }
+button.cnote { pointer-events: auto; cursor: pointer; border: 0; margin: 0; }  /* "Not copied": pressed, it copies */
+button.cnote:hover { text-decoration: underline; text-underline-offset: 2px; }
+button.cnote:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 #replies .inarea, #replies .inarea:hover, #replies .copied, #replies .copied:hover { background-color: rgba(27, 77, 245, .09); }
 #replies .code.inarea, #replies .code.copied { border-color: var(--sel-line); }
 /* what a release copied keeps the drag's tint for AREA_TINT_MS, then .fading carries it back over AREA_FADE_MS
@@ -2743,6 +2746,7 @@ document.addEventListener("focusout", e => {
   if (escArm && escArm.t === e.target) { escArm = null; clearTimeout(escTimer); }  // "Esc again" holds only in the box
   if (!busy.has(e.target)) vline(e.target, "");  // "Transcribing…" stays: its text still comes
   const row = e.target.parentElement;
+  if (row && row.contains(e.relatedTarget)) { release(); return; }  // on to its "Not copied": the box stays
   if (row && document.hasFocus() && !busy.has(e.target) && !(rec && rec.t === e.target) && !boxFilled(row) &&
       !(pressOn && !row.classList.contains("area") && pressOn.isConnected && (paraOf(row) || row).contains(pressOn))) closeBox(row);  // an empty box left goes (a press on its own block: that click closes it)
   release();  // Tab to the next box: still held
@@ -2781,6 +2785,13 @@ function tabMove(t, back) {
 // stopPropagation: no other handler sees them.
 document.addEventListener("keydown", e => {
   sayClear();
+  if (e.key === "Tab" && e.target.matches("button.cnote")) {  // Tab: on to the next block's box; Shift+Tab: back
+    e.preventDefault();
+    e.stopPropagation();
+    const t = e.target.parentElement.firstChild;
+    if (e.shiftKey) t.focus(); else tabMove(t, false);
+    return;
+  }
   if (!e.target.classList.contains("ans")) return;
   e.stopPropagation();
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); escape(e.target); return; }
@@ -2793,7 +2804,9 @@ document.addEventListener("keydown", e => {
   if (spaceBox === e.target && e.code !== "Space") spaceStep(e.target, {type: "key"});
   else if (!spaceBox && !busy.has(e.target)) vline(e.target, "");  // a note from an earlier hold goes with the next key
   if (e.isComposing) return;  // an IME's Enter confirms its own text
-  if (e.key === "Tab") { e.preventDefault(); tabMove(e.target, e.shiftKey); }
+  const nc = e.key === "Tab" && !e.shiftKey && e.target.parentElement.querySelector("button.cnote");
+  if (nc) { e.preventDefault(); nc.focus(); }  // "Not copied" comes after its box; Tab again goes on (below)
+  else if (e.key === "Tab") { e.preventDefault(); tabMove(e.target, e.shiftKey); }
   else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.blur(); }
   else if (e.key === "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); }  // a line break, never a block
 }, true);
@@ -2803,7 +2816,7 @@ document.addEventListener("keydown", e => {
 let down = null;
 document.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY, t: e.target}; }, true);
 // a press on a quick answer leaves the keyboard in its box: an empty box left would close before the click came
-document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rsend")) e.preventDefault(); }, true);
+document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rsend, button.cnote")) e.preventDefault(); }, true);
 // the block a press is on, while it lasts: leaving an empty box by pressing its own block must not close it before the
 // click, which closes it (a close at the press would let the click open it again)
 let pressOn = null;
@@ -2834,6 +2847,14 @@ document.addEventListener("click", e => {
   if (a) { e.preventDefault(); if (!dragged(e)) openLink(a); return; }  // never opened in the page itself; its paragraph's box is not opened or toggled
   if (tg.closest("#replies .lnote")) return;
   if (tg.closest("#prompt")) { if ($("prompt").classList.contains("cut") && !dragged(e)) promptToggle(); return; }  // never an answer box
+  const nc = tg.closest("button.cnote");
+  if (nc) {  // pressed by keyboard it had the focus: back to its box, since the button goes
+    const row = nc.parentElement;
+    tipHide();
+    if (document.activeElement === nc) row.firstChild.focus();
+    copyAgain(row.dataset.for);
+    return;
+  }
   const qb = tg.closest(".quick button");
   if (qb) { const t = qb.closest(".ansrow").firstChild; tipHide(); quickPut(t, qb.dataset.quick); clipFollow(t, true); return; }  // never the paragraph's click
   const fc = tg.closest(".ans .ic");
@@ -3547,8 +3568,16 @@ function areaEnd() {
   // box of its own, a touched block of it)
   const same = !!was && !!S && was.sid === S.sid &&
     (key ? crosses(key, was.key) : bs.some(b => crosses(`${b.el.closest(".reply").dataset.id}#${b.n}`, was.key)));
+  // exactly its blocks again (not grown, shrunk or moved): "copy this again", written over anything, as a new area
+  const again = same && !!key && sameBlocks(was.key, bs, rw);
   work = key && S ? {sid: S.sid, key} : same ? was : null;
-  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els, !same);
+  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els, !same || again);
+}
+function sameBlocks(key, bs, rw) {  // the blocks (or rows) a drag touched are those of key, all of them and no other
+  const g = partOf(key);
+  if (!g || new Set(bs.map(b => b.r)).size > 1 || g.rid !== bs[0].el.closest(".reply").dataset.id) return false;
+  if (rw) return g.n === rw.n && g.a === rw.a && g.b === rw.b;
+  return g.n === undefined && g.a === bs[0].n && g.b === bs[bs.length - 1].n;
 }
 // The area being worked on, {sid, key}: one area from the drag, click or typing that started it, however drags grow,
 // shrink or move it (key follows), until its box is dismissed, it is sent, or another one replaces it (a drag sharing no
@@ -3604,20 +3633,41 @@ function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   return rr ? areaClip(key, rr.text, answers) : null;
 }
 // "Copied" (AREA_NOTE_MS) or "Not copied" (until that box is copied or another drag) on the top border of key's box;
-// "Not copied" is drawn again with its box (draw()). key null: none.
+// "Not copied" is a button (copyAgain()), drawn again with its box (draw()). key null: none.
+const COPY_AGAIN_TIP = "Copy this answer now, replacing what is on the clipboard";
 function boxNote(key, failed) {
   clearTimeout(ctimer);
   uncopied = failed ? key : null;
   document.querySelectorAll(".cnote").forEach(n => n.remove());
   const row = key && [...$("replies").querySelectorAll(".ansrow")].find(x => x.dataset.for === key);
   if (!row) return;
-  const n = document.createElement("span");
+  const n = document.createElement(failed ? "button" : "span");
   n.className = "cnote" + (failed ? " err" : "");
-  n.setAttribute("role", "status");
+  if (failed) { n.type = "button"; n.dataset.tip = COPY_AGAIN_TIP; }
+  else n.setAttribute("role", "status");
   n.contentEditable = "false";
   n.textContent = failed ? "Not copied" : "Copied";
   row.appendChild(n);
   if (!failed) ctimer = setTimeout(() => n.remove(), AREA_NOTE_MS);
+}
+// "Not copied" pressed: the person asks for it, so the box's blocks and answer are written whatever the clipboard
+// holds, and the box is the live one again
+function copyAgain(key) {
+  const p = S && clipOf(key);
+  if (!p) return;
+  clearTimeout(clipJob);
+  clipJob = null;
+  typedDead = null;
+  workOn(key);
+  const src = JSON.stringify(p), c = {sid: S.sid, key, text: null, src, told: src};
+  const before = clip ? clip.ready : Promise.resolve();  // a copy on its way goes first
+  clip = c;
+  c.ready = before.then(() => api().copy_area(p.text, p.answers, null, false, null, true)).catch(() => false).then(out => {
+    if (clip !== c) return;
+    if (typeof out === "string") { c.text = out; say(""); boxNote(key); return; }
+    boxNote(key, true);
+    say(COPY_FAILED, true);
+  });
 }
 // c's box as p holds it, onto the clipboard; one copy after another, each handed the text the one before wrote.
 // leaving: the window is being left, so the copy is quick and its outcome is said on the box.

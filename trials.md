@@ -1617,3 +1617,7 @@ The maintainer typed "Uygundur" in an answer box, saw "Copied", pasted into the 
 - Tests, Resend stubbed and D1 local: server 28, sign-up 89, settings 28, updates 65, context guard 7, memory budget 9, md children 17. Reply 552 of 553: `Tabs.test_every_row_sits_on_a_line_from_edge_to_edge_that_opens_at_the_shown_tab` fails on a clean HEAD copy too.
 - Live: migration 0002 and the Worker deployed; only `/health`, `/mascot.png` and `/status` with an unknown token called. No `RESEND_API_KEY` yet, no mail sent.
 - memory.md passed 50,000 characters: its sign-up section moved whole to [`memory/signup.md`](./memory/signup.md).
+
+## 2026-12-10: "Not copied" that nothing cleared
+
+The maintainer (screenshot): the red *Not copied* stayed on an area's box even after selecting the area again. A picture had been copied after the first key, so the refusal was right, but the same blocks dragged again counted as the same area and were refused too. Kept: the label is a button that copies over anything, and a drag over exactly the same blocks copies over anything; grown, shrunk and moved stay protected. Tests: `test-reply.py` `NotCopiedPage` (pretend clipboard), `OwnCopyPage`; the page stub's `copy_area` now answers the text, as the panel does (answering `true` read as a failure and put the new button in Tab's way). Seen in headless Edge at 100 %: the label before and after the press.

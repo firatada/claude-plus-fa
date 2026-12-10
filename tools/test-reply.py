@@ -2551,7 +2551,7 @@ const T_API = {
   fold() { T.folds++; return Promise.resolve(null); },
   send(sid, list) { (T.sends = T.sends || []).push([sid, list]); return Promise.resolve({t: "Pasted", err: false}); },
   copy(sid, list) { (T.copies = T.copies || []).push([sid, list]); return Promise.resolve(true); },
-  copy_area(text) { (T.area = T.area || []).push(text); return Promise.resolve(true); },
+  copy_area(text) { (T.area = T.area || []).push(text); return Promise.resolve(text); },
   draft(sid, key, passage, text) { (T.drafts = T.drafts || []).push([sid, key, passage, text]); return Promise.resolve(null); },
 };
 window.pywebview = {api: new Proxy(T_API, {get: (t, k) => k in t ? t[k] : () => Promise.resolve(null)})};
@@ -7203,7 +7203,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   await drag(3, 4);  // a fresh drag elsewhere, over the person's copy
   o.fresh = state();
   mine("mine 2");
-  await drag(3, 4);  // the same area again, its empty box closed by the press itself
+  await drag(3, 4);  // exactly the same blocks again, its empty box closed by the press itself: copied again
   o.sameEmpty = state();
   await leaveBox();
   document.getElementById("replies").click(); await later(20);
@@ -7254,8 +7254,8 @@ class OwnCopyPage(unittest.TestCase):
     def test_a_fresh_drag_copies_over_the_persons_copy(self):
         self.assertEqual(self.o["fresh"][:2], ["Four.\n\nFive.", 2])
 
-    def test_the_same_area_stays_protected_when_the_press_closes_its_empty_box(self):
-        self.assertEqual(self.o["sameEmpty"][:2], ["mine 2", 2])
+    def test_exactly_the_same_blocks_again_are_copied_over_the_persons_copy(self):
+        self.assertEqual(self.o["sameEmpty"], ["Four.\n\nFive.", 3, []])
 
     def test_two_areas_one_after_the_other_both_copy(self):
         self.assertEqual((self.o["first"], self.o["second"]), ("One.\n\nTwo.", "Four.\n\nFive."))
@@ -7265,6 +7265,127 @@ class OwnCopyPage(unittest.TestCase):
 
     def test_a_click_opened_box_writes_on_its_first_change(self):
         self.assertEqual((self.o["clicked"], self.o["clickTyped"]), ("mine 5", "Three.|ok"))
+
+
+# "Not copied" is a button (the maintainer: a picture copied after the first key left the red label there for good):
+# pressed, by pointer or keyboard, it writes the blocks and the answer over anything and says "Copied". The same blocks
+# dragged again copy too; grown, shrunk or moved, the person's copy stays. T.board is a pretend clipboard.
+NOT_COPIED_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.board = ""; T.seq = 1; T.wrote = ""; T.busy = false;
+  T_API.clip_seq = () => Promise.resolve(T.seq);
+  T_API.copy_area = (text, answers, expect, quick, since, fresh) => {
+    const e = expect === undefined ? null : expect, s = since === undefined ? null : since;
+    if (T.busy) return Promise.resolve(false);
+    if ((s !== null && s !== T.seq) || (e !== null && e !== T.board) || (e === null && s === null && !fresh && T.board && T.board !== T.wrote))
+      return Promise.resolve(null);
+    T.board = T.wrote = [text, ...(answers || []).map(a => a.text)].join("|"); T.seq++;
+    return Promise.resolve(T.board);
+  };
+  const R = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(50);
+  const body = document.getElementById("body"), left = body.getBoundingClientRect().left + 4;
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type,
+    {bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "pointerup" || type === "mouseup" ? 0 : 1, pointerId: 1,
+     pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}));
+  const B = n => document.querySelector(`#replies [data-n="${n}"]`).getBoundingClientRect();
+  const drag = async (a, b) => {
+    const y0 = B(a).top + 4, y1 = B(b).top + 6;
+    ev(body, "pointerdown", left, y0); ev(body, "mousedown", left, y0);
+    for (let k = 1; k <= 5; k++) ev(body, "pointermove", left + 60 * k, y0 + (y1 - y0) * k / 5);
+    ev(body, "pointerup", left + 300, y1); ev(body, "mouseup", left + 300, y1); ev(body, "click", left + 300, y1);
+    await later(40);
+  };
+  const type = s => document.execCommand("insertText", false, s);
+  const picture = () => { T.board = "<picture>"; T.seq++; };
+  const label = () => document.querySelector(".cnote");
+  const notes = () => [...document.querySelectorAll(".cnote")].map(n => n.textContent);
+  const press = async () => {  // as a pointer does it; answers whether the press left the keyboard alone
+    const n = label(), q = n.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2;
+    const hit = document.elementFromPoint(x, y) === n;
+    ev(n, "pointerdown", x, y);
+    const kept = !n.dispatchEvent(new MouseEvent("mousedown", {bubbles: true, cancelable: true}));
+    ev(n, "pointerup", x, y); ev(n, "mouseup", x, y); ev(n, "click", x, y);
+    await later(40);
+    return [hit, kept];
+  };
+  const say = document.getElementById("say"), o = {};
+  await drag(0, 1);
+  const box = document.activeElement;
+  type("yes"); await later(400);
+  picture(); type("!"); await later(400);
+  const n = label();
+  o.refused = [T.board, notes(), n.tagName, n.type, n.dataset.tip, n.tabIndex, getComputedStyle(n).cursor, getComputedStyle(n).pointerEvents];
+  o.press = await press();
+  o.pressed = [T.board, notes(), label().tagName, say.textContent, document.activeElement === box];
+  type("?"); await later(400);
+  o.follows = T.board;
+  picture(); type("."); await later(400);
+  T.busy = true; await press();
+  o.busy = [T.board, notes(), say.textContent];
+  T.busy = false;
+  // by keyboard: Tab from the box reaches it, a press (Enter and Space make a click) copies and goes back to the box
+  box.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", code: "Tab", bubbles: true, cancelable: true}));
+  o.tabbed = document.activeElement === label();
+  label().click(); await later(40);
+  o.keyed = [T.board, notes(), document.activeElement === box];
+  // the same blocks again
+  picture();
+  await drag(0, 1);
+  o.same = [T.board, notes()];
+  picture(); await drag(0, 2); o.grown = [T.board, notes()];
+  picture(); await drag(1, 2); o.shrunk = [T.board, notes()];
+  document.activeElement.blur(); await later(40);
+  await drag(3, 4);  // a new area
+  picture(); await drag(3, 4); o.sameEmpty = T.board;
+  picture(); await drag(2, 3); o.moved = [T.board, notes()];
+  // an empty box left for its button by keyboard stays
+  const t = document.activeElement;
+  label().focus(); await later(40);
+  o.emptyKept = [t.isConnected, !!label()];
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class NotCopiedPage(unittest.TestCase):
+    o = None
+    TIP = "Copy this answer now, replacing what is on the clipboard"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(NOT_COPIED_TEST, budget=12000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+
+    def test_the_label_is_a_button_with_its_tooltip(self):
+        self.assertEqual(self.o["refused"], ["<picture>", ["Not copied"], "BUTTON", "button", self.TIP, 0, "pointer", "auto"])
+
+    def test_pressed_it_copies_over_the_picture_says_copied_and_keeps_the_keyboard(self):
+        self.assertEqual(self.o["press"], [True, True])
+        self.assertEqual(self.o["pressed"], ["One.\n\nTwo.|yes!", ["Copied"], "SPAN", "", True])
+        self.assertEqual(self.o["follows"], "One.\n\nTwo.|yes!?")
+
+    def test_a_write_that_fails_says_try_again(self):
+        self.assertEqual(self.o["busy"], ["<picture>", ["Not copied"], "Not copied. Try again."])
+
+    def test_the_keyboard_reaches_it(self):
+        self.assertTrue(self.o["tabbed"])
+        self.assertEqual(self.o["keyed"], ["One.\n\nTwo.|yes!?.", ["Copied"], True])
+        self.assertEqual(self.o["emptyKept"], [True, True])
+
+    def test_exactly_the_same_blocks_again_are_copied(self):
+        self.assertEqual(self.o["same"], ["One.\n\nTwo.|yes!?.", []])
+        self.assertEqual(self.o["sameEmpty"], "Four.\n\nFive.")
+
+    def test_grown_shrunk_or_moved_the_persons_copy_stays(self):
+        for k in ("grown", "shrunk", "moved"):
+            self.assertEqual(self.o[k], ["<picture>", ["Not copied"]], k)
 
 
 class OwnCopy(unittest.TestCase):
