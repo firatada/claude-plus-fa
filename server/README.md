@@ -58,7 +58,7 @@ A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens ne
 
 ## E-mail
 
-Verification mail goes through Resend's HTTPS API from `Field Agents <MAIL_FROM>` (a var in `wrangler.toml`: `no-reply@firatada.com`; the domain must be verified in the Resend team the key belongs to), using the Worker secret `RESEND_API_KEY`. Without the secret the Worker still runs: `/signup` stores everything, answers `mail: "disabled"` and sends nothing. The mail is a service message only: HTML with the mascot and one button, and a plain-text part carrying the address, in Turkish when the sign-up's locale is Turkish, else English (`src/mail.js`). `src/mascot.js` is made from `mascot/logo.png` by `python tools/mail-mascot.py`.
+Verification mail goes through Resend's HTTPS API from `Field Agents <MAIL_FROM>` (a var in `wrangler.toml`: `no-reply@news.firatada.com`; the domain must be verified in the Resend team the key belongs to), using the Worker secret `RESEND_API_KEY`. Without the secret the Worker still runs: `/signup` stores everything, answers `mail: "disabled"` and sends nothing. The mail is a service message only: HTML with the mascot and one button, and a plain-text part carrying the address, in Turkish when the sign-up's locale is Turkish, else English (`src/mail.js`). `src/mascot.js` is made from `mascot/logo.png` by `python tools/mail-mascot.py`.
 
 Set the secret (never in the repo), in `server/`: `npx -y wrangler@4 secret put RESEND_API_KEY`, then paste the key at the prompt.
 

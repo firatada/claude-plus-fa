@@ -15,7 +15,7 @@ export const MARKETING_RECORD_KEEP_YEARS = 5;  // after /delete, marketing conse
 export const UNVERIFIED_ACCOUNT_DAYS = 7;      // an account never verified is deleted after this
 export const ATTEST_DAYS = 90;                 // a sign-up attestation is good this long; the app renews it daily
 export const MAX_BODY_BYTES = 2048;
-export const DEFAULT_MAIL_FROM = "no-reply@firatada.com";
+export const DEFAULT_MAIL_FROM = "no-reply@news.firatada.com";
 export const MAIL_NAME = "Field Agents";
 export const PUBLIC_URL = "https://claude-plus-api.firatada-com.workers.dev"; // where the cron's mails point; var PUBLIC_URL overrides
 
