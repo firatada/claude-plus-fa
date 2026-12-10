@@ -2315,7 +2315,8 @@ addEventListener("pointermove", e => {
 document.documentElement.addEventListener("mouseleave", tipHide);
 
 // ----- the opened card (peek): what the session is working on -----
-// A real mouse movement resting PEEK_WAIT on a card opens it: the card itself grows downward (the cards below
+// A real mouse at rest PEEK_WAIT on a card opens it (moving over PEEK_STILL px starts the wait again):
+// the card itself grows downward (the cards below
 // move down, the card stays where it is) with the work still running in the session, grouped by the prompt the user
 // typed that set it off, newest prompt first: the prompt (three lines at most), then one row per piece of work (kind,
 // name, time run). The last prompt comes first, alone when it started nothing still running; work whose prompt was
@@ -2328,9 +2329,9 @@ document.documentElement.addEventListener("mouseleave", tipHide);
 // of them all: left of the panel on the right (a window of its own, agent-column.html, as the panel's window ends
 // at the card's edge), left of the box on top (right of it when the screen has no room there), its top at the
 // card's or box's top. agent-panel.pyw reads the prompts for this one card only (Api.peek); nothing is kept here.
-const PEEK_WAIT = 500, PEEK_MAX = 280, PEEK_MIN = 96, PEEK_GRACE = 250, COL_W = 300;
+const PEEK_WAIT = 1000, PEEK_STILL = 4, PEEK_MAX = 280, PEEK_MIN = 96, PEEK_GRACE = 250, COL_W = 300;
 let peekCard = null, peekJob = null, peekData = null, peekKey = "", xp = null, xcol = null, colOpen = false;
-let colIn = false, leaveJob = null;
+let colIn = false, leaveJob = null, restX = 0, restY = 0;
 // how long a piece has run, in words: 45 s, 14 min, 2 h 5 min
 function lasted(ms) {
   const t = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(t / 60), h = Math.floor(m / 60);
@@ -2343,6 +2344,12 @@ function peekArm(card) {
   if (card === peekCard) return;
   peekHide();
   peekCard = card;
+  peekWait();
+}
+// the wait, counted from where the pointer is now
+function peekWait() {
+  clearTimeout(peekJob);
+  restX = px; restY = py;
   peekJob = setTimeout(() => { peekJob = null; peekAsk(); }, PEEK_WAIT);
 }
 function peekAsk() {
@@ -2489,10 +2496,14 @@ addEventListener("pointermove", e => {
   // the status signs (the cache mark, the badge, the dashes, the dot) have their own tooltip: one thing at a time
   // opens over a card
   if (e.target.closest && e.target.closest(".cw, .bgw, .ox, .dot")) { if (peekCard) peekHide(); return; }
-  if (peekCard && inZone(e.target)) { clearTimeout(leaveJob); leaveJob = null; return; }
+  if (peekCard && inZone(e.target)) {
+    clearTimeout(leaveJob); leaveJob = null;
+    if (peekJob && Math.hypot(px - restX, py - restY) > PEEK_STILL) peekWait();  // not at rest yet
+    return;
+  }
   const c = !menu && !editing && !document.body.classList.contains("dragging") && e.target.closest(".card[data-id]");
   if (c !== peekDone) peekDone = null;
-  if (c && c !== peekDone) peekArm(c);  // another card: that one, at once
+  if (c && c !== peekDone) peekArm(c);  // another card: the open one closes, this one waits its turn
   else if (peekCard) peekLeave(xp && (colOpen || !grows(peekCard)) ? PEEK_GRACE : 0);
 });
 // "and n more" opens the column; the click goes no further (the card under it would raise its window)
