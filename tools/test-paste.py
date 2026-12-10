@@ -7,7 +7,7 @@
 # throughout, files in a temporary folder. --clipboard adds a real round trip of Copy as Image through this
 # process's own clipboard (written, read back as PNG, CF_DIBV5, CF_DIB and the CF_BITMAP Windows makes, pixels
 # compared); the text on the clipboard before is put back after.
-import ast, ctypes, importlib.util, io, json, os, shutil, struct, sys, tempfile, time, unittest
+import ast, base64, ctypes, importlib.util, io, json, os, shutil, struct, sys, tempfile, time, unittest
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -263,6 +263,46 @@ class Keeper(unittest.TestCase):
         os.remove(proj)
         self.assertIsNone(shots.saved_file(a, self.state))
         self.assertIsNone(shots.saved_file(a, os.path.join(self.dir, "none.json")))
+
+    def test_the_number_claude_code_gave_a_paste(self):
+        a, b = Image.new("RGB", (64, 48), (10, 120, 200)), Image.new("RGB", (64, 48), (200, 60, 10))
+        k = shots.Shots(state=self.state, desk=self.dir, shot_dirs=[])
+        for at, img in ((100.0, a), (101.0, b)):
+            p = os.path.join(self.dir, "%d.png" % at)
+            img.save(p)
+            k.remember(p, at, shots.sig(img), img.size)
+
+        def block(img):
+            f = io.BytesIO()
+            img.save(f, "PNG")
+            return {"type": "image", "source": {"type": "base64", "data": base64.b64encode(f.getvalue()).decode()}}
+
+        def prompt(ids, imgs, when, queued=False):
+            content = [{"type": "text", "text": "x"}] + [block(i) for i in imgs]
+            e = {"timestamp": "2026-01-01T10:00:%02dZ" % when}
+            if queued:
+                e.update(type="attachment", attachment={"type": "queued_command", "prompt": content,
+                                                        "imagePasteIds": ids})
+            else:
+                e.update(type="user", message={"content": content}, imagePasteIds=ids)
+            return json.dumps(e, separators=(",", ":")) + "\n"
+
+        one, two = ({"id": i, "path": os.path.join(self.dir, i + ".jsonl"), "home": os.path.join(self.dir, i),
+                     "title": i} for i in ("one", "two"))
+        k.see([one, two])  # transcripts not there yet: read from their start
+        k.pastes()
+        with open(one["path"], "w", encoding="utf-8") as f:
+            f.write(prompt([412, 413], [b, a], 1))  # the numbers follow the images' order
+            f.write(prompt([414], [a], 2, queued=True))  # typed while Claude worked
+            f.write(prompt([414], [a], 3))  # the same one written again as a prompt
+            f.write(prompt([500, 501], [a], 4))  # counts differ: no number is guessed
+        with open(two["path"], "w", encoding="utf-8") as f:
+            f.write(prompt([412, 413], [b, a], 1))  # a fork's copy of session one's prompt
+            f.write(prompt([7], [a], 5))
+        k.pastes()
+        kept = {e["at"]: [(p["n"], p["sid"]) for p in e["pastes"]] for e in shots.load_index(self.state)}  # restart
+        self.assertEqual(kept, {100.0: [(413, "one"), (414, "one"), (7, "two")], 101.0: [(412, "one")]})
+        self.assertEqual([len(i["pastes"]) for i in k.latest()], [1, 3])
 
     def test_own_paste_is_never_a_screenshot(self):
         logged = []

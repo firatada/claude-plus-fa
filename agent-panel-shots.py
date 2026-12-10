@@ -831,7 +831,8 @@ class Shots:
                 continue
             p = not e.get("dropped") and self.where(e)
             if p:
-                (pins if pin else recent).append({"at": e["at"], "path": p, "pin": pin})
+                (pins if pin else recent).append({"at": e["at"], "path": p, "pin": pin,
+                                                  "pastes": list(e.get("pastes", ()))})
         pins.sort(key=lambda i: pinned.index(i["at"]))
         return pins + recent
 
@@ -1159,27 +1160,48 @@ class Shots:
                 if b'"imagePasteIds"' in line:  # Claude Code marks an entry holding pasted images so
                     try:
                         e = json.loads(line)
-                        if e.get("type") == "user":
+                        # a prompt, or one typed while Claude worked (kept as a queued command, often only so)
+                        if e.get("type") == "user" or (e.get("type") == "attachment"
+                                                       and e["attachment"].get("type") == "queued_command"):
                             self.pasted(s, e)
                     except Exception as e:
                         self.log("paste error", repr(e))
 
     def pasted(self, s, entry):
-        content = (entry.get("message") or {}).get("content")
+        queued = entry.get("attachment") if entry.get("type") == "attachment" else None
+        content = queued.get("prompt") if queued else (entry.get("message") or {}).get("content")
         if not isinstance(content, list) or not s.get("home"):
             return
         when = paste_time(entry)
-        for b in content:
-            src = b.get("source") if isinstance(b, dict) and b.get("type") == "image" else None
+        images = [b for b in content if isinstance(b, dict) and b.get("type") == "image"]
+        # imagePasteIds: the N of each image's [Image #N], in the images' order; a count that differs names none
+        ids = (queued or entry).get("imagePasteIds")
+        if not isinstance(ids, list) or len(ids) != len(images):
+            ids = [None] * len(images)
+        for b, n in zip(images, ids):
+            src = b.get("source")
             if not src or src.get("type") != "base64":
                 continue
             img = Image.open(io.BytesIO(base64.b64decode(src["data"])))
             img.load()
             e = self.match(img, when)
             if e:
+                if isinstance(n, int) and self.numbered(e, s, n, when):
+                    self.save()
                 self.place(e, s)
             else:
                 self.log("pasted image is no saved screenshot", img.size)
+
+    def numbered(self, e, s, n, when):
+        """Keeps on the screenshot that it went into session s as [Image #n]; False when that is already kept: the
+        same number in the same session (a queued prompt written again as a prompt), or the same paste copied into
+        a forked session's transcript (same number, same time)."""
+        pastes = e.get("pastes", [])
+        if any(p["n"] == n and (p["sid"] == s["id"] or abs(p["at"] - when) < 1) for p in pastes):
+            return False
+        e["pastes"] = pastes + [{"n": n, "sid": s["id"], "title": s.get("title") or "", "at": when}]
+        self.log("pasted as #%d" % n, s["id"])
+        return True
 
     def where(self, e):
         return where(e)

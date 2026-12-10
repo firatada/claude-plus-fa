@@ -112,8 +112,14 @@ body.moving, body.moving * { cursor: grabbing !important; }
   flex: none; font: 600 11px/13px "Segoe UI", system-ui, sans-serif;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.pic .w { flex: none; color: var(--muted); font: 400 10px/12px "Segoe UI", system-ui, sans-serif;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pic .w { flex: none; display: flex; gap: 4px; color: var(--muted); font: 400 10px/12px "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; }
+.pic .w > * { flex: none; }
+/* once pasted, on the time's line: the latest [Image #N], "+n" for the other pastes, and the session it went into
+   when that is not obvious; only the session's name is ever cut */
+.pic .w b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pic .w .to { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pic .w .new { animation: fade .2s ease-out; }
 /* the top row: badge, Pin, then Copy at the right; a press between them is a press on the card */
 .bar { position: absolute; top: 8px; left: 6px; right: 6px; height: 20px; display: flex; align-items: center;
   gap: 4px; pointer-events: none; }
@@ -176,7 +182,7 @@ body.view #view { display: flex; }
 #big img { display: none; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
 #big img.on { display: block; }
 @media (prefers-reduced-motion: reduce) {
-  .pic, .tip, #close { transition: none; animation: none; } .pic:active, #close:active { transform: none; }
+  .pic, .tip, #close, .pic .w .new { transition: none; animation: none; } .pic:active, #close:active { transform: none; }
 }
 </style>
 </head>
@@ -214,18 +220,30 @@ function pin(btn, at) {  // shown at once; agent-panel.pyw stores it and redraws
   api().pin(at);
 }
 
-// items: [{at, name, pin, num, title, when}] (no picture: the preview alone shows one), the pinned ones first by pin order, then the recent ones newest first; num
+// the time's line of a card; paste: {n, more, to, all} once the screenshot went into a prompt (shot_pastes()). A
+// number that arrives while the card is on screen fades in; what the first draw holds is simply there.
+let numbers = null;  // at -> the number last drawn
+function line(s) {
+  const p = s.paste;
+  if (!p) return `<span>${esc(s.when)}</span>`;
+  const fresh = numbers && numbers[s.at] !== p.n ? ' class="new"' : "";
+  return `<span>${esc(s.when)}</span><span>·</span><b${fresh}>#${p.n}</b>` + (p.more ? `<span>+${p.more}</span>` : "") +
+    (p.to ? `<span>·</span><span class="to">${esc(p.to)}</span>` : "");
+}
+
+// items: [{at, name, pin, num, title, when, paste}] (no picture: the preview alone shows one), the pinned ones first by pin order, then the recent ones newest first; num
 // counts within each group from 1; agent-panel.pyw sizes the window; h: a card's height (SHOT_H)
 window.shotStrip = {
   update(items, cols, h) {
     shots.style.setProperty("--cols", Math.max(1, cols || 0));
     shots.style.setProperty("--h", (h || 64) + "px");
-    shots.innerHTML = items.map(s => `<div class="shot" data-full="${esc(s.name)}">
-      <button type="button" class="pic" data-at="${s.at}" aria-label="Enlarge ${esc(label(s))}"><span class="t">${esc(s.title)}</span><span class="w">${esc(s.when)}</span></button>
+    shots.innerHTML = items.map(s => `<div class="shot" data-full="${esc(s.name + (s.paste ? "\n" + s.paste.all : ""))}">
+      <button type="button" class="pic" data-at="${s.at}" aria-label="Enlarge ${esc(label(s) + (s.paste ? ". " + s.paste.all : ""))}"><span class="t">${esc(s.title)}</span><span class="w">${line(s)}</span></button>
       <div class="bar"><span class="num" aria-hidden="true">${badge(s)}</span>
       <button type="button" class="pin${s.pin ? " on" : ""}" data-at="${s.at}" aria-pressed="${s.pin}" aria-label="Pin ${esc(s.name)}: keep it in the strip">Pin</button>
       <button type="button" class="copy" data-at="${s.at}" aria-label="Copy the path and text of ${esc(s.name)}">Copy</button></div>
     </div>`).join("");
+    numbers = Object.fromEntries(items.map(s => [s.at, s.paste && s.paste.n]));
     tipHide();
   },
   open(at) {  // the picture the preview shows is outlined; null: none

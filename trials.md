@@ -1672,3 +1672,9 @@ The maintainer: a card opened downward too quickly as the pointer moved over it,
 - Report (17:41, screenshot): session B's terminal in front, the Reply window still on session A; it followed only on a screenshot drag over the terminal (`terminal-click`, 17:41:49). `reply-tab.log` held nothing since the card press of A at 17:39:41, not even `ignored`. A's prompt was typed at 17:41:31; the screenshot shows its turn 14 s old.
 - Cause, inferred from the code and reproduced (the live log keeps no press that changes nothing): `typed_here()` stamped a typed prompt with the time it was *read* (up to a few seconds after Enter). B's card pressed in between: its own refresh (`card:`) read the prompt while A's terminal was still in front and took the pick back to A, so no change was logged; the terminal then raised was only noted (`pressed()`), so it was never followed.
 - `card-press-trial.py` new case "Enter, then another card at once" (a raise made to take 0.5 s): before, B in front, A shown, no log line; after the fix (a prompt typed before the last choice is skipped), B shown. 16/16; `test-card-click.py` 25/25.
+
+## 2026-12-10 the [Image #N] number on a strip card
+
+- The maintainer: "when I paste an item from the screenshot strip, note the number Claude Code writes, like [Image #412], on that item, so we know which one it is."
+- Measured on the 80 newest transcripts: 1410 `user` lines with `imagePasteIds`, every one with as many ids as image blocks and the same numbers, in order, as the `[Image #N]` in its text. 82 `queued_command` attachments carry `attachment.imagePasteIds`; 31 of them never appear as a `user` line, so the keeper had been missing those pastes (not placed either); it reads both now.
+- `test-paste.py` 21 (1 skipped), `test-strip-home.py` 39, `test-states.py` 6 pass; the strip looked at in headless Edge at 2x with made-up cards.

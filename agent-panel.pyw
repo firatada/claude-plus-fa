@@ -1211,6 +1211,24 @@ def shot_label(path, now=None):
     return title, when
 
 
+def shot_pastes(pastes, opened):
+    """What a strip card says of the prompts its screenshot went into, None before the first: n, the latest
+    [Image #n]; more, how many other pastes there are; to, that session's name, empty when it is the only one open
+    (nothing to tell apart); all, every paste in words, latest first, each session named once. A session's name is
+    its present one while open, else the one it had at the paste."""
+    if not pastes:
+        return None
+    names = {s["id"]: s.get("title") for s in opened}
+    latest = sorted(pastes, key=lambda p: p["at"], reverse=True)
+    name = lambda p: names.get(p["sid"]) or p["title"] or "untitled session"
+    by = {}
+    for p in latest:
+        by.setdefault(p["sid"], (name(p), []))[1].append("#%d" % p["n"])
+    return {"n": latest[0]["n"], "more": len(latest) - 1,
+            "to": "" if list(names) == [latest[0]["sid"]] else name(latest[0]),
+            "all": "Pasted as " + "; ".join("%s in %s" % (", ".join(ns), who) for who, ns in by.values())}
+
+
 ALERT_TITLE = "Field Agents Alert"
 ALERT_W = 420          # logical pixels; the height follows the rows, as agent-alert.html lays them out
 ALERT_ROWS = 4         # sessions listed in the alert; the rest are counted
@@ -9278,6 +9296,7 @@ class Panel:
             counts[i["pin"]] += 1
             i["num"] = counts[i["pin"]]
             i["title"], i["when"] = shot_label(i["path"])  # in the key: "14:32" becomes "yesterday 14:32" at midnight
+            i["paste"] = shot_pastes(i.pop("pastes", None), self.shots.open)
         self.reply_box = None
         rect, cols, zoom = self.strip_rect(len(items), bool(head)) if items or head else (None, 0, 1.0)
         ch = SHOT_H
@@ -9291,7 +9310,7 @@ class Panel:
         # the page first, hidden or not: a strip shown again later must not bring back cards it no longer has
         if fresh:
             data = [{"at": i["at"], "name": os.path.basename(i["path"]), "pin": i["pin"],
-                     "num": i["num"], "title": i["title"], "when": i["when"]} for i in items]
+                     "num": i["num"], "title": i["title"], "when": i["when"], "paste": i["paste"]} for i in items]
             self.strip.evaluate_js("shotStrip.update(%s, %d, %d)" % (json.dumps(data), cols, ch))
             self.strip.evaluate_js("shotStrip.open(%s)" % json.dumps(self.view_at))
         if not items:
