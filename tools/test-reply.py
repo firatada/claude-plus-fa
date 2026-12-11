@@ -4334,6 +4334,101 @@ class CodeCopyPage(unittest.TestCase):
         self.assertEqual(self.o["failed"], ["Not copied", True, "Not copied. Try again."])
 
 
+CODE_LINKS_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+const errs = [];
+addEventListener("error", e => errs.push(e.message));
+(async () => {
+  const code = "cd C:\\x\\plain dir\ncurl https://example.com/api?q=1&r=2, then (https://example.org/x).\nsee C:\\x\\missing.txt and plain.txt";
+  const R = "Open `https://partner.example.com/dev/` and `https://addons.example.org/developers/`.\n\n" +
+    "Plain https://example.net/p. and `C:\\x\\plain.txt` and `\\\\srv\\share\\plain.txt` and `C:\\x\\missing.txt`.\n\n" +
+    "```\n" + code + "\nfile:///C:/x/plain.png\n```\n\nAfter.";
+  T.copiedCode = [];
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(120);
+  const r = el => el.getBoundingClientRect();
+  const o = {errs};
+  const links = () => [...document.querySelectorAll("#replies a.lnk")].map(a => [a.textContent, a.dataset.url || "", a.classList.contains("cl"), !!a.closest("code"), !!a.closest("pre")]);
+  o.links = links();
+  o.asked = [].concat(...T.asked).sort();
+  o.cands = document.querySelectorAll("#replies span.cand").length;
+  const first = document.querySelector("#replies code a.lnk.cl");
+  const cs = el => getComputedStyle(el);
+  o.look = {cursor: cs(first).cursor, color: cs(first).color, line: cs(first).textDecorationLine, code: cs(first.closest("code")).fontFamily.includes("Cascadia"),
+    bg: cs(first.closest("code")).backgroundColor !== "rgba(0, 0, 0, 0)", plainLine: cs(document.querySelector("#replies .para a.lnk:not(.cl)")).textDecorationLine};
+  o.pre = document.querySelector("#replies .code pre").textContent;
+  // a click: the address opens, no box, no area, no fold; any other place in the block still answers
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, {bubbles: true,
+    cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse",
+    isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}));
+  const press = el => { const q = r(el), x = q.left + 6, y = q.top + q.height / 2; ev(el, "pointerdown", x, y); ev(el, "mousedown", x, y); ev(el, "pointerup", x, y); ev(el, "mouseup", x, y); ev(el, "click", x, y); };
+  const boxes = () => document.querySelectorAll("#replies .ansrow").length;
+  const state = () => ({boxes: boxes(), area: document.getElementById("area").hidden, open: document.querySelector("#replies .para.code").classList.contains("open")});
+  for (const a of document.querySelectorAll("#replies a.lnk")) { T.links.length = 0; press(a); await later(30); (o.clicks = o.clicks || []).push([a.textContent, T.links.slice(), state()]); }
+  // elsewhere in the same paragraph / code block a click still answers
+  const para = document.querySelector("#replies .para:not(.code)");
+  press(para); await later(30);
+  o.elsewhere = boxes();
+  const pre = document.querySelector("#replies .code pre");
+  press(pre); await later(30);
+  o.elsewhereCode = [...document.querySelectorAll("#replies .ansrow")].map(b => b.dataset.for);
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class CodeLinksPage(unittest.TestCase):
+    """Web addresses and existing Windows paths are live links in inline code and code blocks too."""
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(CODE_LINKS_TEST, size="900,900", budget=9000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["errs"], [])
+
+    def test_addresses_in_code_are_links_without_trailing_punctuation(self):
+        urls = [l[1] for l in self.o["links"]]
+        self.assertEqual(urls[:2], ["https://partner.example.com/dev/", "https://addons.example.org/developers/"])
+        self.assertIn("https://example.net/p", urls)  # plain text, the full stop left out
+        self.assertIn("https://example.com/api?q=1&r=2", urls)  # the comma left out
+        self.assertIn("https://example.org/x", urls)  # the closing bracket left out
+        for l in self.o["links"]:
+            if l[3] or l[4]:
+                self.assertTrue(l[2], l)  # in code: the code look
+
+    def test_only_paths_that_exist_become_links(self):
+        urls = [l[1] for l in self.o["links"]]
+        self.assertIn("C:\\x\\plain.txt", urls)
+        self.assertIn("\\\\srv\\share\\plain.txt", urls)
+        self.assertIn("file:///C:/x/plain.png", urls)
+        self.assertNotIn("C:\\x\\missing.txt", urls)
+        self.assertEqual([l for l in self.o["links"] if l[4] and "missing" in l[1]], [])
+        self.assertIn("C:\\x\\missing.txt", self.o["asked"])
+        self.assertIn("C:\\x\\plain", " ".join(self.o["asked"]))  # the code block's path is asked about too
+
+    def test_the_code_look_stays_with_the_link_colour_and_the_pointer(self):
+        look = self.o["look"]
+        self.assertEqual((look["cursor"], look["line"], look["code"], look["bg"], look["plainLine"]), ("pointer", "none", True, True, "underline"))
+        self.assertEqual(look["color"], "rgb(27, 77, 245)")
+
+    def test_the_code_text_is_unchanged_for_copy(self):
+        self.assertTrue(self.o["pre"].startswith("cd C:\\x\\plain dir\ncurl https://example.com/api?q=1&r=2, then (https://example.org/x).\n"))
+
+    def test_a_click_opens_it_and_nothing_else(self):
+        for text, opened, st in self.o["clicks"]:
+            self.assertEqual(len(opened), 1, text)
+            self.assertEqual(st, {"boxes": 0, "area": True, "open": True}, text)
+
+    def test_elsewhere_in_the_block_a_click_still_answers(self):
+        self.assertEqual((self.o["elsewhere"], len(self.o["elsewhereCode"])), (1, 1))
+        self.assertTrue(self.o["elsewhereCode"][0].startswith("m1#"))
+
+
 class AreaAnswerText(unittest.TestCase):
     """How an area's answer reads inside the quoted reply (agent-reply.py lead(), answer_block())."""
 

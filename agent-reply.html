@@ -383,6 +383,8 @@ div.table .boxtr > td { padding: 4px 6px 6px; }
 a.lnk { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(27, 77, 245, .4); cursor: pointer; }
 a.lnk:hover { text-decoration-color: var(--blue); }
 a.lnk code { color: var(--blue); }
+a.lnk.cl { text-decoration: none; }  /* a link in code keeps the code look: the colour and the pointer at rest, the underline on hover */
+a.lnk.cl:hover { text-decoration: underline; text-decoration-color: var(--blue); text-underline-offset: 2px; }
 .lnote { margin-left: 6px; font-size: 12px; color: #92400e; }  /* a link that could not open: "File not found: <path>" */
 .para.li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
 .para.li > .n { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -784,7 +786,7 @@ function cells(row) {
 // file:/// address; a click opens it through agent-panel.pyw: the browser, or Windows' handler for a file or folder);
 // a Windows path (C:\… or C:/…) in the text or as a whole inline code is a candidate (span.cand), made a link by
 // linkPaths() only when agent-panel.pyw finds it on disk; everything else stays as Claude wrote it
-const WPATH = /^[A-Za-z]:[\\/][^<>"|?*\n]*$/;  // a whole inline code that is a Windows path
+const WPATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/\s<>"|?*]+[\\/])[^<>"|?*\n]*$/;  // a whole inline code that is a Windows path (drive or \\server\share)
 // A bare address or path starts after anything but a letter, a digit or a slash (a space, "(", a quotation mark, or
 // the <b>, <i>, <s> of bold, italics and strikethrough around it) and ends before trailing sentence punctuation, an
 // emphasis marker left unpaired, a closing quotation mark or bracket, then a space, a tag or the end. Every link
@@ -793,7 +795,18 @@ const WPATH = /^[A-Za-z]:[\\/][^<>"|?*\n]*$/;  // a whole inline code that is a 
 const BARE_PRE = String.raw`(^|[^A-Za-z0-9/\\\u0000])`,
   BARE_END = String.raw`(?=[.,;:!?)\]'*~_”’»]*(?:$|[\s<\u0000]|&quot;|&[lg]t;))`,
   BARE_URL = new RegExp(BARE_PRE + String.raw`((?:https?|file):\/\/(?:(?!&quot;|&[lg]t;)[^\s<\u0000])*?)` + BARE_END, "g"),
-  BARE_PATH = new RegExp(BARE_PRE + String.raw`([A-Za-z]:[\\/](?:(?!&quot;|&[lg]t;)[^\s<|?*\u0000])*?)` + BARE_END, "g");
+  BARE_PATH = new RegExp(BARE_PRE + String.raw`((?:[A-Za-z]:[\\/]|\\\\[^\\/\s<>"|?*\u0000]+[\\/])(?:(?!&quot;|&[lg]t;)[^\s<|?*\u0000])*?)` + BARE_END, "g");
+// Inline code and code blocks keep their look; a bare web address in them is a link at once, a file:// address and a
+// Windows path a candidate (span.cand: a link only when agent-panel.pyw finds it on disk). `a.lnk.cl` is such a link:
+// no underline at rest, the link colour and the underline on hover (CSS).
+function codeLinks(text) {
+  const held = [], hold = h => "\u0000" + (held.push(h) - 1) + "\u0000";
+  return esc(String(text).replace(/\u0000/g, ""))
+    .replace(BARE_URL, (m, pre, u) => pre + hold(/^file:/i.test(u) ? `<span class="cand" data-path="${u}">${u}</span>`
+      : `<a class="lnk cl" data-url="${u}" data-tip="${u}">${u}</a>`))
+    .replace(BARE_PATH, (m, pre, p) => pre + hold(`<span class="cand" data-path="${p}">${p}</span>`))
+    .replace(/\u0000(\d+)\u0000/g, (m, i) => held[i]);
+}
 function inline(t) {
   const parts = String(t).split(/(`+)([\s\S]*?)\1/);
   let html = "";
@@ -811,7 +824,7 @@ function inline(t) {
     } else if (k % 3 === 2) {
       const c = parts[k].trim();
       html += WPATH.test(c) ? `<span class="cand" data-path="${esc(c)}"><code>${esc(parts[k])}</code></span>`
-        : "<code>" + esc(parts[k]) + "</code>";
+        : "<code>" + codeLinks(parts[k]) + "</code>";
     }
   }
   return html;
@@ -822,7 +835,7 @@ function blockHtml(b, key) {
   if (b.kind === "code") {
     const first = b.lines.find(l => l.trim()) || "";
     const n = b.lines.length;
-    return `<div class="para code open" ${k}><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><button type="button" class="ccopy" tabindex="-1" aria-label="Copy this code" data-tip="${CCOPY_TIP}">Copy</button><pre>${esc(b.lines.join("\n"))}</pre></div>`;
+    return `<div class="para code open" ${k}><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><button type="button" class="ccopy" tabindex="-1" aria-label="Copy this code" data-tip="${CCOPY_TIP}">Copy</button><pre>${codeLinks(b.lines.join("\n"))}</pre></div>`;
   }
   if (b.kind === "hr") return '<div class="hr"></div>';
   if (b.kind === "h") return `<div class="para h${b.level <= 2 ? " h" + b.level : ""}" ${k}>${inline(b.text)}</div>`;
@@ -833,7 +846,7 @@ function blockHtml(b, key) {
     return `<div class="para table" ${k}><table><thead><tr>${row(b.head, "th")}</thead><tbody>${b.rows.map((r, j) =>
       `<tr class="para row" data-key="${esc(key)}.${j + 1}" data-tip="${paraTip()}">` + row(r, "td")).join("")}</tbody></table></div>`;
   }
-  if (b.kind === "pre") return `<div class="para pre" ${k}>${esc(b.src)}</div>`;
+  if (b.kind === "pre") return `<div class="para pre" ${k}>${codeLinks(b.src)}</div>`;
   if (b.kind === "quote") return `<div class="para quote" ${k}>${inline(b.text).replace(/\n/g, "<br>")}</div>`;
   if (b.kind === "li") return `<div class="para li" ${k} style="margin-left:${Math.min(b.indent, 8) * 6}px"><span class="n">${esc(b.marker)}</span><span>${inline(b.text)}</span></div>`;
   return `<div class="para" ${k}>${inline(b.src).replace(/\n/g, "<br>")}</div>`;
@@ -1472,7 +1485,7 @@ function linkPaths() {
       if (!k || k.ok === undefined) continue;
       if (!k.ok) { s.replaceWith(...s.childNodes); continue; }
       const a = document.createElement("a");
-      a.className = "lnk";
+      a.className = s.closest("code, pre") || s.querySelector("code") ? "lnk cl" : "lnk";
       a.dataset.url = a.dataset.tip = s.dataset.path;
       a.append(...s.childNodes);
       s.replaceWith(a);
