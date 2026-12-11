@@ -353,6 +353,15 @@ div.table table { border-collapse: collapse; font: 400 13px/20px "Segoe UI", sys
 div.table th, div.table td { border: 1px solid var(--line); padding: 5px 12px; text-align: left; vertical-align: top; }
 div.table th { background: var(--surface2); font-weight: 600; }
 div.table.rowsonly { position: relative; border-radius: 6px; overflow-wrap: anywhere; }  /* pinned rows shown alone: no block, so not .para */
+/* a column's boundary is dragged to size it (colSetup()): a thin strip over the line, in every cell but a box's; the
+   table's own right edge has its strip inside it, so it never makes the table scroll */
+div.table th, div.table td { position: relative; }
+.colgrip { position: absolute; z-index: 1; top: -1px; bottom: -1px; right: -5px; width: 9px; cursor: col-resize; touch-action: none; }
+div.table tr > :last-child > .colgrip { right: 0; width: 5px; }
+.colgrip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--blue); opacity: 0; }
+div.table tr > :last-child > .colgrip::after { left: auto; right: 0; }
+.colgrip:hover::after, .colgrip:focus-visible::after, .colgrip.on::after { opacity: 1; }
+body.colsizing, body.colsizing * { cursor: col-resize !important; user-select: none !important; }
 /* each body row is a block of its own (hover tints the row alone, a click opens its box under it); the header row
    answers the table as a whole, so only hovering it tints the whole table */
 #replies .para.table:not(.inarea):not(.copied):has(tbody:hover) { background: none; }
@@ -1405,6 +1414,7 @@ function draw() {
   // the area itself goes: the blocks it touched are not drawn any more
   list.querySelectorAll(".reply").forEach((rep, i) => [...rep.children].filter(el => !el.classList.contains("rtop") && !el.classList.contains("rfoot")).forEach((el, n) => { el.dataset.n = n + (reps[i].area ? reps[i].area.a : 0); }));
   list.querySelectorAll(".reply").forEach((rep, i) => { if (reps[i].area && reps[i].area.rows) rowsOnly(rep, reps[i].area.rows); });
+  colSetup();
   areaClear();
   $("empty").hidden = !!reps.length;
   $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
@@ -2818,6 +2828,8 @@ function clickTarget(e) {
 }
 document.addEventListener("click", e => {
   const tg = clickTarget(e);
+  // a column's boundary is never a click on its row, also when the drag let go beside it
+  if (tg.closest(".colgrip") || e.detail && down && down.t.closest && down.t.closest(".colgrip")) return;
   if (liveOn() && tg.closest(".rpin, .rsend, .apin")) { say(LIVE_SAY, true); return; }  // the turn still runs: no Pin, no Send to Session yet
   const ap = tg.closest(".apin");
   if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.dataset.for); return; }  // its box keeps the keyboard
@@ -3796,7 +3808,7 @@ function dropArea(k) {  // an area that became one with another: its answer, dra
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, #prompt"), code: !!e.target.closest("#replies .code pre"), live: liveOn()};
+  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, .colgrip, #prompt"), code: !!e.target.closest("#replies .code pre"), live: liveOn()};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   if (areaPress(c) !== "area") return;
   const was = work;  // before the press leaves an empty box, which closes it: a drag may be growing that very area
@@ -3839,6 +3851,142 @@ addEventListener("pointercancel", () => { if (adrag) areaClear(); apend = null; 
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && adrag) { e.preventDefault(); areaClear(); }
 }, true);
+
+// ---------- a table's columns, sized by hand (asked 2026-12-11) ----------
+// The line right of a column is dragged: the column widens into the room the table leaves free, then takes from the
+// columns on its right, nearest first, so the table never passes the replies' edge; narrowed, the table shrinks. No
+// column goes under COL_MIN (two characters and the cell's padding). A double click fits the column to its longest
+// cell. On the keyboard the header's strips take the arrows (COL_KEY px) and Enter (fit). The widths are kept per
+// table of a reply for the page's life (colW); a table never sized is laid out by the browser as before.
+const COL_MIN = 40, COL_KEY = 16, COL_TIP = "Drag to resize the column, double-click to fit it";
+const colW = new Map();  // "<message id>#<table's block>" -> [px per column], as the person left them
+let cdrag = null;        // {key, i, x, w (at the press), room, id, moved}
+// w with the line right of column i moved d px; room: the widest the columns may be together (pure, node-tested)
+function colDrag(w, i, d, room) {
+  const out = w.slice();
+  if (d <= 0) { out[i] = Math.max(Math.min(COL_MIN, w[i]), w[i] + d); return out; }
+  let got = Math.min(d, Math.max(0, room - w.reduce((a, b) => a + b, 0)));
+  for (let j = i + 1; j < w.length && got < d; j++) {
+    const take = Math.min(d - got, Math.max(0, w[j] - COL_MIN));
+    out[j] -= take;
+    got += take;
+  }
+  out[i] += got;
+  return out;
+}
+// kept widths in a narrower window: every column gives up the same share of what it has over COL_MIN (pure)
+function colFit(w, room) {
+  const over = w.reduce((a, b) => a + b, 0) - room, spare = w.reduce((a, b) => a + Math.max(0, b - COL_MIN), 0);
+  if (over <= 0 || !spare) return w.slice();
+  const k = Math.min(1, over / spare);
+  return w.map(v => v - Math.max(0, v - COL_MIN) * k);
+}
+function colTables() { return [...$("replies").querySelectorAll("div.table > table")]; }
+function colKey(t) { return t.closest(".reply").dataset.id + "#" + t.parentElement.dataset.n; }
+function colTable(key) { return colTables().find(t => colKey(t) === key); }
+function colRoom(t) { return t.parentElement.clientWidth - 1; }  // 1: the outer halves of the table's own border
+function colNow(t) { return [...t.tHead.rows[0].cells].map(c => c.getBoundingClientRect().width); }
+function colApply(t, w) {
+  let g = t.querySelector(":scope > colgroup");
+  if (!g) { g = document.createElement("colgroup"); g.innerHTML = w.map(() => "<col>").join(""); t.prepend(g); }
+  w.forEach((v, i) => { g.children[i].style.width = v + "px"; });
+  t.style.tableLayout = "fixed";
+  t.style.width = w.reduce((a, b) => a + b, 0) + "px";
+  [...t.tHead.rows[0].cells].forEach((c, i) => c.querySelector(":scope > .colgrip").setAttribute("aria-valuenow", Math.round(w[i])));
+}
+function colRefit() {  // the kept widths, inside the width there is now
+  for (const t of colTables()) {
+    const w = colW.get(colKey(t));
+    if (w && w.length === t.tHead.rows[0].cells.length) colApply(t, colRoom(t) > 0 ? colFit(w, colRoom(t)) : w);
+  }
+}
+function colSetup() {  // on every draw: the strips, then the widths kept
+  for (const t of colTables()) {
+    for (const tr of t.querySelectorAll("tr")) {
+      const head = tr.parentElement.tagName === "THEAD";
+      [...tr.cells].forEach(c => {
+        const g = document.createElement("span");
+        g.className = "colgrip";
+        g.dataset.tip = COL_TIP;
+        if (head) {
+          g.tabIndex = 0;
+          g.setAttribute("role", "separator");
+          g.setAttribute("aria-orientation", "vertical");
+          g.setAttribute("aria-label", `Width of column ${c.textContent.trim() || c.cellIndex + 1}`);
+          g.setAttribute("aria-valuemin", COL_MIN);
+        } else g.setAttribute("aria-hidden", "true");
+        c.append(g);
+      });
+    }
+  }
+  colRefit();
+}
+function colSet(t, w) {
+  colW.set(colKey(t), w);
+  colApply(t, w);
+}
+function colLong(t, i) {  // the width column i needs to show its longest cell on one line
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;width:max-content;white-space:nowrap";
+  t.parentElement.append(probe);
+  let most = COL_MIN;
+  for (const tr of t.querySelectorAll("tr:not(.boxtr)")) {
+    const c = tr.cells[i];
+    if (!c) continue;
+    const cs = getComputedStyle(c);
+    probe.style.font = cs.font;
+    probe.style.fontVariantNumeric = cs.fontVariantNumeric;
+    probe.innerHTML = c.innerHTML;
+    probe.querySelectorAll(".colgrip, .apin").forEach(el => el.remove());
+    most = Math.max(most, Math.ceil(probe.getBoundingClientRect().width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) + 2);
+  }
+  probe.remove();
+  return most;
+}
+function colDone() { quickRefit(); size(); }  // a row's box is as wide as the table; the replies' height moved
+function colAuto(t, i) {
+  const w = colNow(t);
+  colSet(t, colDrag(w, i, colLong(t, i) - w[i], colRoom(t)));
+  colDone();
+}
+function colEnd() {
+  if (!cdrag) return;
+  const moved = cdrag.moved;
+  cdrag = null;
+  document.body.classList.remove("colsizing");
+  $("replies").querySelectorAll(".colgrip.on").forEach(g => g.classList.remove("on"));
+  if (moved) colDone();
+}
+$("body").addEventListener("mousedown", e => {
+  const g = e.target.closest("#replies .colgrip");
+  if (!g || e.button !== 0) return;
+  e.preventDefault();  // no text selected, and a box being typed in keeps the keyboard
+  getSelection().removeAllRanges();
+  const t = g.closest("table"), i = g.parentElement.cellIndex;
+  if (e.detail === 2) { colEnd(); colAuto(t, i); return; }
+  cdrag = {key: colKey(t), i, x: e.clientX, w: colNow(t), room: colRoom(t), moved: false};
+});
+addEventListener("mousemove", e => {
+  if (!cdrag) return;
+  if (!(e.buttons & 1)) { colEnd(); return; }
+  const d = e.clientX - cdrag.x, t = colTable(cdrag.key);  // by key: a redraw meanwhile makes the table anew
+  if (!t || !cdrag.moved && !d) return;
+  if (!cdrag.moved) { cdrag.moved = true; tipHide(); document.body.classList.add("colsizing"); }
+  colSet(t, colDrag(cdrag.w, cdrag.i, d, cdrag.room));
+  for (const tr of t.querySelectorAll("tr:not(.boxtr)")) if (tr.cells[cdrag.i]) tr.cells[cdrag.i].querySelector(":scope > .colgrip").classList.add("on");
+});
+addEventListener("mouseup", colEnd);
+addEventListener("blur", colEnd);
+$("body").addEventListener("keydown", e => {
+  const g = e.target.closest("#replies .colgrip");
+  if (!g || !["ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return;
+  e.preventDefault();
+  const t = g.closest("table"), i = g.parentElement.cellIndex;
+  if (e.key === "Enter") { colAuto(t, i); return; }
+  colSet(t, colDrag(colNow(t), i, e.key === "ArrowLeft" ? -COL_KEY : COL_KEY, colRoom(t)));
+  colDone();
+});
+new ResizeObserver(colRefit).observe($("main"));
 
 // ---------- tooltip: as the panel's (mindmap tooltip.md) ----------
 let tip = null, tipTarget = null, tipJob = null, tipEnd = null, tipDone = null, lx = -1, ly = -1;

@@ -8763,6 +8763,162 @@ class AreaKeptPage(unittest.TestCase):
         self.assertLess(text.index("as a whole: Y"), text.index("> Closing paragraph."))
 
 
+# A table's columns sized by hand (asked 2026-12-11), with a real mouse and pywebview's style: the line right of a
+# column dragged widens it into the free room, then takes from the columns on its right, never past the replies' edge;
+# nothing goes under COL_MIN; a double click fits the column; a press or drag there opens no box, draws no area,
+# selects nothing; the widths come back after another session was shown and follow a narrower window.
+COLS_REPLY = ("Books.\n\n| # | Author | Title | Note |\n|---|---|---|---|\n"
+              "| 1 | Gabriel Garcia Marquez de la Concordia y Santander | One Hundred Years of Solitude, the long annotated edition | "
+              "Read it twice, then once more with the family tree beside it on the table |\n"
+              "| 2 | Sabahattin Ali | Madonna in a Fur Coat | A short one for the weekend, lent to a friend and never returned |\n\nAfter.")
+COLS_SMALL = "| a | b |\n|---|---|\n| Alexander Hamilton | 2 |"
+
+
+@unittest.skipUnless(EDGE and sync_playwright, "Microsoft Edge or playwright is not installed")
+class ColumnsPage(PywebviewMousePage):
+    o = None
+    SHOT = os.environ.get("COLS_SHOT")  # a picture of the sized table, to look at
+
+    @classmethod
+    def drive(cls, pg, url):
+        pg.goto(url)
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        show = """([sid, id, r]) => reply.show({sid, name: "x", replies: [{id, when: "10:00", text: r}], answers: {},
+          selections: [], note: "", pins: []})"""
+        seen = """() => { const t = document.querySelector("#replies table"), d = t.parentElement;
+          return {w: [...t.tHead.rows[0].cells].map(c => Math.round(c.getBoundingClientRect().width)),
+            table: t.getBoundingClientRect().width, room: d.clientWidth, over: d.scrollWidth - d.clientWidth,
+            boxes: document.querySelectorAll("#replies .ansrow").length, area: document.getElementById("area").hidden,
+            tinted: document.querySelectorAll(".inarea, .copied").length, sel: getSelection().toString()}; }"""
+
+        def line(i, row=0):  # the middle of the line right of column i, in the header (row 0) or a body row
+            q = pg.locator("#replies table tr:not(.boxtr)").nth(row).locator("th, td").nth(i).bounding_box()
+            return q["x"] + q["width"], q["y"] + q["height"] / 2
+
+        def drag(i, d, row=0):
+            x, y = line(i, row)
+            pg.mouse.move(x - 1, y)
+            pg.mouse.down()
+            pg.mouse.move(x - 1 + d, y, steps=8)
+            pg.mouse.up()
+            pg.wait_for_timeout(50)
+            return pg.evaluate(seen)
+
+        o = {"errors": errors}
+        pg.evaluate(show, ["s2", "m9", COLS_SMALL])
+        pg.wait_for_timeout(80)
+        o["small"] = pg.evaluate(seen)
+        o["grow"] = drag(0, 90)
+        pg.evaluate(show, ["s1", "m1", COLS_REPLY])
+        pg.wait_for_timeout(80)
+        o["start"] = pg.evaluate(seen)
+        x, y = line(1, 1)
+        pg.mouse.move(x + 2, y)
+        pg.wait_for_timeout(500)
+        o["cursor"] = pg.evaluate("([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor", [x + 2, y])
+        o["tip"] = pg.evaluate("() => [...document.querySelectorAll('.tip')].map(t => t.textContent)")
+        o["wide"] = drag(1, 120, row=1)  # from a body row
+        if cls.SHOT:
+            pg.mouse.move(line(1, 1)[0] - 1, line(1, 1)[1])
+            pg.screenshot(path=cls.SHOT)
+        pg.mouse.click(*line(1, 2))
+        pg.wait_for_timeout(50)
+        o["click"] = pg.evaluate(seen)
+        o["min"] = drag(1, -900)
+        o["max"] = drag(0, 2000)
+        pg.mouse.dblclick(line(0)[0] - 1, line(0)[1])
+        pg.wait_for_timeout(50)
+        o["fit0"] = pg.evaluate(seen)
+        pg.mouse.dblclick(line(1)[0] - 1, line(1)[1])
+        pg.wait_for_timeout(50)
+        o["fit"] = pg.evaluate(seen)
+        o["lines"] = pg.evaluate("""() => { const c = document.querySelector("#replies tbody td:nth-child(2)"), r = document.createRange();
+          r.setStart(c.firstChild, 0); r.setEnd(c.firstChild, c.firstChild.length); return r.getClientRects().length; }""")
+        pg.locator("#replies thead .colgrip").nth(1).focus()
+        pg.keyboard.press("ArrowLeft")
+        o["key"] = pg.evaluate(seen)
+        pg.evaluate(show, ["s2", "m9", COLS_SMALL])
+        pg.wait_for_timeout(80)
+        o["smallBack"] = pg.evaluate(seen)
+        pg.evaluate(show, ["s1", "m1", COLS_REPLY])
+        pg.wait_for_timeout(80)
+        o["back"] = pg.evaluate(seen)
+        pg.set_viewport_size({"width": 480, "height": 600})
+        pg.wait_for_timeout(150)
+        o["narrow"] = pg.evaluate(seen)
+        pg.set_viewport_size({"width": 800, "height": 600})
+        pg.wait_for_timeout(150)
+        o["again"] = pg.evaluate(seen)
+        pg.locator("#replies tbody tr.row td").nth(2).click()
+        pg.wait_for_timeout(50)
+        o["row"] = pg.evaluate(seen)
+        return o
+
+    def quiet(self, k):
+        s = self.o[k]
+        self.assertEqual((s["boxes"], s["area"], s["tinted"], s["sel"]), (0, True, 0, ""), k)
+
+    def fits(self, k):
+        s = self.o[k]
+        self.assertLessEqual(s["table"], s["room"] + .5, (k, s))
+        self.assertLessEqual(s["over"], 0, (k, s))
+
+    def test_no_error(self):
+        self.assertEqual(self.o["errors"], [])
+
+    def test_the_line_shows_the_resize_cursor_and_says_what_it_does(self):
+        self.assertEqual(self.o["cursor"], "col-resize")
+        self.assertEqual(self.o["tip"], ["Drag to resize the column, double-click to fit it"])
+
+    def test_a_narrow_table_grows_into_the_free_room(self):
+        a, b = self.o["small"], self.o["grow"]
+        self.assertAlmostEqual(b["w"][0] - a["w"][0], 90, delta=2)
+        self.assertAlmostEqual(b["w"][1], a["w"][1], delta=1)
+        self.assertAlmostEqual(b["table"] - a["table"], 90, delta=2)
+
+    def test_a_full_table_takes_from_the_neighbour_on_the_right(self):
+        a, b = self.o["start"], self.o["wide"]
+        grew = b["w"][1] - a["w"][1]
+        self.assertGreater(grew, 100)
+        self.assertAlmostEqual(b["table"], max(a["table"], b["table"]), delta=1)
+        self.assertAlmostEqual(b["w"][0], a["w"][0], delta=1)
+        self.assertLess(b["w"][2], a["w"][2])
+        for k in ("start", "wide", "min", "max", "fit0", "fit", "key", "back", "narrow", "again"):
+            self.fits(k)
+
+    def test_no_column_goes_under_the_minimum(self):
+        self.assertAlmostEqual(self.o["min"]["w"][1], 40, delta=1)
+        self.assertEqual([w >= 39 for w in self.o["max"]["w"][1:]], [True] * 3, self.o["max"]["w"])
+
+    def test_a_press_or_drag_on_the_line_is_nothing_else(self):
+        for k in ("grow", "wide", "click", "min", "max", "fit0", "fit"):
+            self.quiet(k)
+
+    def test_a_double_click_fits_the_column_to_its_longest_cell(self):
+        self.assertEqual(self.o["lines"], 1)
+        self.assertLess(self.o["fit0"]["w"][0], self.o["max"]["w"][0])
+
+    def test_the_arrow_keys_resize(self):
+        self.assertAlmostEqual(self.o["fit"]["w"][1] - self.o["key"]["w"][1], 16, delta=1)
+
+    def test_kept_across_sessions_and_fitted_to_a_narrower_window(self):
+        self.assertEqual(self.o["back"]["w"], self.o["key"]["w"])
+        self.assertEqual(self.o["smallBack"]["w"], self.o["grow"]["w"])
+        self.assertLess(self.o["narrow"]["table"], self.o["back"]["table"])
+        self.assertEqual(self.o["again"]["w"], self.o["key"]["w"])
+
+    def test_a_row_click_still_opens_its_box(self):
+        self.assertEqual(self.o["row"]["boxes"], 1)
+
+    # the code block tests it takes its setup from
+    test_a_drag_on_the_code_selects_part_of_it_with_no_box_and_no_area = None
+    test_ctrl_c_copies_the_selected_code_as_plain_text = None
+    test_a_double_click_selects_a_word_and_a_triple_click_a_line = None
+    test_a_click_in_place_opens_the_code_blocks_answer_box = None
+    test_the_head_only_folds = None
+
+
 class TableRowsText(unittest.TestCase):
     """The text a table row's answer is sent as (agent-reply.py)."""
 

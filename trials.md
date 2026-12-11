@@ -1678,3 +1678,7 @@ The maintainer: a card opened downward too quickly as the pointer moved over it,
 - The maintainer: "when I paste an item from the screenshot strip, note the number Claude Code writes, like [Image #412], on that item, so we know which one it is."
 - Measured on the 80 newest transcripts: 1410 `user` lines with `imagePasteIds`, every one with as many ids as image blocks and the same numbers, in order, as the `[Image #N]` in its text. 82 `queued_command` attachments carry `attachment.imagePasteIds`; 31 of them never appear as a `user` line, so the keeper had been missing those pastes (not placed either); it reads both now.
 - `test-paste.py` 21 (1 skipped), `test-strip-home.py` 39, `test-states.py` 6 pass; the strip looked at in headless Edge at 2x with made-up cards.
+
+## 2026-12-11: a table's columns sized by hand
+
+Asked: drag the line between two columns so a wrapping cell (a long author name) fits on one line. A strip in every cell rather than one overlay per line, so an answer box's row inside the table is never covered. `python -I tools/test-reply.py ColumnsPage TableRowsPage RowsPinPage TableRowsText Markdown AreaRules AreaPage AreaAnswerPage AreaPinPage AreaAnywherePage PywebviewMousePage QuickPage WholePage`: 134 pass; the sized table looked at in a headless Edge picture.
