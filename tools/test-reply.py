@@ -2551,6 +2551,7 @@ const T_API = {
   fold() { T.folds++; return Promise.resolve(null); },
   send(sid, list) { (T.sends = T.sends || []).push([sid, list]); return Promise.resolve({t: "Pasted", err: false}); },
   copy(sid, list, own) { (T.copies = T.copies || []).push(own ? [sid, list, own] : [sid, list]); return Promise.resolve(true); },
+  copy_code(text) { (T.codes = T.codes || []).push(text); return Promise.resolve(T.codeOk !== false); },
   copy_area(text) { (T.area = T.area || []).push(text); return Promise.resolve(text); },
   draft(sid, key, passage, text) { (T.drafts = T.drafts || []).push([sid, key, passage, text]); return Promise.resolve(null); },
 };
@@ -3862,7 +3863,7 @@ class PywebviewMousePage(unittest.TestCase):
         pg.wait_for_timeout(50)
         o["click"] = pg.evaluate(seen)
         o["focus"] = pg.evaluate("() => !!document.activeElement.closest('.ansrow[data-for=\"m1#1\"]')")
-        h = pg.locator("#replies .para.code > button").bounding_box()
+        h = pg.locator("#replies .para.code > button:not(.ccopy)").bounding_box()
         pg.mouse.click(h["x"] + 40, h["y"] + h["height"] / 2)
         pg.wait_for_timeout(50)
         o["fold"] = pg.evaluate(seen)
@@ -4232,6 +4233,105 @@ class LongCodeHeadPage(unittest.TestCase):
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class LongCodeHeadPywebviewPage(LongCodeHeadPage):
     PYWEBVIEW = True
+
+
+# Copy in a code block's head (asked 2026-12-11): in the corner, outside the scrolling code, the code's own text only,
+# and a press never opens a box, folds, draws the area or selects.
+CODE_COPY_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+const errs = [];
+addEventListener("error", e => errs.push(e.message));
+(async () => {
+  const solid = "x".repeat(330), code = "if (a < b && c) {\n    run(\"q\");\n}\n\n  tail  ";
+  const R = "Before.\n\n```js\n" + code + "\n```\n\n```\n" + solid + "\n```\n\nAfter.";
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(80);
+  const r = el => el.getBoundingClientRect();
+  const codes = () => [...document.querySelectorAll("#replies .para.code")];
+  const btn = c => c.querySelector(".ccopy");
+  const rows = () => [...document.querySelectorAll("#replies .ansrow")].length;
+  const o = {errs, n: codes().length, labels: codes().map(c => btn(c) && btn(c).textContent)};
+  const geo = c => { const b = r(btn(c)), cr = r(c), h = r(c.querySelector(":scope > button:not(.ccopy)")), pre = r(c.querySelector("pre")), f = r(c.querySelector(".first"));
+    return {right: Math.round(cr.right - b.right), top: Math.round(b.top - cr.top), inHead: b.bottom <= h.bottom + .5 && b.top >= h.top - .5,
+      overCode: b.bottom > pre.top + .5, left: b.left, firstRight: f.right, w: Math.round(b.width), h: Math.round(b.height), cursor: getComputedStyle(btn(c)).cursor}; };
+  o.open = codes().map(geo);
+  const pre = codes()[1].querySelector("pre");
+  const g0 = r(btn(codes()[1]));
+  pre.scrollLeft = 250; await later(30);
+  const g1 = r(btn(codes()[1]));
+  o.scrolled = [pre.scrollLeft > 0, g0.left === g1.left && g0.top === g1.top];
+  const ev = (el, type, x, y) => el.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, {bubbles: true,
+    cancelable: true, composed: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse",
+    isPrimary: true, clientX: x, clientY: y, detail: type.startsWith("pointer") ? 0 : 1}));
+  const press = (el, x1, y1) => { const q = r(el), x = q.left + 8, y = q.top + 8; x1 = x1 ?? x; y1 = y1 ?? y; ev(el, "pointerdown", x, y);
+    const md = ev(el, "mousedown", x, y); for (let k = 1; k <= 5; k++) ev(el, "pointermove", x + (x1 - x) * k / 5, y + (y1 - y) * k / 5);
+    ev(el, "pointerup", x1, y1); ev(el, "mouseup", x, y); ev(el, "click", x, y); return md; };
+  const c0 = codes()[0];
+  o.prevented = !press(btn(c0), r(btn(c0)).left + 30, r(btn(c0)).top + 30);  // a press with a drag: no area, nothing selected
+  await later(300);
+  o.codes = (T.codes || []).slice();
+  o.face = [btn(codes()[0]).textContent, btn(codes()[0]).classList.contains("done"), btn(codes()[1]).textContent];
+  o.after = {rows: rows(), open: codes().map(c => c.classList.contains("open")), area: document.getElementById("area").hidden,
+    sel: String(getSelection()), box: document.activeElement.className, sends: (T.sends || []).length, copies: (T.copies || []).length};
+  // a redraw keeps the word; later it goes
+  reply.show({sid: "s1", name: "x", replies: [{id: "m1", when: "10:00", text: R}], answers: {}, selections: [], note: "", pins: []});
+  await later(30);
+  o.redraw = btn(codes()[0]).textContent;
+  await later(2300);
+  o.gone = btn(codes()[0]).textContent;
+  // folded: still copies the whole code
+  codes()[0].querySelector(":scope > button:not(.ccopy)").click(); await later(250);
+  const f = r(codes()[0].querySelector(".first")), b = r(btn(codes()[0]));
+  o.folded = {open: codes()[0].classList.contains("open"), clear: f.right <= b.left + .5, shown: f.width > 0};
+  press(btn(codes()[0])); await later(300);
+  o.codes2 = T.codes.length;
+  o.stillFolded = !codes()[0].classList.contains("open"); o.rows2 = rows();
+  // refused: the button says so and stays until the next press
+  T.codeOk = false; press(btn(codes()[1])); await later(300);
+  o.failed = [btn(codes()[1]).textContent, btn(codes()[1]).classList.contains("err"), btn(codes()[1]).dataset.tip];
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class CodeCopyPage(unittest.TestCase):
+    o = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.o = page_run(CODE_COPY_TEST, size="820,900", budget=9000)
+
+    def test_no_error(self):
+        self.assertNotIn("error", self.o)
+        self.assertEqual(self.o["errs"], [])
+
+    def test_every_code_block_has_it_at_the_heads_right_end_over_no_code(self):
+        self.assertEqual((self.o["n"], self.o["labels"]), (2, ["Copy", "Copy"]))
+        for g in self.o["open"]:
+            self.assertEqual((g["right"], g["top"], g["inHead"], g["overCode"], g["w"], g["h"], g["cursor"]), (9, 8, True, False, 64, 20, "pointer"), g)
+
+    def test_it_stays_in_the_corner_while_the_code_scrolls_sideways(self):
+        self.assertEqual(self.o["scrolled"], [True, True])
+
+    def test_a_press_copies_exactly_the_code_and_touches_nothing_else(self):
+        self.assertEqual(self.o["codes"], ["if (a < b && c) {\n    run(\"q\");\n}\n\n  tail  "])
+        self.assertTrue(self.o["prevented"])
+        self.assertEqual(self.o["face"], ["Copied", True, "Copy"])
+        a = self.o["after"]
+        self.assertEqual((a["rows"], a["open"], a["area"], a["sel"], a["sends"], a["copies"]), (0, [True, True], True, "", 0, 0))
+        self.assertNotIn("ans", a["box"])
+
+    def test_the_word_survives_a_redraw_and_goes_by_itself(self):
+        self.assertEqual((self.o["redraw"], self.o["gone"]), ("Copied", "Copy"))
+
+    def test_folded_it_is_there_the_first_line_clear_of_it_and_it_copies_the_whole_code(self):
+        self.assertEqual(self.o["folded"], {"open": False, "clear": True, "shown": True})
+        self.assertEqual((self.o["codes2"], self.o["stillFolded"], self.o["rows2"]), (2, True, 0))
+
+    def test_a_refused_copy_says_not_copied_until_the_next_press(self):
+        self.assertEqual(self.o["failed"], ["Not copied", True, "Not copied. Try again."])
 
 
 class AreaAnswerText(unittest.TestCase):

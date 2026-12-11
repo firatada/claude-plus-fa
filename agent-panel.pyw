@@ -6174,6 +6174,13 @@ class ReplyApi:
         except Exception:
             return False
 
+    def copy_code(self, text):
+        # Copy in a code block's head: the code's text as it stands, through the one clipboard writer
+        try:
+            return isinstance(text, str) and bool(text) and bool(self._p.reply_mod.set_clipboard_text(text))
+        except Exception:
+            return False
+
     def clip_seq(self):
         # the clipboard's sequence number now (it changes with every copy by any program)
         try:

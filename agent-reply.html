@@ -412,9 +412,9 @@ body:not(.areaing):not(.sizing) #replies .code pre { -webkit-user-select: text; 
 code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--surface2); border-radius: 4px; padding: 1px 4px; }
 /* a code block: drawn open; a click on its head shuts it to one line, another opens it again */
 .code { margin: 6px 0; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--surface2); }
-.code > button { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0;
+.code > button:not(.ccopy) { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0;
   background: none; color: var(--muted); font: 400 12px "Segoe UI", system-ui, sans-serif; text-align: left; }
-.code > button:hover { color: var(--blue); }
+.code > button:not(.ccopy):hover { color: var(--blue); }
 .para.code { padding: 0; }
 /* hover tints a code block as a paragraph, over its own grey (the area's tint below stays its own) */
 #replies .para.code:not(.inarea):not(.copied):hover { background-color: var(--surface2);
@@ -423,10 +423,21 @@ code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--
   stroke-linejoin: round; flex: none; transition: transform .16s var(--snap); }
 .code.open svg { transform: rotate(90deg); }
 .code .k { font-weight: 600; color: var(--text); }
+/* Copy, at the head row's right end: outside the scrolling <pre>, so it stays while the code scrolls sideways; the head
+   keeps its room (--ccw) so the first line of a shut block and the label never run under it (asked 2026-12-11) */
+.code { position: relative; --ccw: 64px; }
+.code > button:not(.ccopy) { padding-right: calc(20px + var(--ccw)); }
+.ccopy { position: absolute; top: 7px; right: 8px; width: var(--ccw); min-height: 20px; padding: 0; border: 1px solid var(--line);
+  border-radius: var(--r-small); background: var(--panel); color: var(--muted); font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; transition: transform .16s ease-out, background-color .12s; }
+.ccopy:hover { color: var(--blue); border-color: var(--blue); }
+.ccopy:active { transform: scale(.97); }
+.ccopy.done, .ccopy.done:hover { color: var(--green); border-color: var(--green); }
+.ccopy.err, .ccopy.err:hover { color: var(--red-deep); border-color: var(--red-deep); }
 /* the label and the count keep their one line whatever the code holds: .para's overflow-wrap: anywhere would give
    them a one-letter min-content, and a long first line (its full width as .first's basis) squeezed them down to it,
    drawn letter by letter down over the code (2026-12-04); the first line takes only the room left */
-.code > button > span:not(.first) { flex: none; white-space: nowrap; }
+.code > button:not(.ccopy) > span:not(.first) { flex: none; white-space: nowrap; }
 .code .first { flex: 1 1 0; font: 400 12px "Cascadia Mono", Consolas, monospace; color: var(--faint); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .code.open .first { visibility: hidden; }
@@ -564,9 +575,12 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 :is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).li > span:last-child::before,
 :is(tr.of1:not([data-rf]), tr.rf1[data-rf]) > td:last-child::before {
   content: ""; float: right; width: var(--pinr); height: 12px; }
-:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).code > button,
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).code > .ccopy { right: calc(8px + var(--pinr)); }
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).code > button:not(.ccopy),
 :is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).table th:last-child {
   padding-right: calc(12px + var(--pinr)); }
+:is(.agroup > .para:first-child, .agroup > .bgroup:first-child > .para, :not(.agroup) > .bgroup > .para).code > button:not(.ccopy) {
+  padding-right: calc(20px + var(--ccw) + var(--pinr)); }
 :is(tr.of1:not([data-rf]), tr.rf1[data-rf]) > td:last-child { position: relative; }
 #empty { color: var(--muted); padding: 6px 0; }
 /* an older exchange's own prompt (asked 2026-12-06), over its replies: a quiet box, not a reply (no answer box, never
@@ -808,7 +822,7 @@ function blockHtml(b, key) {
   if (b.kind === "code") {
     const first = b.lines.find(l => l.trim()) || "";
     const n = b.lines.length;
-    return `<div class="para code open" ${k}><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><pre>${esc(b.lines.join("\n"))}</pre></div>`;
+    return `<div class="para code open" ${k}><button type="button" data-tip="Hides the code">${CHEV}<span class="k">${esc(b.lang || "code")}</span><span>${n} line${n === 1 ? "" : "s"}</span><span class="first">${esc(first.trim())}</span></button><button type="button" class="ccopy" tabindex="-1" aria-label="Copy this code" data-tip="${CCOPY_TIP}">Copy</button><pre>${esc(b.lines.join("\n"))}</pre></div>`;
   }
   if (b.kind === "hr") return '<div class="hr"></div>';
   if (b.kind === "h") return `<div class="para h${b.level <= 2 ? " h" + b.level : ""}" ${k}>${inline(b.text)}</div>`;
@@ -1422,6 +1436,7 @@ function draw() {
   list.querySelectorAll(".reply").forEach((rep, i) => { if (reps[i].area && reps[i].area.rows) rowsOnly(rep, reps[i].area.rows); });
   colSetup();
   replyCopySync();
+  codeCopySync();
   areaClear();
   $("empty").hidden = !!reps.length;
   $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
@@ -2820,7 +2835,7 @@ document.addEventListener("keydown", e => {
 let down = null;
 document.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY, t: e.target}; }, true);
 // a press on a quick answer leaves the keyboard in its box: an empty box left would close before the click came
-document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rcopy, .rsend, button.cnote")) e.preventDefault(); }, true);
+document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rcopy, .ccopy, .rsend, button.cnote")) e.preventDefault(); }, true);
 // the block a press is on, while it lasts: leaving an empty box by pressing its own block must not close it before the
 // click, which closes it (a close at the press would let the click open it again)
 let pressOn = null;
@@ -2842,6 +2857,8 @@ document.addEventListener("click", e => {
   if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.dataset.for); return; }  // its box keeps the keyboard
   const cb = tg.closest(".rcopy");
   if (cb) { copyReply(cb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
+  const kb = tg.closest(".ccopy");
+  if (kb) { copyCode(kb.closest(".para.code")); return; }  // never the block's box, its fold or the area; the keyboard stays where it was
   const sb = tg.closest(".rsend");
   if (sb) { sendReply(sb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
   const pb = tg.closest(".rpin");
@@ -2874,7 +2891,7 @@ document.addEventListener("click", e => {
   }
   const row = tg.closest(".ansrow") || rowOfBox(tg);  // a row's box: its cell round it too, never the table's click
   if (row) { row.firstChild.focus(); return; }
-  const code = tg.closest(".code > button");  // a code block's head folds it, never opens its box
+  const code = tg.closest(".code > button:not(.ccopy)");  // a code block's head folds it, never opens its box
   if (code) {
     const c = code.parentElement, open = c.classList.toggle("open");
     const n = c.querySelector("pre").textContent.split("\n").length;
@@ -3355,6 +3372,7 @@ function sayClear() {
   if ($("say").classList.contains("err")) say("");
   if ($("areaNote").classList.contains("err")) areaCopied(null);
   if (replyCopy && !replyCopy.ok) { replyCopy = null; replyCopySync(); }
+  if (codeCopy && !codeCopy.ok) { codeCopy = null; codeCopySync(); }
 }
 document.addEventListener("pointerdown", sayClear, true);
 const NO_REPLY = "There is no reply here yet.";
@@ -3391,6 +3409,31 @@ function copyReply(id) {
     replyCopy = {sid, id, ok: !!ok};
     replyCopySync();
     if (ok) replyCopyJob = setTimeout(() => { replyCopy = null; replyCopySync(); }, COPIED_MS);
+  });
+}
+// Copy in a code block's head (asked 2026-12-11): exactly the code's text (no fences, no head, its own breaks and
+// indentation) through the panel's one clipboard writer; the outcome is the button's own word, as Copy This Reply's
+const CCOPY_TIP = "Copies this code alone";
+let codeCopy = null, codeCopyJob = null;  // {sid, key, ok}
+function codeCopySync() {
+  for (const b of $("replies").querySelectorAll(".ccopy")) {
+    const m = codeCopy && S && codeCopy.sid === S.sid && codeCopy.key === b.closest(".para.code").dataset.key ? codeCopy : null;
+    b.textContent = m ? (m.ok ? "Copied" : "Not copied") : "Copy";
+    b.classList.toggle("done", !!m && m.ok);
+    b.classList.toggle("err", !!m && !m.ok);
+    b.dataset.tip = m && !m.ok ? COPY_FAILED : CCOPY_TIP;
+  }
+}
+function copyCode(para) {
+  const sid = S.sid, key = para.dataset.key;
+  tipHide();
+  clearTimeout(codeCopyJob);
+  codeCopy = null;
+  codeCopySync();
+  api().copy_code(para.querySelector("pre").textContent).catch(() => false).then(ok => {
+    codeCopy = {sid, key, ok: !!ok};
+    codeCopySync();
+    if (ok) codeCopyJob = setTimeout(() => { codeCopy = null; codeCopySync(); }, COPIED_MS);
   });
 }
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the

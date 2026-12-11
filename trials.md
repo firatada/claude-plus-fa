@@ -1682,3 +1682,6 @@ The maintainer: a card opened downward too quickly as the pointer moved over it,
 ## 2026-12-11: a table's columns sized by hand
 
 Asked: drag the line between two columns so a wrapping cell (a long author name) fits on one line. A strip in every cell rather than one overlay per line, so an answer box's row inside the table is never covered. `python -I tools/test-reply.py ColumnsPage TableRowsPage RowsPinPage TableRowsText Markdown AreaRules AreaPage AreaAnswerPage AreaPinPage AreaAnywherePage PywebviewMousePage QuickPage WholePage`: 134 pass; the sized table looked at in a headless Edge picture.
+
+## 2026-12-11: Copy in a code block's head
+- Placed on the head row's right end, outside the `<pre>` (a corner over the code would hide its first line; inside the scrolling pre it would scroll away). Seen in headless Edge, test data only: open, scrolled sideways, shut. Tests: `CodeCopyPage`, `LongCodeHeadPage`, `CodeAnswerPage`, the area/pin/mouse pages.

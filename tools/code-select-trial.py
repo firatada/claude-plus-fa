@@ -67,7 +67,7 @@ def act(out):
             q = json.loads(win.evaluate_js(
                 "(() => { const r = document.querySelector('#replies .para.code pre').getBoundingClientRect();"
                 " const p = document.querySelector('#replies .para[data-key=\"m1#0\"]').getBoundingClientRect();"
-                " const h = document.querySelector('#replies .para.code > button').getBoundingClientRect();"
+                " const h = document.querySelector('#replies .para.code > button:not(.ccopy)').getBoundingClientRect();"
                 " return JSON.stringify([r.left, r.top, p.left, p.top, p.height, h.left, h.top, h.height]); })()"))
             return q[0] + 40, q[1] + 9, (q[2] + 30, q[3] + q[4] / 2), (q[5] + 60, q[6] + q[7] / 2)
 
