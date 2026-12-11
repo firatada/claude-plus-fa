@@ -4498,6 +4498,24 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   document.getElementById("copy").click();
   await later(30);
   o.copied = keys(T.copies[0][1]);
+  // Copy This Reply: that reply alone, its answers inside; the button says so; nothing sent, no box or mark touched
+  const own = i => R()[i].querySelector(".rcopy");
+  const before = JSON.stringify([T.sends.length, marks(), count()]), width = own(0).getBoundingClientRect().width;
+  const left = own(0).getBoundingClientRect().right < R()[0].querySelector(".rpin").getBoundingClientRect().left;
+  own(0).click();
+  await later(30);
+  const answered = keys(T.copies[1][1]), face = [own(0).textContent, own(1).textContent, own(0).getBoundingClientRect().width === width];
+  own(1).click();
+  await later(30);
+  o.copyOne = {left, answered, face, bare: keys(T.copies[2][1]), same: JSON.stringify([T.sends.length, marks(), count()]) === before};
+  const good = T_API.copy;
+  T_API.copy = () => Promise.resolve(false);
+  own(0).click();
+  await later(2300);
+  o.copyOne.failed = [own(0).textContent, own(1).textContent];
+  document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+  o.copyOne.cleared = own(0).textContent;
+  T_API.copy = good;
   await type(0, 1, "Yes, build it today.");  // the box is open with the answer: the click focuses it
   o.edited = {marks: marks(), count: count()};
   showView("m1");
@@ -5078,7 +5096,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const hh0 = document.getElementById("head").offsetHeight;
   o.liveBody = document.body.classList.contains("live");
   const box = q => document.querySelector(q).getBoundingClientRect();
-  const w = document.getElementById("working"), a = box("#working"), pin = box("#replies .rtop .rpin"), ring = box("#working .spin");
+  const w = document.getElementById("working"), a = box("#working"), pin = box("#replies .rtop .rcopy"), ring = box("#working .spin");
   o.note = w.hidden ? "" : w.textContent;
   o.ring = document.querySelectorAll(".spin").length;
   o.place = [pin.left - ring.right, (a.top + a.bottom - pin.top - pin.bottom) / 2, ring.left > box("#working .wt").right];
@@ -5729,11 +5747,25 @@ class SendAll(unittest.TestCase):
 
     def test_each_reply_ends_with_its_own_button_pin_stays_on_top(self):
         h = self.o["head"]
-        self.assertEqual(h["buttons"], [["Pin"]] * 3)
+        self.assertEqual(h["buttons"], [["Copy This Reply", "Pin"]] * 3)
         self.assertEqual(h["own"], [["Send to Session"]] * 3)
         self.assertEqual(h["foot"], "Send All to Session")
         self.assertEqual(h["heights"], [20])
         self.assertLessEqual(max(h["mids"]) - min(h["mids"]), 1)
+
+    def test_copy_this_reply_takes_that_reply_alone(self):
+        c = self.o["copyOne"]
+        self.assertEqual({a[0].rpartition("#")[0] for a in c["answered"]}, {"m1"})
+        self.assertEqual(c["answered"], [a for a in self.o["copied"] if a[0].startswith("m1#")])
+        self.assertIn("My answer", self.text(c["answered"]))
+        self.assertNotIn("Which first?", self.text(c["answered"]))
+        self.assertEqual([a[:2] for a in c["bare"]], [["m2#", ""]])
+        self.assertEqual(self.text(c["bare"]), 'Your reply, quoted with "> ":\n\n> Done in the background.')
+        self.assertTrue(c["left"])
+        self.assertEqual(c["face"], ["Copied", "Copy This Reply", True])
+        self.assertTrue(c["same"])  # nothing sent, no mark or count changed
+        self.assertEqual(c["failed"], ["Not copied", "Copy This Reply"])  # stays until the next press
+        self.assertEqual(c["cleared"], "Copy This Reply")
 
     def test_its_button_after_the_last_block_primary_and_small(self):
         for f in self.o["head"]["feet"]:
@@ -5904,7 +5936,7 @@ class OneReply(unittest.TestCase):
 
     def test_one_reply_has_pin_alone_and_no_button_at_its_foot(self):
         one = self.o["one"]
-        self.assertEqual((one["shape"], one["foot"]), ([[["Pin"], [], False]], "Send All to Session"))
+        self.assertEqual((one["shape"], one["foot"]), ([[["Copy This Reply", "Pin"], [], False]], "Send All to Session"))
         self.assertEqual(one["pinRight"], self.o["two"]["pinRight"])
         self.assertLessEqual(abs(one["mids"][0] - one["mids"][1]), 1)
 
@@ -5926,8 +5958,8 @@ class OneReply(unittest.TestCase):
         self.assertEqual(self.o["hist"], {"shown": ["h1"], "sent": [["h1#", ""]]})
 
     def test_a_second_reply_brings_each_its_own_button_at_its_foot(self):
-        self.assertEqual(self.o["two"]["shape"], [[["Pin"], ["Send to Session"], True]] * 2)
-        self.assertEqual(self.o["again"], [[["Pin"], [], False]])
+        self.assertEqual(self.o["two"]["shape"], [[["Copy This Reply", "Pin"], ["Send to Session"], True]] * 2)
+        self.assertEqual(self.o["again"], [[["Copy This Reply", "Pin"], [], False]])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")

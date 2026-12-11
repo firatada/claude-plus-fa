@@ -308,18 +308,22 @@ body.sizing { user-select: none; }
 #replies { display: flow-root; }  /* holds its children's margins, so its height is the content's (natural()) */
 /* one reply; several are parted by a hairline and the time each came */
 .reply + .reply { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
-/* a reply's top line: its time, and Pin at the right (the strip's Pin: blue when on) */
+/* a reply's top line: its time; at the right Copy This Reply and Pin (the strip's Pin: blue when on) */
 /* 8 px under it, so a frame round the first block (drawn 4 px above it) and its Pin tab clear the reply's Pin */
 .rtop { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 8px; }
 .when { color: var(--faint); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
-.rpin { margin-left: auto; }
+.rcopy { margin-left: auto; }
 .rsent { color: var(--green); font: 400 11px/16px "Segoe UI", system-ui, sans-serif; }
 .rsent:empty { display: none; }
-.rpin, .rsend { min-height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-small);
+.rpin, .rcopy, .rsend { min-height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-small);
   background: var(--panel); color: var(--muted); font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
   transition: transform .16s ease-out, background-color .12s; }
-.rpin:hover { color: var(--blue); border-color: var(--blue); }
-.rpin:active, .rsend:active { transform: scale(.97); }
+.rpin:hover, .rcopy:hover { color: var(--blue); border-color: var(--blue); }
+.rpin:active, .rcopy:active, .rsend:active { transform: scale(.97); }
+/* Copy This Reply keeps one width, so "Copied" or "Not copied" in its place moves nothing */
+.rtop .rcopy { width: 104px; padding: 0; white-space: nowrap; }
+.rcopy.done, .rcopy.done:hover { color: var(--green); border-color: var(--green); }
+.rcopy.err, .rcopy.err:hover { color: var(--red-deep); border-color: var(--red-deep); }
 /* a reply's own Send to Session (asked 2026-12-06): after its last block, at the right, the primary button as Send
    All to Session is, in Pin's small size (20 px, 11 px type) */
 .rfoot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
@@ -383,10 +387,10 @@ a.lnk code { color: var(--blue); }
 .para.li { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
 .para.li > .n { color: var(--muted); font-variant-numeric: tabular-nums; }
 /* a live reply (the turn runs): nothing opens, pins or sends; Copy stays. #working says so at the page's top right,
-   on the first reply's top line, just left of its Pin (whose width is fixed for that): out of the flow, so nothing moves
+   on the first reply's top line, just left of its Copy This Reply (its width and Pin's are fixed for that): out of the flow, so nothing moves
    when it comes or goes; its words breathe (not under reduced motion, as everything below) */
 .rtop .rpin { width: 34px; padding: 0; }
-#working { position: absolute; top: 10px; right: 62px; height: 20px; display: flex; align-items: center; gap: 6px;
+#working { position: absolute; top: 10px; right: 174px; height: 20px; display: flex; align-items: center; gap: 6px;
   pointer-events: none; color: var(--green); font: 600 11px/16px "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
 #working[hidden] { display: none; }
 #working .wt { animation: breathe 2s ease-in-out infinite; }
@@ -1408,13 +1412,14 @@ function draw() {
     // a reply's own Send to Session only beside another reply (asked 2026-12-06): one reply alone has Send All to
     // Session as its one send
     const own = reps.length > 1 ? `<div class="rfoot"><span class="rsay" role="status"></span><button type="button" class="rsend">Send to Session</button></div>` : "";
-    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}${own}</div>`;
+    return `<div class="reply${r.area ? " part" : ""}" data-id="${esc(r.id)}"><div class="rtop"><span class="when">${esc(r.when || "")}</span><span class="rsent"></span><button type="button" class="rcopy" data-tip="${RCOPY_TIP}">Copy This Reply</button><button type="button" class="rpin${on ? " on" : ""}" aria-pressed="${on}" aria-label="Pin this reply" data-tip="${tip}">Pin</button></div>${bs.map((b, n) => drawn(r, n) ? blockHtml(b, r.id + "#" + n) : "").join("")}${own}</div>`;
   }).join("");
   // every block (code blocks and rules too) knows its place in its reply, for the area's Copy (areaMarkdown());
   // the area itself goes: the blocks it touched are not drawn any more
   list.querySelectorAll(".reply").forEach((rep, i) => [...rep.children].filter(el => !el.classList.contains("rtop") && !el.classList.contains("rfoot")).forEach((el, n) => { el.dataset.n = n + (reps[i].area ? reps[i].area.a : 0); }));
   list.querySelectorAll(".reply").forEach((rep, i) => { if (reps[i].area && reps[i].area.rows) rowsOnly(rep, reps[i].area.rows); });
   colSetup();
+  replyCopySync();
   areaClear();
   $("empty").hidden = !!reps.length;
   $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
@@ -2813,7 +2818,7 @@ document.addEventListener("keydown", e => {
 let down = null;
 document.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY, t: e.target}; }, true);
 // a press on a quick answer leaves the keyboard in its box: an empty box left would close before the click came
-document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rsend, button.cnote")) e.preventDefault(); }, true);
+document.addEventListener("mousedown", e => { if (e.target.closest(".quick, .ic, .apin, .rcopy, .rsend, button.cnote")) e.preventDefault(); }, true);
 // the block a press is on, while it lasts: leaving an empty box by pressing its own block must not close it before the
 // click, which closes it (a close at the press would let the click open it again)
 let pressOn = null;
@@ -2833,6 +2838,8 @@ document.addEventListener("click", e => {
   if (liveOn() && tg.closest(".rpin, .rsend, .apin")) { say(LIVE_SAY, true); return; }  // the turn still runs: no Pin, no Send to Session yet
   const ap = tg.closest(".apin");
   if (ap) { pinDo(ap.classList.contains("on") ? "unpin" : "pin", ap.dataset.for); return; }  // its box keeps the keyboard
+  const cb = tg.closest(".rcopy");
+  if (cb) { copyReply(cb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
   const sb = tg.closest(".rsend");
   if (sb) { sendReply(sb.closest(".reply").dataset.id); return; }  // its box keeps the keyboard
   const pb = tg.closest(".rpin");
@@ -3345,6 +3352,7 @@ function say(t, err) {
 function sayClear() {
   if ($("say").classList.contains("err")) say("");
   if ($("areaNote").classList.contains("err")) areaCopied(null);
+  if (replyCopy && !replyCopy.ok) { replyCopy = null; replyCopySync(); }
 }
 document.addEventListener("pointerdown", sayClear, true);
 const NO_REPLY = "There is no reply here yet.";
@@ -3355,6 +3363,34 @@ $("copy").addEventListener("click", () => {
   say("");  // an earlier "Copied" never stands for this press
   api().copy(S.sid, list).catch(() => false).then(ok => { if (ok) boxNote(null); say(ok ? "Copied" : COPY_FAILED, !ok); });
 });
+// Copy This Reply, on each reply's top line: what Copy would write were that reply the only one shown (its answers
+// inside it; with none, the reply as it is). The outcome stands on the button itself: "Copied" for COPIED_MS, "Not
+// copied" until the next press; kept across redraws (replyCopy).
+const RCOPY_TIP = "Copies this reply alone, with any answers you typed into it";
+const COPIED_MS = 2000;
+let replyCopy = null, replyCopyJob = null;  // {sid, id, ok}
+function replyCopySync() {
+  for (const b of $("replies").querySelectorAll(".rcopy")) {
+    const m = replyCopy && S && replyCopy.sid === S.sid && replyCopy.id === b.closest(".reply").dataset.id ? replyCopy : null;
+    b.textContent = m ? (m.ok ? "Copied" : "Not copied") : "Copy This Reply";
+    b.classList.toggle("done", !!m && m.ok);
+    b.classList.toggle("err", !!m && !m.ok);
+    b.dataset.tip = m && !m.ok ? COPY_FAILED : RCOPY_TIP;
+  }
+}
+function copyReply(id) {
+  const sid = S.sid;
+  tipHide();
+  clearTimeout(replyCopyJob);
+  replyCopy = null;  // an earlier "Copied" never stands for this press
+  replyCopySync();
+  api().copy(sid, oneReply(ordered(), id)).catch(() => false).then(ok => {
+    if (ok) boxNote(null);
+    replyCopy = {sid, id, ok: !!ok};
+    replyCopySync();
+    if (ok) replyCopyJob = setTimeout(() => { replyCopy = null; replyCopySync(); }, COPIED_MS);
+  });
+}
 // Send to Session keeps every answer in its box and draft (asked 2026-11-25: a pasted block deleted by mistake in the
 // terminal took the answers with it); each press pastes the whole text again after what the prompt holds, in one paste
 // (agent-panel.pyw paste_reply()). One paste at a time (asked 2026-12-06): while one runs the button pressed turns a
