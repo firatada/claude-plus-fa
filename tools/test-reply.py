@@ -2550,7 +2550,7 @@ const T_API = {
   tab(sid) { T.tabs.push(sid); return Promise.resolve(null); },
   fold() { T.folds++; return Promise.resolve(null); },
   send(sid, list) { (T.sends = T.sends || []).push([sid, list]); return Promise.resolve({t: "Pasted", err: false}); },
-  copy(sid, list) { (T.copies = T.copies || []).push([sid, list]); return Promise.resolve(true); },
+  copy(sid, list, own) { (T.copies = T.copies || []).push(own ? [sid, list, own] : [sid, list]); return Promise.resolve(true); },
   copy_area(text) { (T.area = T.area || []).push(text); return Promise.resolve(text); },
   draft(sid, key, passage, text) { (T.drafts = T.drafts || []).push([sid, key, passage, text]); return Promise.resolve(null); },
 };
@@ -4507,7 +4507,7 @@ const later = ms => new Promise(r => setTimeout(r, ms));
   const answered = keys(T.copies[1][1]), face = [own(0).textContent, own(1).textContent, own(0).getBoundingClientRect().width === width];
   own(1).click();
   await later(30);
-  o.copyOne = {left, answered, face, bare: keys(T.copies[2][1]), same: JSON.stringify([T.sends.length, marks(), count()]) === before};
+  o.copyOne = {left, answered, face, bare: keys(T.copies[2][1]), own: T.copies.map(c => !!c[2]), same: JSON.stringify([T.sends.length, marks(), count()]) === before};
   const good = T_API.copy;
   T_API.copy = () => Promise.resolve(false);
   own(0).click();
@@ -5739,8 +5739,8 @@ class SendAll(unittest.TestCase):
         p.seen("s1", "m3", "Two things left.\n\nWhich first?", None)
         return p
 
-    def text(self, sent):
-        return self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in sent])
+    def text(self, sent, *own):
+        return self.panel().reply_text("s1", [dict(zip(("key", "text", "passage", "line"), a)) for a in sent], *own)
 
     def test_no_error(self):
         self.assertNotIn("error", self.o)
@@ -5757,9 +5757,12 @@ class SendAll(unittest.TestCase):
         c = self.o["copyOne"]
         self.assertEqual({a[0].rpartition("#")[0] for a in c["answered"]}, {"m1"})
         self.assertEqual(c["answered"], [a for a in self.o["copied"] if a[0].startswith("m1#")])
-        self.assertIn("My answer", self.text(c["answered"]))
+        self.assertEqual(c["own"], [False, True, True])  # the bottom bar's Copy is not Copy This Reply
+        self.assertIn("My answer", self.text(c["answered"], True))
+        self.assertEqual(self.text(c["answered"], True), self.text(c["answered"]))  # with answers: quoted, as Copy
         self.assertNotIn("Which first?", self.text(c["answered"]))
         self.assertEqual([a[:2] for a in c["bare"]], [["m2#", ""]])
+        self.assertEqual(self.text(c["bare"], True), "Done in the background.")  # its own markdown, nothing quoted
         self.assertEqual(self.text(c["bare"]), 'Your reply, quoted with "> ":\n\n> Done in the background.')
         self.assertTrue(c["left"])
         self.assertEqual(c["face"], ["Copied", "Copy This Reply", True])

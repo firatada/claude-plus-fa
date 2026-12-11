@@ -3363,8 +3363,8 @@ $("copy").addEventListener("click", () => {
   say("");  // an earlier "Copied" never stands for this press
   api().copy(S.sid, list).catch(() => false).then(ok => { if (ok) boxNote(null); say(ok ? "Copied" : COPY_FAILED, !ok); });
 });
-// Copy This Reply, on each reply's top line: what Copy would write were that reply the only one shown (its answers
-// inside it; with none, the reply as it is). The outcome stands on the button itself: "Copied" for COPIED_MS, "Not
+// Copy This Reply, on each reply's top line: that reply alone. With answers, what Copy would write (the reply quoted,
+// its answers inside); with none, its own markdown, nothing quoted, to be reused elsewhere. The outcome stands on the button itself: "Copied" for COPIED_MS, "Not
 // copied" until the next press; kept across redraws (replyCopy).
 const RCOPY_TIP = "Copies this reply alone, with any answers you typed into it";
 const COPIED_MS = 2000;
@@ -3384,7 +3384,7 @@ function copyReply(id) {
   clearTimeout(replyCopyJob);
   replyCopy = null;  // an earlier "Copied" never stands for this press
   replyCopySync();
-  api().copy(sid, oneReply(ordered(), id)).catch(() => false).then(ok => {
+  api().copy(sid, oneReply(ordered(), id), true).catch(() => false).then(ok => {
     if (ok) boxNote(null);
     replyCopy = {sid, id, ok: !!ok};
     replyCopySync();

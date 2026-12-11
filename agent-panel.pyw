@@ -6166,10 +6166,10 @@ class ReplyApi:
         except Exception as e:
             return err("Could not rename it: %s." % e)
 
-    def copy(self, sid, answers):
-        # Copy: the same text Send to Session pastes (Panel.reply_text)
+    def copy(self, sid, answers, own=False):
+        # Copy: the same text Send to Session pastes (Panel.reply_text); own: Copy This Reply
         try:
-            text = self._p.reply_text(str(sid), answers)
+            text = self._p.reply_text(str(sid), answers, True) if own else self._p.reply_text(str(sid), answers)
             return bool(text) and self._p.reply_mod.set_clipboard_text(text)
         except Exception:
             return False
@@ -9994,7 +9994,7 @@ class Panel:
         while len(self.reply_seen) > SEEN_MAX:
             self.reply_seen.pop(next(iter(self.reply_seen)))
 
-    def reply_text(self, sid, answers):
+    def reply_text(self, sid, answers, own=False):
         """What Send to Session pastes and Copy copies: each reply answered, in the order its answers come
         ([{key "<message id>#<block>", passage, text, line}], as the page's sendList() gives them), its text as the
         window was handed it (reply_seen, by message id) with the answers inside it (agent-reply.py format_answered_replies()).
@@ -10005,7 +10005,8 @@ class Panel:
         "<message id>#whole" the whole reply answered (the footer's box: last of all, agent-reply.py span_of()). An
         answer's pictures and files stand where they are in it as their numbers, named with their paths after its
         text (with_files()), the pictures' paths again at the end, each alone on a line, for Claude Code to attach them
-        (image_tail()). Send to Session pastes this text whole, in one paste, as Copy copies it (2026-12-06)."""
+        (image_tail()). Send to Session pastes this text whole, in one paste, as Copy copies it (2026-12-06). own
+        (Copy This Reply): a reply with no answer is its own markdown, no heading and nothing quoted."""
         mod, order, by, num = self.reply_mod, [], {}, self.reply_mod.numbers()
         for a in answers:
             rid, _, block = str(a.get("key") or "").rpartition("#")
@@ -10025,6 +10026,8 @@ class Panel:
         for rid in order:
             text, at = self.reply_seen.get((sid, rid)) or (None, None)
             groups.append((text, mod.when_of(at), by[rid]))
+        if own and len(groups) == 1 and not groups[0][2]:
+            return (groups[0][0] or "").replace("\r\n", "\n").strip("\n")
         return mod.image_tail(mod.format_answered_replies(groups), num)
 
     def reply_send(self, sid, answers):
