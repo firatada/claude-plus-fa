@@ -395,7 +395,9 @@ a.lnk code { color: var(--blue); }
 #working[hidden] { display: none; }
 #working .wt { animation: breathe 2s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .5; } }
-body.live #empty { padding-right: 130px; }
+/* no reply yet, so no top line: it takes one of its own, at the right end, and the placeholder starts under it */
+#empty:not([hidden]) ~ #working { right: 22px; }
+body.live #empty { padding-top: 28px; }
 body.live #replies .rpin, body.live #replies .rsend, body.live #replies .apin, body.live #send, body.live #whole { opacity: .45; cursor: default; }
 body.live #whole { pointer-events: none; }  /* the buttons stay pressable: a press says why (design.md: a blocked action points at what blocks it) */
 body.live .quick { visibility: hidden; }  /* its room stays: nothing moves when the turn ends */

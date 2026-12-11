@@ -5150,6 +5150,35 @@ const later = ms => new Promise(r => setTimeout(r, ms));
 """
 
 
+# The turn runs and has written nothing yet: no reply, so no top line for "Still working…" to sit on. It takes a line of
+# its own at the right end, over the placeholder, never on its words (reported 2026-12-11: drawn across them).
+LIVE_EMPTY_TEST = r"""<pre id="tout"></pre><script>
+(async () => {
+  reply.show({sid: "s1", name: "gameclub", replies: [], live: true, answers: {}, selections: [], pins: [], quick: [],
+    note: "Claude is working on your prompt of 14:54. Its text shows here as it is written.", history: {rows: [], more: false}, older: null});
+  await new Promise(r => setTimeout(r, 80));
+  const box = q => document.querySelector(q).getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents(document.getElementById("empty"));
+  const w = box("#working"), t = words.getBoundingClientRect(), b = box("#body");
+  document.getElementById("tout").textContent = JSON.stringify({shown: !document.getElementById("working").hidden,
+    over: t.top - w.bottom, right: b.right - w.right, inside: w.left >= b.left});
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class LiveEmptyPage(unittest.TestCase):
+    def test_still_working_has_its_own_line_over_the_placeholder_at_every_width(self):
+        for size in ("540,600", "820,700", "1400,700"):
+            o = page_run(LIVE_EMPTY_TEST, size)
+            self.assertNotIn("error", o)
+            self.assertTrue(o["shown"] and o["inside"], (size, o))
+            self.assertGreaterEqual(o["over"], 6, (size, o))
+            self.assertAlmostEqual(o["right"], 22, delta=1, msg=(size, o))
+
+
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class LivePage(unittest.TestCase):
     o = None
