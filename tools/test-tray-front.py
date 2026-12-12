@@ -1,6 +1,7 @@
-# Unit tests for the tray click: while the panel shows, it hides every window of claude-plus (the panel, the strip,
-# the Reply window, the preview; never a terminal), and the next one shows the same ones again with the last session
-# terminal (Panel.tray_click(), toggle(), hide_all(), show_all(), kept_view()); the menu's Show or Hide and
+# Unit tests for the tray click: while the panel shows in front (nothing covers it: band_in_front(), covered() on a fake
+# z-order), it hides every window of claude-plus (the panel, the strip, the Reply window, the preview; never a
+# terminal); hidden or covered, one click brings the same ones to the front with the last session terminal
+# (Panel.tray_click(), toggle(), hide_all(), show_all(), kept_view()); the menu's Show or Hide and
 # Ctrl+Alt+C do the same; which terminal is remembered (note_terminal(), at once as a window comes forward:
 # follow_front()), which one is picked (last_terminal()), that a click the user moved on from (a card clicked before
 # the poll loop took it) is dropped (tray_stale()), that bring_front() restores a minimised window, and what the icon
@@ -52,12 +53,16 @@ class User32:
     def GetForegroundWindow(self):
         return self.fg
 
+    def IsWindowVisible(self, h):
+        return True
+
     def SetWindowPos(self, h, after, *a):
         self.calls.append(("SetWindowPos", h, after))
 
 
 ns = take({"RECENT_TERMINALS", "note_terminal", "last_terminal", "bring_front", "tray_stale", "kept_view",
-           "CLOSED_BY_PRESS"}, {}, ("tray_click", "toggle", "hide_all", "show_all", "show", "follow_front"))
+           "CLOSED_BY_PRESS"}, {}, ("tray_click", "toggle", "band_in_front", "back_terminal", "hide_all", "show_all", "show",
+                                     "follow_front", "covered", "band"))
 note_terminal, last_terminal, RECENT_TERMINALS = ns["note_terminal"], ns["last_terminal"], ns["RECENT_TERMINALS"]
 tray_stale, kept_view = ns["tray_stale"], ns["kept_view"]
 
@@ -131,12 +136,19 @@ class Panel:
     """A stand-in for the panel: what tray_click(), toggle(), hide_all(), show_all() and show() read and call, the
     real ones bound to it. update_strip() closes the preview when the panel hides, as the real one does."""
 
-    def __init__(self, terminals, wins, visible=False, used=0.0, view_at=None, view_closed=None, shots=()):
+    def __init__(self, terminals, wins, visible=False, used=0.0, view_at=None, view_closed=None, shots=(), over=()):
         self.terminals, self.wins, self.visible, self.used, self.log = terminals, wins, visible, used, []
         self.hwnd, self.view_at, self.view_closed, self.hid_view = PANEL, view_at, view_closed, None
         self.strip_items = [{"at": a} for a in shots]
-        for m in ("tray_click", "toggle", "hide_all", "show_all", "show"):
+        self.over = set(over)  # the windows standing over the panel (covered(): the z-order tests below)
+        for m in ("tray_click", "toggle", "band_in_front", "back_terminal", "hide_all", "show_all", "show"):
             setattr(self, m, types.MethodType(ns[m], self))
+
+    def band(self):
+        return {PANEL}
+
+    def covered(self, hwnd=None, but=None):
+        return bool(self.over - {but})
 
     def place(self):
         self.log.append("place")
@@ -182,10 +194,30 @@ class TrayClick(unittest.TestCase):
         self.assertFalse(p.visible)
         self.assertEqual(u.calls, [("ShowWindow", PANEL, 0)])  # SW_HIDE on the panel, nothing else: no terminal
 
-    def test_covered_panel_hides_too(self):
-        p, u = Panel([TERM], {1: TERM}, visible=True), User32(windows={TERM}, fg=CHROME)
-        self.assertEqual(self.click(p, u, before=CHROME), HIDE)
-        self.assertFalse(p.visible)
+    def test_reported_case_covered_panel_comes_to_the_front_in_one_click(self):
+        """2026-12-12: after going to the browser, which covers the panel, one click did nothing visible (it hid the
+        covered panel) and only the second brought it up. Covered, it comes to the front with the last terminal."""
+        p, u = Panel([TERM], {1: TERM}, visible=True, over={CHROME}), User32(windows={TERM}, fg=TASKBAR)
+        self.assertEqual(self.click(p, u, before=CHROME), SHOW + [("bring_front", TERM), ("lift", TERM)])
+        self.assertTrue(p.visible)
+        self.assertNotIn(("ShowWindow", PANEL, 0), u.calls)  # never hidden on the way
+        p.over, p.log = set(), []  # now in front: the next click hides
+        self.assertEqual(self.click(p, u, at=105.0), HIDE)
+
+    def test_panel_only_under_the_last_terminal_hides(self):
+        """The order show_all() makes (the last terminal, then the panel right under it, partly covered by it) is in
+        front: the next click hides, it does not bring the same order again."""
+        p, u = Panel([TERM], {1: TERM}, visible=True, over={TERM}), User32(windows={TERM}, fg=TASKBAR)
+        self.assertEqual(self.click(p, u), HIDE)
+
+    def test_panel_under_an_older_session_terminal_comes_to_the_front(self):
+        p, u = Panel([TERM2, TERM], {1: TERM, 2: TERM2}, visible=True, over={TERM}), User32(windows={TERM, TERM2})
+        self.assertEqual(self.click(p, u), SHOW + [("bring_front", TERM2), ("lift", TERM2)])
+
+    def test_covered_panel_gets_back_the_preview_the_tray_press_closed(self):
+        p = Panel([], {}, visible=True, over={CHROME}, view_closed=(7.0, 99.9), shots=(7.0,))
+        self.click(p, User32(fg=TASKBAR))
+        self.assertIn(("view", 7.0), p.log)
 
     def test_hidden_panel_shows_then_the_last_terminal(self):
         p, u = Panel([TERM2, TERM], {1: TERM, 2: TERM2}), User32(windows={TERM, TERM2})
@@ -263,13 +295,28 @@ class SameEverywhere(unittest.TestCase):
     def setUp(self):
         ns["user32"] = self.u = User32(windows={TERM}, fg=CHROME)
 
-    def test_ctrl_alt_c_hides_a_covered_panel_and_shows_it_with_the_terminal(self):
+    def test_ctrl_alt_c_hides_a_panel_in_front_and_shows_it_with_the_terminal(self):
         p = Panel([TERM], {1: TERM}, visible=True)
         ns["bring_front"] = lambda h: p.log.append(("bring_front", h))
         p.toggle()
         self.assertFalse(p.visible)
         p.toggle()
         self.assertEqual(p.log, HIDE + SHOW + [("bring_front", TERM), ("lift", TERM)])
+
+    def test_ctrl_alt_c_and_the_menu_bring_a_covered_panel_to_the_front(self):
+        for at in (None, 100.0):
+            p = Panel([TERM], {1: TERM}, visible=True, over={CHROME})
+            ns["bring_front"] = lambda h: p.log.append(("bring_front", h))
+            p.toggle(at)
+            self.assertTrue(p.visible)
+            self.assertEqual(p.log, SHOW + [("bring_front", TERM), ("lift", TERM)])
+
+    def test_hide_button_always_hides(self):
+        """The panel's own hide button asks for "hide", not "toggle": a click on a partly covered panel hides it."""
+        a = take(set(), {}, ("hide",))
+        q = queue.Queue()
+        a["hide"](types.SimpleNamespace(_p=types.SimpleNamespace(events=q)))
+        self.assertEqual(q.get_nowait(), "hide")
 
     def test_menu_keeps_the_preview_its_right_press_closed(self):
         p = Panel([], {}, visible=True, view_closed=(7.0, 99.9), shots=(7.0,))
@@ -285,6 +332,72 @@ class SameEverywhere(unittest.TestCase):
         self.assertEqual(p.log, SHOW)
         p.show()
         self.assertEqual(p.log, SHOW + ["raise"])  # never hides
+
+
+class ZUser32(User32):
+    """A z-order (top first), which windows are topmost, hidden, minimised."""
+
+    def __init__(self, z, topmost=(), hidden=(), **kw):
+        super().__init__(windows=set(z), **kw)
+        self.z, self.top, self.hidden = list(z), set(topmost), set(hidden)
+
+    def GetWindow(self, h, cmd):
+        i = self.z.index(h) + (1 if cmd == 2 else -1)  # GW_HWNDNEXT / GW_HWNDPREV
+        return self.z[i] if 0 <= i < len(self.z) else 0
+
+    def IsWindowVisible(self, h):
+        return h not in self.hidden
+
+    def GetWindowLongW(self, h, i):
+        return 0x8 if i == -20 and h in self.top else 0
+
+
+STRIP, REPLY, TINY = 41, 42, 50
+RECTS = {PANEL: (1640, 0, 1920, 1040), STRIP: (1100, 0, 1640, 120), REPLY: (1100, 120, 1640, 1000),
+         TASKBAR: (0, 1040, 1920, 1080), TERM: (900, 100, 1700, 700), TERM2: (0, 0, 1920, 1040),
+         CHROME: (0, 0, 1920, 1040), TINY: (1700, 10, 1700, 10)}
+
+
+class InFront(unittest.TestCase):
+    """band_in_front() with the real covered() on a fake z-order: what stands over the panel, the strip and the Reply
+    window decides; the window in front does not."""
+
+    def front(self, z, terminals=(TERM,), **kw):
+        u = ZUser32(z, **kw)
+        ns.update(user32=u, own={PANEL, STRIP, REPLY}.__contains__, cloaked=lambda h: False,
+                  window_rect=RECTS.get, window_box=RECTS.get, region_box=lambda h: None)
+        p = types.SimpleNamespace(hwnd=PANEL, strip_hwnd=STRIP, reply_hwnd=REPLY, terminals=list(terminals),
+                                  wins={1: TERM, 2: TERM2})
+        for m in ("band_in_front", "back_terminal", "covered", "band"):
+            setattr(p, m, types.MethodType(ns[m], p))
+        return p.band_in_front()
+
+    def test_taskbar_in_front_after_the_click_does_not_count(self):
+        """The fix of 2a4b4bf stays: the click makes the taskbar (topmost) the window in front."""
+        self.assertTrue(self.front([TASKBAR, REPLY, STRIP, PANEL, CHROME], topmost={TASKBAR}, fg=TASKBAR))
+
+    def test_browser_over_the_panel(self):
+        self.assertFalse(self.front([TASKBAR, CHROME, REPLY, STRIP, PANEL], topmost={TASKBAR}, fg=TASKBAR))
+
+    def test_browser_over_the_reply_window_only(self):
+        r = dict(RECTS)
+        RECTS[CHROME] = (0, 0, 1200, 1040)  # over the strip's and the Reply window's left part, not the panel
+        try:
+            self.assertFalse(self.front([CHROME, REPLY, STRIP, PANEL], fg=CHROME))
+            self.assertTrue(self.front([CHROME, REPLY, STRIP, PANEL], hidden={STRIP, REPLY}, fg=CHROME))
+        finally:
+            RECTS.clear()
+            RECTS.update(r)
+
+    def test_last_terminal_over_the_panel_is_the_shown_order(self):
+        self.assertTrue(self.front([TASKBAR, TERM, REPLY, STRIP, PANEL, CHROME], topmost={TASKBAR}, fg=TASKBAR))
+
+    def test_another_session_terminal_over_the_panel(self):
+        self.assertFalse(self.front([TERM2, REPLY, STRIP, PANEL, TERM], terminals=(TERM,), fg=TERM2))
+
+    def test_minimised_or_hidden_windows_and_windows_of_no_area_do_not_count(self):
+        self.assertTrue(self.front([CHROME, TINY, REPLY, STRIP, PANEL], iconic={CHROME}))
+        self.assertTrue(self.front([CHROME, REPLY, STRIP, PANEL], hidden={CHROME}))
 
 
 class Stale(unittest.TestCase):
