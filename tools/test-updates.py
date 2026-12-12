@@ -584,7 +584,7 @@ class PanelSide(unittest.TestCase):
         self.assertEqual(self.p.about_view(), ready)
         self.p.update_later()
         self.assertIsNone(self.p.update_view())
-        self.assertEqual(self.p.about_view(), ready)  # Later hides the line above Status, never the About line
+        self.assertEqual(self.p.about_view(), ready)  # Later hides the update line, never the About line
         self.latest("1.0.0")
         self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
         U.save_json(self.ns["UPD_STATE"], {"checked": time.time(), "latest": None})  # no release yet
@@ -634,7 +634,7 @@ class PanelSide(unittest.TestCase):
         seen = self.check({"version": "1.2.0", "notes": "- Newer", "url": ""})
         self.assertEqual(seen, [{"phase": "checking"}])
         self.assertEqual(self.p.about_view(), {"phase": "ready", "version": "1.2.0", "notes": "- Newer"})
-        self.assertEqual(self.p.update_view()["version"], "1.2.0")  # the line above Status offers it too
+        self.assertEqual(self.p.update_view()["version"], "1.2.0")  # the update line offers it too
         self.assertGreaterEqual(U.load_json(self.ns["UPD_STATE"])["checked"], before)
         self.assertTrue(any("checked GitHub: latest release v1.2.0" in l for l in self.logs))
 

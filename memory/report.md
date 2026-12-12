@@ -37,5 +37,7 @@ Owns: the bug button and its form (`agent-report.html`), the report itself (`age
 ## Limits
 - The fix session cannot run anything, so it reproduces a bug by reading code only; the maintainer runs and checks the branch himself.
 - The masking trusts that our pages draw user data only as text nodes, fields, pictures, canvases, frames or background pictures; anything drawn otherwise (CSS `content:`, SVG text) is not reported and stays readable. Not checked page by page; the trial's pictures of the three windows showed nothing readable that should not be.
+- The update line's own words read in a picture (ours, the version a digits-only hole) while a release's notes under *What's New* are covered: they come from GitHub, not our files.
+- A box partly scrolled out of its container is covered whole, also where the container clips it (the form's own picture cards, seen painting over the notices under the form when the panel is captured with the form open; `report_open()` takes its pictures before the form opens).
 - A text of ours with a hole for a name (*Renamed to …*) is covered whole, as are our numbers; the picture then has more grey than needed, never less.
 - The report needs no account, so the server cannot tell one sender from another beyond the IP's rate limit.

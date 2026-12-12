@@ -4,14 +4,14 @@
 # so nothing goes to GitHub. The settings view is opened and the panel captured in each state:
 #   available.png  a newer release: "v<x> available · What's New · Update"
 #   notes.png      What's New pressed in About, the notes under the version line
-#   later.png      Later pressed on the line above Status: that line gone, the About line unchanged
+#   later.png      Later pressed on the update line: that line gone, the About line unchanged
 #   uptodate.png   the latest release is this copy: "Up to date · Check for Updates"
 #   checking.png   Check for Updates pressed, GitHub's stand-in still answering: "Checking for updates…"
 #   checked.png    its answer, a newer release: "v<y> available · What's New · Update"
 #   checkfail.png  Check for Updates with the stand-in refusing (403): "Could not check: … · Try Again"
 #   updating.png   an update under way: the line's own progress words
 #   failed.png     the update failed: "Update to v<x> failed: … · Try Again"
-# OUT/about-update.json: the About line's text and buttons in each state, and whether the line above Status shows.
+# OUT/about-update.json: the About line's text and buttons in each state, and whether the update line shows.
 #   python tools/about-update-shots-trial.py OUT [--dock right|top]
 # Run without -I: pywebview is a user-site package. The profile is deleted at the end; delete OUT after looking.
 import argparse, importlib.util, json, os, shutil, tempfile, time, urllib.error
