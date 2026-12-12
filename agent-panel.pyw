@@ -7597,8 +7597,9 @@ class Panel:
             under = (known or note) and self.visible and self.beneath(hwnd)
             if known:
                 self.minimised(hwnd)  # however it was minimised: hide_off_taskbar() may take it off the taskbar
-                if under:
-                    threading.Thread(target=self.stay_on_screen, args=(hwnd,), daemon=True).start()
+                if under and not self.dragging:
+                    self.hold_over()  # now, before Windows raises the next window: it rises under the band, not over
+                    threading.Thread(target=self.stay_on_screen, args=(hwnd, True), daemon=True).start()
             if note:  # the terminal in front minimised while the panel showed: what became of the band, in panel.log
                 threading.Thread(target=self.note_min, args=(hwnd, known, under), daemon=True).start()
 
@@ -7797,7 +7798,31 @@ class Panel:
             if not self.beneath(hwnd) and not self.hover_holds():
                 self.lift(hwnd)
 
-    def stay_on_screen(self, hwnd):
+    def hold_over(self):
+        """A session window the band rides under is being minimised: Windows will make the next window in the z-order
+        the foreground and raise it, and the panel, a tool window, is never that one. Raised over the band and the band
+        then surfaced again, the band vanished and came back (the maintainer, 2026-12-12; panel.log's minimise line:
+        the band under the terminal, Chrome in front after). So the band is made topmost now, not activated, and the
+        next window rises under it; stay_on_screen() lets it down (let_down()). Measured (tools/minimise-hold-trial.py):
+        TOPMOST alone, with another program's window above the panel (the terminal), makes only the windows it owns
+        topmost and leaves the panel where it is; surface() first puts the band on top of the ordinary windows, from
+        where TOPMOST takes the panel too."""
+        self.surface()
+        user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # HWND_TOPMOST, not activated
+
+    def let_down(self):
+        """End hold_over(): the band back among the ordinary windows (NOTOPMOST: on top of them, so over the window
+        Windows brought forward, surface()'s place), then right under the window in front when that is a terminal or
+        a session's window, which the band never covers. Inserted under a window while still topmost, the windows the
+        panel owns would stay topmost (measured), so NOTOPMOST always comes first."""
+        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        user32.SetWindowPos(self.hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+        fg = user32.GetForegroundWindow()
+        if (fg and not own(fg) and not user32.IsIconic(fg) and not user32.GetWindowLongW(fg, -20) & 0x8
+                and (fg in set(self.wins.values()) or terminal_window(fg))):
+            user32.SetWindowPos(self.hwnd, fg, 0, 0, 0, 0, flags)  # right below it
+
+    def stay_on_screen(self, hwnd, held=False):
         """A session window the panel rode under is being minimised (the caption button, its taskbar button,
         Win+Down) or closed (its X, the last tab): only that window goes. Windows makes the next window the foreground
         and raises it over the panel, which is not topmost, so the panel would vanish with the terminal. Wait for that
@@ -7805,10 +7830,21 @@ class Panel:
         the shadow it owns) over it, not activated, and look again as stay_over() does. Nothing is done when the
         panel itself or another session window comes forward (lift() puts the panel under that one), when any
         terminal does (a terminal in front is never covered by the band, a session's or not), or once the user has
-        moved on to yet another window."""
+        moved on to yet another window.
+        held: on_min() made the band topmost at the minimise (hold_over()), so the next window rose under it; it is let
+        down (let_down()) once that window is in front and on top of the ordinary windows, or after RISE_WAIT."""
         end = time.time() + MIN_FRONT_WAIT
-        while user32.GetForegroundWindow() in (hwnd, None, 0) and time.time() < end:
-            time.sleep(0.01)
+        try:
+            while user32.GetForegroundWindow() in (hwnd, None, 0) and time.time() < end:
+                time.sleep(0.01)
+            fg = user32.GetForegroundWindow()
+            if held and fg and fg != hwnd and not own(fg):
+                end = time.time() + RISE_WAIT  # its raise comes from its own thread, a moment after the foreground
+                while top_window() != fg and user32.GetForegroundWindow() == fg and time.time() < end:
+                    time.sleep(0.01)
+        finally:
+            if held:
+                self.let_down()
         fg = user32.GetForegroundWindow()
         if not fg or fg == hwnd or own(fg) or fg in set(self.wins.values()) or terminal_window(fg):
             return

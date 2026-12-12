@@ -3,6 +3,8 @@
 # while it shows, on_gone() only for the session window in front; stay_on_screen() waits for the window Windows makes
 # the foreground next (none is in front for a moment after a close) and puts the panel over it (surface(), not
 # activated), unless the panel itself, another session window or any terminal came forward or the user moved on.
+# On a minimise on_min() first holds the band topmost (hold_over()), so that window rises under it, never over it, and
+# stay_on_screen() lets it down once that window is on top (let_down()); real windows: tools/minimise-hold-trial.py.
 # Run: python -I tools/test-minimise.py            (fake user32: no window is touched)
 #      python -I tools/test-minimise.py --windows  (also real throwaway windows in processes of their own: a "back"
 #                                                   window, a "terminal" over it and a tool-window "panel"; only
@@ -31,8 +33,9 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath", "note_min")
-ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "MIN_NOTE_WAIT", "TERMINAL_CLASSES", "terminal_window"}, {}, METHODS)
+METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath", "note_min", "hold_over", "let_down")
+ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "MIN_NOTE_WAIT", "RISE_WAIT", "TERMINAL_CLASSES", "terminal_window"}, {},
+          METHODS)
 
 TERM, TERM2, BACK, OTHER, PANEL = 10, 11, 20, 21, 40
 NEW = 12  # a session terminal opened moments ago: Windows Terminal, not yet in wins (the live pass finds it later)
@@ -44,14 +47,25 @@ CLASSES = {TERM: "CASCADIA_HOSTING_WINDOW_CLASS", TERM2: "CASCADIA_HOSTING_WINDO
 class User32:
     """A fake user32: a z-order (top first), the foreground and its changes over time; calls recorded."""
 
-    def __init__(self, z, fg, later=()):
+    def __init__(self, z, fg, later=(), rise=False, iconic=()):
         self.z, self.fg, self.later, self.calls = list(z), fg, list(later), []
+        self.rise, self.iconic, self.topmost = rise, set(iconic), set()
 
     def GetForegroundWindow(self):
         if self.later and self.later[0][0] <= len([c for c in self.calls if c[0] == "fg?"]):
             self.fg = self.later.pop(0)[1]
+            if self.rise and self.fg:  # Windows raises the new foreground over every ordinary window, not a topmost one
+                self.z.remove(self.fg)
+                self.z.insert(len([h for h in self.z if h in self.topmost]), self.fg)
+                self.calls.append(("raised", self.fg, self.z.index(PANEL) < self.z.index(self.fg)))
         self.calls.append(("fg?",))
         return self.fg
+
+    def IsIconic(self, h):
+        return h in self.iconic
+
+    def GetWindowLongW(self, h, i):
+        return 0x8 if h in self.topmost else 0
 
     def GetWindow(self, h, cmd):
         i = self.z.index(h) + 1
@@ -66,9 +80,23 @@ class User32:
 
     def SetWindowPos(self, h, after, *a):
         self.calls.append(("SetWindowPos", h, after))
-        if after == -1:
+        if after == -1:  # HWND_TOPMOST
             self.z.remove(h)
             self.z.insert(0, h)
+            self.topmost.add(h)
+        elif after == -2:  # HWND_NOTOPMOST: on top of the ordinary windows
+            if h in self.topmost:
+                self.topmost.discard(h)
+                self.z.remove(h)
+                self.z.insert(len([w for w in self.z if w in self.topmost]), h)
+        else:  # right below that window, no longer topmost
+            self.topmost.discard(h)
+            self.z.remove(h)
+            self.z.insert(self.z.index(after) + 1, h)
+
+    def top(self):
+        """top_window(): the first ordinary window, not this process's, not minimised."""
+        return next((h for h in self.z if h != PANEL and h not in self.iconic and h not in self.topmost), None)
 
 
 def panel(u, **kw):
@@ -82,7 +110,7 @@ def panel(u, **kw):
 
 def fake(u):
     import ctypes
-    ns.update(user32=u, own=lambda h: h == PANEL, ctypes=ctypes,
+    ns.update(user32=u, own=lambda h: h == PANEL, ctypes=ctypes, top_window=u.top,
               time=types.SimpleNamespace(time=time.time, sleep=lambda s: None))
 
 
@@ -155,12 +183,81 @@ class StayOnScreen(unittest.TestCase):
         self.assertEqual(u.z[0], PANEL)
 
 
+class HeldOver(unittest.TestCase):
+    """The band made topmost at the minimise (hold_over()) and let down once the next window has risen (let_down()):
+    Windows' raise of the next window never puts it over the band."""
+
+    def run_min(self, z, fg_next, **kw):
+        u = User32(z, fg=TERM, later=[(2, fg_next)], rise=True, iconic={TERM})
+        fake(u)
+        p = panel(u, **kw)
+        p.hold_over()
+        p.stay_on_screen(TERM, True)
+        return u
+
+    def test_next_window_rises_under_the_band_and_the_band_stays_over_it(self):
+        u = self.run_min([TERM, PANEL, BACK, OTHER], BACK)
+        self.assertIn(("raised", BACK, True), u.calls)  # the band above it at the raise
+        self.assertEqual(u.z[:2], [PANEL, BACK])
+        self.assertEqual(u.topmost, set())  # let down: no longer topmost
+        self.assertEqual([c for c in u.calls if c[0] == "SetWindowPos"],
+                         [("SetWindowPos", PANEL, -1), ("SetWindowPos", PANEL, -2), ("SetWindowPos", PANEL, -1),
+                          ("SetWindowPos", PANEL, -2)])
+
+    def test_next_window_a_session_terminal_gets_the_band_right_under_it(self):
+        u = self.run_min([TERM, PANEL, TERM2, BACK], TERM2)
+        self.assertEqual(u.z[:2], [TERM2, PANEL])
+        self.assertEqual(u.topmost, set())
+        # NOTOPMOST first: put under a window while topmost, the windows the panel owns would stay topmost
+        self.assertEqual([c for c in u.calls if c[0] == "SetWindowPos"][-2:],
+                         [("SetWindowPos", PANEL, -2), ("SetWindowPos", PANEL, TERM2)])
+
+    def test_next_window_a_plain_terminal_is_not_covered(self):
+        u = self.run_min([TERM, PANEL, BACK, SHELL], SHELL)
+        self.assertEqual(u.z[:2], [SHELL, PANEL])
+        self.assertEqual(u.topmost, set())
+
+    def test_panel_in_front_next_lets_it_down_over_the_rest(self):
+        u = self.run_min([TERM, PANEL, BACK], PANEL)
+        self.assertEqual(u.z[0], PANEL)
+        self.assertEqual(u.topmost, set())
+
+    def test_nothing_in_front_lets_it_down_in_time(self):
+        u = User32([TERM, PANEL, BACK], fg=None, iconic={TERM})
+        fake(u)
+        p = panel(u)
+        p.hold_over()
+        p.stay_on_screen(TERM, True)
+        self.assertEqual(u.topmost, set())
+        self.assertEqual(u.z[0], PANEL)
+
+    def test_window_that_never_rises_lets_it_down_after_the_wait(self):
+        u = User32([TERM, PANEL, OTHER, BACK], fg=TERM, later=[(2, BACK)], iconic={TERM})  # BACK stays under OTHER
+        fake(u)
+        p = panel(u)
+        p.hold_over()
+        t = time.time()
+        p.stay_on_screen(TERM, True)
+        self.assertGreaterEqual(time.time() - t, ns["RISE_WAIT"] - 0.05)
+        self.assertEqual(u.topmost, set())
+
+    def test_an_error_still_lets_it_down(self):
+        u = User32([TERM, PANEL, BACK], fg=TERM, later=[(2, BACK)], rise=True, iconic={TERM})
+        fake(u)
+        ns["top_window"] = lambda: 1 / 0
+        p = panel(u)
+        p.hold_over()
+        with self.assertRaises(ZeroDivisionError):
+            p.stay_on_screen(TERM, True)
+        self.assertEqual(u.topmost, set())
+
+
 class Hook(unittest.TestCase):
     def setUp(self):
         self.hooks, self.started = {}, []
         u = User32([BACK, TERM, PANEL, OTHER], fg=BACK)
         u.UnhookWinEvent = lambda h: None
-        ns.update(user32=u, own=lambda h: h == PANEL, WINEVENTPROC=lambda f: f,
+        ns.update(user32=u, own=lambda h: h == PANEL, WINEVENTPROC=lambda f: f, top_window=u.top,
                   threading=types.SimpleNamespace(Thread=lambda target, args, daemon: types.SimpleNamespace(
                       start=lambda: self.started.append((target.__name__, args)))),
                   SetWinEventHook=self.hook,
@@ -186,7 +283,23 @@ class Hook(unittest.TestCase):
     def test_session_window_the_panel_rides_under(self):
         self.run_hook()
         self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
-        self.assertEqual(self.started, [("stay_on_screen", (TERM,))])
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True))])
+        # the band is made topmost in the hook itself, before Windows raises the next window
+        # surface() then TOPMOST: TOPMOST alone leaves a panel under another program's window where it is
+        self.assertEqual([c for c in self.u.calls if c[0] == "SetWindowPos"],
+                         [("SetWindowPos", PANEL, -1), ("SetWindowPos", PANEL, -2), ("SetWindowPos", PANEL, -1)])
+
+    def test_no_hold_while_dragged(self):
+        self.run_hook(dragging=True)
+        self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
+        self.assertEqual(self.started, [])
+        self.assertEqual([c for c in self.u.calls if c[0] == "SetWindowPos"], [])
+
+    def test_close_holds_nothing(self):
+        p = self.run_hook()
+        p.front = TERM
+        self.hooks[0x8001](None, 0x8001, TERM, 0, 0, 0, 0)
+        self.assertEqual([c for c in self.u.calls if c[0] == "SetWindowPos"], [])
 
     def test_window_not_a_session_ignored(self):
         self.u.z = [BACK, OTHER, PANEL]
@@ -279,7 +392,7 @@ class Hook(unittest.TestCase):
         p = self.run_hook()
         p.front = TERM
         self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
-        self.assertEqual(self.started, [("stay_on_screen", (TERM,)), ("note_min", (TERM, True, True))])
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True)), ("note_min", (TERM, True, True))])
 
     def test_not_noted_when_not_in_front_hidden_or_not_a_terminal(self):
         for kw, h in (({}, NEW), ({"visible": False}, NEW), ({}, OTHER)):
