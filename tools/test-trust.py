@@ -140,6 +140,23 @@ class Record(Profile):
         T.record("C:/b", self.path)  # a second write does not replace the backup
         self.assertEqual(self.read_bytes(backup).decode("utf-8"), original)
 
+    def test_every_other_byte_stays_as_Claude_Code_wrote_it(self):
+        # as found 2026-12-12: cached flag texts with \uXXXX escapes beside raw characters; JavaScript's number forms
+        text = ('{\n  "cachedFlags": "a \\u2014 b \\u00b7 ·",\n  "cost": 1e-7,\n  "projects": {\n'
+                '    "C:/a": {\n      "note": "\\u2588",\n      "hasTrustDialogAccepted": false\n    },\n'
+                '    "C:/c": {\n      "allowedTools": []\n    }\n  },\n  "after": "\\u2591"\n}')
+        self.write(text)
+        self.assertEqual(T.record("C:/a", self.path), "recorded")
+        flipped = text.replace('"hasTrustDialogAccepted": false', '"hasTrustDialogAccepted": true')
+        self.assertEqual(self.read_bytes().decode("utf-8"), flipped)
+        self.assertEqual(T.record("C:/c", self.path), "recorded")  # an entry without the flag gets it
+        added = flipped.replace('"allowedTools": []', '"allowedTools": [],\n      "hasTrustDialogAccepted": true')
+        self.assertEqual(self.read_bytes().decode("utf-8"), added)
+        self.assertEqual(T.record("C:/b", self.path), "recorded")  # a new folder: its entry after the last one
+        entry = json.dumps(T.NEW_ENTRY, indent=2).replace("\n", "\n    ")
+        self.assertEqual(self.read_bytes().decode("utf-8"),
+                         added.replace('\n  },\n  "after"', ',\n    "C:/b": %s\n  },\n  "after"' % entry))
+
     def test_formatting_Claude_Code_would_not_write_is_refused(self):
         compact = json.dumps({"projects": {"C:/a": {"hasTrustDialogAccepted": False}}})
         self.write(compact)
