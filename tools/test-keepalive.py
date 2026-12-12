@@ -418,6 +418,7 @@ class Run(unittest.TestCase):
                 pass
         self.panel = P()
         self.cmds = []
+        self.real_command_line = p["command_line"]
         p["command_line"] = lambda pid: self.cmds.append(pid) or "claude --resume s1 --dangerously-skip-permissions"
         self.panel.kept, self.panel.keep_busy = p["keepalive_load"](), False
         self.s = session(path=self.path, tokens=118632, now=T0)
@@ -469,6 +470,25 @@ class Run(unittest.TestCase):
         self.assertEqual((rec["stretch"], rec["sent"], rec["missed_pid"]), (T0 + 70 * MIN, 1, 4242))
         self.assertIn("refreshed", rec)
         self.assertTrue(self.p["cache_view"](dict(newer, pid=5151), T0 + 125 * MIN, rec, True, True)["kept"]["ok"])
+
+    def test_a_command_line_that_cannot_be_read(self):
+        # the real command_line(), Windows refusing the process: "", so the keep-alive runs with the Chrome default
+        self.p["command_line"] = self.real_command_line
+        self.p["kernel32"] = type(sys)("kernel32")
+        self.p["kernel32"].OpenProcess = lambda *a: 0
+        self.assertEqual((self.p["command_line"](4242), self.p["command_line"](None)), ("", ""))
+        with open(self.p["CLAUDE_JSON"], "w", encoding="utf-8") as f:
+            json.dump({"claudeInChromeDefaultEnabled": True}, f)
+        self.answer(118630)
+        self.panel.keep_alive(dict(self.s, pid=4242))
+        self.assertIn("--chrome", FakePopen.calls[-1][0])
+        self.assertNotIn("could not run", text(self.p["KEEPALIVE_LOG"]))
+
+    def test_command_line_is_defined_once(self):
+        # a second definition silently replaces the first, and with it what its callers were written for
+        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+            names = [n.name for n in ast.parse(f.read()).body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+        self.assertEqual(names.count("command_line"), 1)
 
     def test_the_fork_gets_chrome_as_the_session_has_it(self):
         self.answer(118630)

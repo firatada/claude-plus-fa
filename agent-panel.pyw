@@ -1716,19 +1716,6 @@ def chrome_default(_memo={}):
     return _memo[key]
 
 
-def command_line(pid):
-    """A process's command line ("" when it cannot be read)."""
-    if not pid:
-        return ""
-    try:
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                            "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine" % int(pid)],
-                           capture_output=True, stdin=subprocess.DEVNULL, timeout=20, creationflags=CREATE_NO_WINDOW)
-        return p.stdout.decode("utf-8", "replace").strip()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-
-
 def chrome_on(cmd):
     """Whether a Claude Code process started with this command line has Claude in Chrome on: --chrome or --no-chrome
     on it, otherwise chrome_default()."""
@@ -3786,18 +3773,20 @@ class _UNICODE_STRING(ctypes.Structure):
 
 def command_line(pid):
     """A process's command line (NtQueryInformationProcess, ProcessCommandLineInformation 60, Windows 8.1 and later),
-    None when it cannot be read."""
+    "" when it cannot be read."""
+    if not pid:
+        return ""
     h = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return None
+        return ""
     try:
         n = wt.ULONG(0)
         ntdll.NtQueryInformationProcess(wt.HANDLE(h), 60, None, 0, ctypes.byref(n))
         if not n.value or n.value > 1 << 20:
-            return None
+            return ""
         buf = ctypes.create_string_buffer(n.value)
         if ntdll.NtQueryInformationProcess(wt.HANDLE(h), 60, buf, n, ctypes.byref(n)) != 0:
-            return None
+            return ""
         us = _UNICODE_STRING.from_buffer(buf)
         return ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer else ""
     finally:
