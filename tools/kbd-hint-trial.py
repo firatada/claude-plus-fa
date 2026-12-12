@@ -22,7 +22,7 @@ STATE = """(() => { const R = e => { if (!e) return null; const q = e.getBoundin
   const next = row && row.nextElementSibling, tip = [...document.querySelectorAll(".tip")].filter(x => x.offsetParent && x.textContent);
   return JSON.stringify({focus: !!row, whole: !!row && row.id === "whole", hint: h && h.offsetParent ? h.textContent : null,
     shown: shown.length, box: R(t && row ? t : null), hintR: R(h && h.offsetParent ? h : null), quick: R(row && row.querySelector(".quick")),
-    next: R(next), vline: row && row.querySelector(".vline") ? row.querySelector(".vline").textContent : null,
+    next: R(next), vline: row && row.querySelector(".vline") ? row.querySelector(".vline").textContent : null, vlineR: R(row && row.querySelector(".vline")),
     tips: tip.map(x => x.textContent), foot: R(document.getElementById("foot")), inner: innerHeight,
     color: h ? getComputedStyle(h).color : null, font: h ? getComputedStyle(h).font : null}); })()"""
 

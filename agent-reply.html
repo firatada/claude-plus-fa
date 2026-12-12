@@ -517,9 +517,11 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .vline.note { color: #92400e; }
 /* "Shift+Enter for a new line" under the box while it has the keyboard (asked 2026-12-12: plain Enter pressed by
    reflex in a long answer left the box). Quiet: 11 px --faint, no motion (a focus is a frequent action). It stands
-   in the .vline's place, so any line the box has (Esc again, dictation, a note) takes the slot instead */
-.kbdhint { display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 3px; color: var(--faint);
-  font: 400 11px/14px "Segoe UI", system-ui, sans-serif; white-space: nowrap; pointer-events: none; user-select: none; }
+   in the .vline's place, so any line the box has (Esc again, dictation, a note) takes the slot instead. Its slot is
+   the .vline's (4 px under the box, a 16 px line), so its words sit where those lines' words sit (2026-12-12: 3 px and
+   a 14 px line left them too close to the box) */
+.kbdhint { display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; color: var(--faint);
+  font: 400 11px/16px "Segoe UI", system-ui, sans-serif; white-space: nowrap; pointer-events: none; user-select: none; }
 .ans:focus ~ .kbdhint { display: block; }
 .ansrow:has(> .vline) > .kbdhint { display: none; }
 /* out of the row's box, so the quick answers under the placeholder (bottom: 7px of the row) stay in the box; its room
@@ -527,7 +529,7 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .ansrow { --rowmb: 6px; }
 .ansrow.area { --rowmb: 4px; }
 .boxtr .ansrow, #whole { --rowmb: 0px; }
-.ansrow:has(> .ans:focus):not(:has(> .vline)), #whole:has(> .ans:focus):not(:has(> .vline)) { margin-bottom: calc(var(--rowmb) + 17px); }
+.ansrow:has(> .ans:focus):not(:has(> .vline)), #whole:has(> .ans:focus):not(:has(> .vline)) { margin-bottom: calc(var(--rowmb) + 20px); }
 /* while Space is held: the words heard but not yet committed, dim at the caret (ghost() draws the box's text over a
    clear box, so the words are never part of the box's text until they are committed) */
 .ans.ghosted { color: transparent; caret-color: var(--blue); }
