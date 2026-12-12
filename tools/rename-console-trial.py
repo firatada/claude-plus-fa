@@ -1,7 +1,7 @@
 """Measures the panel's Rename on a real Claude Code, both ways it is done (agent-panel.pyw § Rename):
 
   open    /rename typed into the session's own console input (console_type(), WriteConsoleInputW), only after its
-          screen (console_rows(), prompt_text()) shows an empty prompt: what the screen reader sees at a fresh start,
+          screen (console_rows(), screen_prompt_text()) shows an empty prompt: what the screen reader sees at a fresh start,
           after a reply and with text typed; whether the name takes (session file, terminal title, prompt rule,
           transcript lines)
   closed  the two lines appended (append_once(title_lines())) while it is closed, then resumed: what it shows, and
@@ -65,7 +65,7 @@ class Host(rt.Host):
                     self.proc.write("\r")
                     time.sleep(3)
                 continue
-            if P["prompt_text"](self.lines()) is not None and "trust the files" not in t.lower():
+            if P["screen_prompt_text"](self.lines()) is not None and "trust the files" not in t.lower():
                 return True
             time.sleep(0.2)
         return False
@@ -75,7 +75,7 @@ def seen(h, tag, path, since):
     pid = rt.claude_pid(h)
     rows = P["console_rows"](pid) if pid else None
     rec = {"tag": tag, "pid": pid, "console_read": rows is not None,
-           "prompt_text": P["prompt_text"](rows) if rows else None,
+           "prompt_text": P["screen_prompt_text"](rows) if rows else None,
            "prompt_rows": [r for r in (rows or []) if r.strip()][-6:],
            "session_file": rt.session_file(pid) if pid else None, "terminal_title": h.title(),
            "new_title_lines": [l for l in rt.lines_of(path)[since:] if '"custom-title"' in l or '"agent-name"' in l]}

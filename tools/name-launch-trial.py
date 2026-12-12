@@ -31,7 +31,7 @@ def panel_functions(names):
 
 
 def panel_rename():
-    """The panel's § Rename block (console_rows(), prompt_text()), as rename-console-trial.py cuts it out."""
+    """The panel's § Rename block (console_rows(), screen_prompt_text()), as rename-console-trial.py cuts it out."""
     src = open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8").read()
     a, b = src.index("# ---------- Rename:"), src.index("\ndef session_procs(")
     ns = {"ctypes": ctypes, "wt": wt, "json": json, "os": os, "re": re, "time": time, "threading": threading,
@@ -98,7 +98,7 @@ def main():
         print("console title:", console_title(pid) if pid else None)
         rows = P["console_rows"](pid) if pid else None
         print("prompt rule:", [x.strip() for x in rows or [] if x.strip().startswith("─") and NAME in x][-1:])
-        print("prompt empty:", (P["prompt_text"](rows) if rows else None))
+        print("prompt empty:", (P["screen_prompt_text"](rows) if rows else None))
         print("transcript written:", any(f.startswith(got["sid"]) for _, _, fs in os.walk(
             os.path.join(os.path.expanduser("~"), ".claude", "projects")) for f in fs))
     finally:
