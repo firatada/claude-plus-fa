@@ -4839,6 +4839,75 @@ class Shade:
             user32.PostMessageW(self.hwnd, 0x0010, 0, 0)  # WM_CLOSE: destroyed on its own thread
 
 
+def next_active(start, skip=None):
+    """The window Windows would have activated below start: the first under it in the z-order that can take the
+    foreground (shown, enabled, not minimised, cloaked, a tool window or WS_EX_NOACTIVATE, not this process's, not
+    skip); None when there is none."""
+    h = user32.GetWindow(start, 2)  # GW_HWNDNEXT
+    while h:
+        ex = user32.GetWindowLongW(h, -20)
+        if (h != skip and not own(h) and user32.IsWindowVisible(h) and user32.IsWindowEnabled(h)
+                and not user32.IsIconic(h) and not cloaked(h) and not ex & (0x80 | 0x08000000)):
+            return h
+        h = user32.GetWindow(h, 2)
+    return None
+
+
+class StandIn:
+    """The window Windows activates when the session terminal in front is minimised or closed. Windows hands the
+    foreground to the next window below that can take it and that window raises itself, over the band (the panel is
+    a tool window, which Windows skips); the minimise event comes only after that, so holding the band then was
+    always late (the maintainer's recording, 2026-12-12: Chrome over the band for 29 ms). This 1 x 1 popup, off every
+    display, owned by the panel (so it sits right above it in the z-order, with no taskbar button and not in
+    Alt+Tab), not a tool window, is that next window: activated, it calls on_active(the window that lost the
+    foreground), which holds the band and only then hands the foreground on to the window Windows would have chosen
+    (Panel.hand_on()). Its own thread creates it and pumps its messages."""
+
+    CLASS, TITLE = "ClaudePlusFAAgentPanelStandIn", "Field Agents Stand-in"
+
+    def __init__(self, owner, on_active):
+        self.owner, self.on_active, self.hwnd = owner, on_active, None
+        up = threading.Event()
+        threading.Thread(target=self.loop, args=(up,), daemon=True).start()
+        up.wait(5)
+
+    def place(self):
+        """Off every display: left of and above the virtual screen, read again when the displays change."""
+        x, y = user32.GetSystemMetrics(76) - 100, user32.GetSystemMetrics(77) - 100  # SM_X/YVIRTUALSCREEN
+        user32.SetWindowPos(self.hwnd, 0, x, y, 1, 1, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
+
+    def proc(self, h, m, w, l):
+        if m == 0x0006 and w & 0xFFFF:  # WM_ACTIVATE, WA_ACTIVE or WA_CLICKACTIVE
+            user32.PostMessageW(h, 0x8000, 0, l)  # WM_APP: acted on once the activation is done
+        elif m == 0x8000:
+            try:
+                self.on_active(l)
+            except Exception as e:
+                append_log(PANEL_LOG, "stand-in", type(e).__name__)
+            return 0
+        elif m == 0x007E:  # WM_DISPLAYCHANGE
+            self.place()
+        return DefWindowProc(h, m, w, l)
+
+    def loop(self, up):
+        try:
+            self.wproc = WNDPROC(self.proc)  # kept alive with the window
+            inst = kernel32.GetModuleHandleW(None)
+            wc = WNDCLASSW(lpfnWndProc=self.wproc, hInstance=inst, lpszClassName=self.CLASS)
+            user32.RegisterClassW(ctypes.byref(wc))
+            self.hwnd = CreateWindowEx(0, self.CLASS, self.TITLE, 0x80000000, 0, 0, 1, 1, self.owner, None, inst,
+                                       None)  # WS_POPUP, owned by the panel
+            if self.hwnd:
+                self.place()
+                user32.ShowWindow(self.hwnd, 4)  # SW_SHOWNOACTIVATE
+        finally:
+            up.set()
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+
 class HomeMark(Shade):
     """The quiet hint while the strip or the reply window is dragged near enough to its first place to snap back:
     that place outlined in --blue over a faint tint, one outline per window. A window of the Shade's kind (layered,
@@ -6913,6 +6982,7 @@ class Panel:
         user32.SetWindowLongW(self.hwnd, -20, (ex | 0x80) & ~0x40000)  # WS_EX_TOOLWINDOW, not WS_EX_APPWINDOW
         self.dock = Edge(self.hwnd, self.opts.get("screen"))
         self.shadow = Shade(self.hwnd)
+        self.stand = StandIn(self.hwnd, self.hand_on).hwnd  # what Windows activates when a terminal in front goes
         self.homemark = HomeMark(self.hwnd)
         SHAPERS[self.hwnd] = lambda x, y, w, h: self.shape_window("panel", self.hwnd, x, y, w, h)
         until = time.time() + SCALE_WAIT
@@ -7558,7 +7628,7 @@ class Panel:
         moves = [None]  # the hook on the front session window's moves, while one is in front
 
         def on_front(hook, event, hwnd, obj, child, thread, ms):
-            if not hwnd:
+            if not hwnd or hwnd == getattr(self, "stand", None):  # the stand-in passes the foreground straight on
                 return
             if own(hwnd):
                 self.used = time.time()  # one of the panel's windows came forward: a tray click made before is stale
@@ -7593,15 +7663,23 @@ class Panel:
             if obj != 0:
                 return
             known = hwnd in set(self.wins.values())
-            note = self.visible and hwnd == getattr(self, "front", None) and terminal_window(hwnd)
-            under = (known or note) and self.visible and self.beneath(hwnd)
+            now = time.time()
+            # Windows activates the next window before it reports the minimise: the foreground event may come first
+            was, when = getattr(self, "before", (None, 0))
+            front = hwnd == getattr(self, "front", None) or (hwnd == was and now - when < MIN_FRONT_WAIT)
+            gave, at = getattr(self, "handed", (None, 0))
+            handed = gave == hwnd and now - at < MIN_FRONT_WAIT  # the stand-in has held the band already (hand_on())
+            note = self.visible and front and terminal_window(hwnd)
+            under = (known or note) and self.visible and (handed or self.beneath(hwnd))
+            held = "standin" if handed else "none"
             if known:
                 self.minimised(hwnd)  # however it was minimised: hide_off_taskbar() may take it off the taskbar
-                if under and not self.dragging:
-                    self.hold_over()  # now, before Windows raises the next window: it rises under the band, not over
+                if under and not handed and not self.dragging:
+                    self.hold_over()  # late: Windows has raised the next window by now; kept for a missing stand-in
                     threading.Thread(target=self.stay_on_screen, args=(hwnd, True), daemon=True).start()
+                    held = "hook"
             if note:  # the terminal in front minimised while the panel showed: what became of the band, in panel.log
-                threading.Thread(target=self.note_min, args=(hwnd, known, under), daemon=True).start()
+                threading.Thread(target=self.note_min, args=(hwnd, known, under, held), daemon=True).start()
 
         def on_gone(hook, event, hwnd, obj, child, thread, ms):
             # the session window in front is closed (its X, the last tab, exit): as for a minimise, the panel stays
@@ -7810,6 +7888,23 @@ class Panel:
         self.surface()
         user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # HWND_TOPMOST, not activated
 
+    def hand_on(self, lost):
+        """The stand-in was activated (StandIn): the window in front went (minimised, closed) and Windows chose the
+        stand-in as the next one. lost: the window that lost the foreground (WM_ACTIVATE's lParam; the last one in
+        front when that is empty). When it is a session window the band rode under, the band is held topmost first
+        (hold_over()), then the foreground goes to the window Windows would have chosen (next_active()), which rises
+        under the band, never over it; stay_on_screen() lets the band down once it is on top. Any other window gone:
+        the foreground is handed on and the band left where it is, as before the stand-in."""
+        if not lost or not user32.IsWindow(lost):
+            lost = getattr(self, "front", None)
+        held = bool(lost) and lost in set(self.wins.values()) and self.visible and not self.dragging
+        if held:
+            self.handed = (lost, time.time())  # on_min(), when its event comes, holds nothing more
+            self.hold_over()
+        user32.SetForegroundWindow(next_active(self.stand, lost) or user32.GetShellWindow())
+        if held:
+            threading.Thread(target=self.stay_on_screen, args=(lost, True), daemon=True).start()
+
     def let_down(self):
         """End hold_over(): the band back among the ordinary windows (NOTOPMOST: on top of them, so over the window
         Windows brought forward, surface()'s place), then right under the window in front when that is a terminal or
@@ -7835,7 +7930,7 @@ class Panel:
         down (let_down()) once that window is in front and on top of the ordinary windows, or after RISE_WAIT."""
         end = time.time() + MIN_FRONT_WAIT
         try:
-            while user32.GetForegroundWindow() in (hwnd, None, 0) and time.time() < end:
+            while user32.GetForegroundWindow() in (hwnd, None, 0, getattr(self, "stand", None)) and time.time() < end:
                 time.sleep(0.01)
             fg = user32.GetForegroundWindow()
             if held and fg and fg != hwnd and not own(fg):
@@ -7855,19 +7950,20 @@ class Panel:
             if not self.over(fg):
                 self.surface()
 
-    def note_min(self, hwnd, known, under):
+    def note_min(self, hwnd, known, under, held="none"):
         """A terminal in front was minimised while the panel showed (on_min()): one line in panel.log MIN_NOTE_WAIT s
         later, once stay_on_screen() has done its part, so a band reported gone with a terminal names its cause next
         time: whether the panel knew the window as a session's at the minimise (known/unknown: a session opened
         moments ago is not in self.wins until the live pass finds it) and rode under it, the class of the window in
-        front now, and the panel shown or hidden, covered or in front. Classes and states only, never a title."""
+        front now, the panel shown or hidden, covered or in front, and what held the band (held: standin, hook, none).
+        Classes and states only, never a title."""
         time.sleep(MIN_NOTE_WAIT)
         fg = user32.GetForegroundWindow()
         shown = bool(user32.IsWindowVisible(self.hwnd))
         append_log(PANEL_LOG, "minimise", "known" if known else "unknown", "under" if under else "not-under",
                    "session-now" if hwnd in set(self.wins.values()) else "no-session-now",
                    "front:" + ("own" if fg and own(fg) else class_of(fg) if fg else "none"),
-                   "panel:" + ("hidden" if not shown else "covered" if self.covered() else "in-front"))
+                   "panel:" + ("hidden" if not shown else "covered" if self.covered() else "in-front"), "held:" + held)
 
     def keep_under(self, fg):
         """Each poll turn, with the window in front: a session's terminal in front is never covered by the band. When

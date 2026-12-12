@@ -5,6 +5,9 @@
 # activated), unless the panel itself, another session window or any terminal came forward or the user moved on.
 # On a minimise on_min() first holds the band topmost (hold_over()), so that window rises under it, never over it, and
 # stay_on_screen() lets it down once that window is on top (let_down()); real windows: tools/minimise-hold-trial.py.
+# Windows activates the next window before the minimise event comes, so the hold in on_min() is late: the stand-in
+# (StandIn, owned by the panel, the window Windows activates next) holds the band first and only then hands the
+# foreground on (hand_on(), next_active()); on_min() then holds nothing more.
 # Run: python -I tools/test-minimise.py            (fake user32: no window is touched)
 #      python -I tools/test-minimise.py --windows  (also real throwaway windows in processes of their own: a "back"
 #                                                   window, a "terminal" over it and a tool-window "panel"; only
@@ -33,11 +36,12 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath", "note_min", "hold_over", "let_down")
-ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "MIN_NOTE_WAIT", "RISE_WAIT", "TERMINAL_CLASSES", "terminal_window"}, {},
-          METHODS)
+METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath", "note_min", "hold_over", "let_down",
+           "hand_on")
+ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "MIN_NOTE_WAIT", "RISE_WAIT", "TERMINAL_CLASSES", "terminal_window",
+           "next_active"}, {}, METHODS)
 
-TERM, TERM2, BACK, OTHER, PANEL = 10, 11, 20, 21, 40
+TERM, TERM2, BACK, OTHER, PANEL, STAND = 10, 11, 20, 21, 40, 41
 NEW = 12  # a session terminal opened moments ago: Windows Terminal, not yet in wins (the live pass finds it later)
 SHELL = 22  # a Windows Terminal window holding no listed session (a plain shell tab)
 CLASSES = {TERM: "CASCADIA_HOSTING_WINDOW_CLASS", TERM2: "CASCADIA_HOSTING_WINDOW_CLASS", NEW: "CASCADIA_HOSTING_WINDOW_CLASS",
@@ -384,7 +388,7 @@ class Hook(unittest.TestCase):
         p = self.run_hook()
         p.front = NEW
         self.hooks[0x16](None, 0x16, NEW, 0, 0, 0, 0)
-        self.assertEqual(self.started, [("note_min", (NEW, False, True))])
+        self.assertEqual(self.started, [("note_min", (NEW, False, True, "none"))])
         self.assertEqual(p.to_hide, {})
 
     def test_session_terminal_in_front_noted_beside_stay_on_screen(self):
@@ -392,7 +396,25 @@ class Hook(unittest.TestCase):
         p = self.run_hook()
         p.front = TERM
         self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
-        self.assertEqual(self.started, [("stay_on_screen", (TERM, True)), ("note_min", (TERM, True, True))])
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True)), ("note_min", (TERM, True, True, "hook"))])
+
+    def test_noted_when_the_foreground_event_came_first(self):
+        # the recording of 2026-12-12: Windows activated the next window before it reported the minimise, so
+        # self.front was that window already and no line was written
+        self.u.z = [TERM, PANEL, BACK]
+        p = self.run_hook()
+        p.front, p.before = BACK, (TERM, time.time())
+        self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True)), ("note_min", (TERM, True, True, "hook"))])
+
+    def test_held_by_the_stand_in_holds_nothing_more(self):
+        self.u.z = [BACK, PANEL, TERM]  # the band over the next window already, the terminal minimised
+        p = self.run_hook()
+        p.front, p.before, p.handed = BACK, (TERM, time.time()), (TERM, time.time())
+        self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
+        self.assertEqual(self.started, [("note_min", (TERM, True, True, "standin"))])
+        self.assertEqual([c for c in self.u.calls if c[0] == "SetWindowPos"], [])
+        self.assertEqual(list(p.to_hide), [TERM])  # still watched to go off the taskbar
 
     def test_not_noted_when_not_in_front_hidden_or_not_a_terminal(self):
         for kw, h in (({}, NEW), ({"visible": False}, NEW), ({}, OTHER)):
@@ -419,15 +441,88 @@ class NoteMin(unittest.TestCase):
 
     def test_covered_by_the_next_window(self):
         self.assertEqual(self.line(BACK, covered=True),
-                         ["minimise unknown under no-session-now front:Chrome_WidgetWin_1 panel:covered"])
+                         ["minimise unknown under no-session-now front:Chrome_WidgetWin_1 panel:covered held:none"])
 
     def test_found_since_and_kept_in_front(self):
         self.assertEqual(self.line(BACK, wins={1: NEW}, known=True),
-                         ["minimise known under session-now front:Chrome_WidgetWin_1 panel:in-front"])
+                         ["minimise known under session-now front:Chrome_WidgetWin_1 panel:in-front held:none"])
 
     def test_hidden_panel_and_own_window_in_front(self):
         self.assertEqual(self.line(PANEL, shown=False, under=False),
-                         ["minimise unknown not-under no-session-now front:own panel:hidden"])
+                         ["minimise unknown not-under no-session-now front:own panel:hidden held:none"])
+
+
+class HandOn(unittest.TestCase):
+    """The stand-in activated: the band held before the next window gets the foreground, never after."""
+
+    def setUp(self):
+        self.started = []
+        u = User32([TERM, STAND, PANEL, OTHER, BACK], fg=STAND, iconic={TERM})
+        u.IsWindow = lambda h: h in u.z
+        u.IsWindowEnabled = lambda h: True
+        u.GetShellWindow = lambda: 99
+        u.SetForegroundWindow = lambda h: u.calls.append(("SetForegroundWindow", h, set(u.topmost)))
+        self.tool, self.u = set(), u
+        get = u.GetWindowLongW
+        u.GetWindowLongW = lambda h, i: (0x80 if h in self.tool else 0) | get(h, i)
+        ns.update(user32=u, own=lambda h: h in (PANEL, STAND), cloaked=lambda h: False,
+                  threading=types.SimpleNamespace(Thread=lambda target, args, daemon: types.SimpleNamespace(
+                      start=lambda: self.started.append((target.__name__, args)))),
+                  time=__import__("time"))
+
+    def p(self, **kw):
+        return panel(self.u, **{"stand": STAND, "front": TERM, **kw})
+
+    def test_session_window_gone_holds_then_hands_on(self):
+        p = self.p()
+        p.hand_on(TERM)
+        calls = [c for c in self.u.calls if c[0] in ("SetWindowPos", "SetForegroundWindow")]
+        self.assertEqual(calls, [("SetWindowPos", PANEL, -1), ("SetWindowPos", PANEL, -2), ("SetWindowPos", PANEL, -1),
+                                 ("SetForegroundWindow", OTHER, {PANEL})])  # topmost before the foreground moves
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True))])
+        self.assertEqual(p.handed[0], TERM)
+
+    def test_skips_what_windows_would_not_activate(self):
+        self.tool.add(OTHER)  # a tool window: Windows passes it over, as it does the panel
+        self.p().hand_on(TERM)
+        self.assertIn(("SetForegroundWindow", BACK, {PANEL}), self.u.calls)
+
+    def test_empty_lparam_takes_the_window_last_in_front(self):
+        self.p().hand_on(0)
+        self.assertEqual(self.started, [("stay_on_screen", (TERM, True))])
+
+    def test_other_window_gone_only_hands_on(self):
+        self.u.z = [BACK, STAND, PANEL, OTHER]
+        self.p(front=BACK).hand_on(BACK)
+        self.assertEqual([c for c in self.u.calls if c[0] in ("SetWindowPos", "SetForegroundWindow")],
+                         [("SetForegroundWindow", OTHER, set())])
+        self.assertEqual(self.started, [])
+
+    def test_hidden_or_dragged_panel_only_hands_on(self):
+        for kw in ({"visible": False}, {"dragging": True}):
+            self.u.calls.clear()
+            self.started.clear()
+            self.p(**kw).hand_on(TERM)
+            self.assertEqual([c[0] for c in self.u.calls if c[0] in ("SetWindowPos", "SetForegroundWindow")],
+                             ["SetForegroundWindow"], kw)
+            self.assertEqual(self.started, [], kw)
+
+    def test_nothing_below_goes_to_the_desktop(self):
+        self.u.z = [TERM, STAND, PANEL]
+        self.p().hand_on(TERM)
+        self.assertIn(("SetForegroundWindow", 99, {PANEL}), self.u.calls)
+
+    def test_stay_on_screen_waits_past_the_stand_in(self):
+        # the stand-in is in front until the next window takes the foreground: let down only once that one has risen
+        u = User32([STAND, PANEL, TERM, BACK], fg=STAND, later=[(2, BACK)], rise=True, iconic={TERM})
+        fake(u)
+        ns["own"] = lambda h: h in (PANEL, STAND)
+        p = panel(u, stand=STAND)
+        p.hold_over()
+        p.stay_on_screen(TERM, True)
+        self.assertEqual([c for c in u.calls if c[0] == "raised"], [("raised", BACK, True)])  # rose under the band
+        self.assertEqual(u.topmost, set())
+        self.assertLess(u.z.index(PANEL), u.z.index(BACK))
 
 
 WIN = r'''
