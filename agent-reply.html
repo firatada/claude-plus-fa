@@ -515,6 +515,19 @@ mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0
 .vline.busy span { animation: busy 2s ease-in-out infinite; }
 @keyframes busy { 50% { opacity: .45; } }
 .vline.note { color: #92400e; }
+/* "Shift+Enter for a new line" under the box while it has the keyboard (asked 2026-12-12: plain Enter pressed by
+   reflex in a long answer left the box). Quiet: 11 px --faint, no motion (a focus is a frequent action). It stands
+   in the .vline's place, so any line the box has (Esc again, dictation, a note) takes the slot instead */
+.kbdhint { display: none; position: absolute; left: 0; right: 0; top: 100%; margin-top: 3px; color: var(--faint);
+  font: 400 11px/14px "Segoe UI", system-ui, sans-serif; white-space: nowrap; pointer-events: none; user-select: none; }
+.ans:focus ~ .kbdhint { display: block; }
+.ansrow:has(> .vline) > .kbdhint { display: none; }
+/* out of the row's box, so the quick answers under the placeholder (bottom: 7px of the row) stay in the box; its room
+   is the row's bottom margin grown by the line (--rowmb: the margin the row has without it) */
+.ansrow { --rowmb: 6px; }
+.ansrow.area { --rowmb: 4px; }
+.boxtr .ansrow, #whole { --rowmb: 0px; }
+.ansrow:has(> .ans:focus):not(:has(> .vline)), #whole:has(> .ans:focus):not(:has(> .vline)) { margin-bottom: calc(var(--rowmb) + 17px); }
 /* while Space is held: the words heard but not yet committed, dim at the caret (ghost() draws the box's text over a
    clear box, so the words are never part of the box's text until they are committed) */
 .ans.ghosted { color: transparent; caret-color: var(--blue); }
@@ -1657,7 +1670,7 @@ let QUICK = [], quickKey = "[]";
 function boxHtml(label, ph = "Type your answer, or hold Space to speak…") {
   // no spell check (asked 2026-11-25: "Burada yazım denetimi yapmasın"): no red wavy lines under Turkish answers
   return `<div class="ans blank" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" autocorrect="off" autocapitalize="off" data-ph="${ph}" aria-placeholder="${ph}" aria-label="${esc(label)}"></div>` +
-    quickHtml();
+    quickHtml() + `<div class="kbdhint">Shift+Enter for a new line</div>`;
 }
 function quickHtml() {
   return `<span class="quick">${QUICK.map(q => `<button type="button" tabindex="-1" data-quick="${esc(q.text)}" data-tip="${esc(q.tip)}">${esc(q.label)}</button>`).join("")}</span>`;
@@ -2053,6 +2066,7 @@ function labelChips() {
 document.addEventListener("focusin", e => {
   const t = e.target;
   if (!t.classList || !t.classList.contains("ans")) return;
+  size();  // its "Shift+Enter for a new line" shows (CSS: .ans:focus ~ .kbdhint)
   setTimeout(() => {
     const s = getSelection();
     if (document.activeElement !== t || (s.rangeCount && t.contains(s.getRangeAt(0).startContainer))) return;
@@ -2779,6 +2793,7 @@ document.addEventListener("focusout", e => {
   if (spaceBox === e.target) spaceStep(e.target, {type: "blur"});
   if (escArm && escArm.t === e.target) { escArm = null; clearTimeout(escTimer); }  // "Esc again" holds only in the box
   if (!busy.has(e.target)) vline(e.target, "");  // "Transcribing…" stays: its text still comes
+  size();  // its "Shift+Enter for a new line" goes
   const row = e.target.parentElement;
   if (row && row.contains(e.relatedTarget)) { release(); return; }  // on to its "Not copied": the box stays
   if (row && document.hasFocus() && !busy.has(e.target) && !(rec && rec.t === e.target) && !boxFilled(row) &&
