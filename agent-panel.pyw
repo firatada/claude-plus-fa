@@ -868,7 +868,7 @@ RESTORE_FILE = os.path.join(STATE_DIR, "restore.json")   # what the user had ope
 RESTORE_MAX = 900      # seconds: a restore.json older than this is not applied (a restart long after a failed update)
 RESTORE_WAIT = 60      # seconds after start a part of it (the reply window's, the preview's) may wait for its window
 UPD_LOOK = 60          # seconds between looks whether a check is due (agent-panel-update.py check_due())
-CLOSED_BY_PRESS = 3    # seconds: the preview a press closed this shortly before Update counts as open (the press was it)
+CLOSED_BY_PRESS = 3    # seconds: the preview a press closed this shortly before Update, a tray click or the tray menu counts as open (the press was it)
 
 
 def load_updates():
@@ -2963,6 +2963,18 @@ def tray_stale(at, used, front_own, before_own):
     comes in. Acted on then, the click would hide the panel under the pointer (the panel in front: the toggle hides
     it) or raise the last terminal over the window the card just brought forward."""
     return used > at or (front_own and not before_own)
+
+
+def kept_view(view_at, closed, at):
+    """The screenshot the preview shows, to be shown again when the panel shows again (hide_all()): the one open now,
+    else the one a press closed (closed: (screenshot, when)) at most CLOSED_BY_PRESS before the tray click or the tray
+    menu opening at `at`, since Outside closes the preview on any press outside it, the tray icon's too. None when
+    no preview was open."""
+    if view_at is not None:
+        return view_at
+    if at and closed and closed[1] >= at - CLOSED_BY_PRESS:
+        return closed[0]
+    return None
 
 
 def last_terminal(recent, alive):
@@ -5390,12 +5402,22 @@ def tray(events, opts, hidden=lambda: False):
                 os.remove(path)
 
         def __call__(self):
-            """A left click on the icon (pystray calls this on WM_LBUTTONUP): the panel and the terminal last in front
-            (tray_click()), with when it was made and the window in front then (see tray_stale()). The menu's own
-            Show or Hide stays the plain toggle."""
+            """A left click on the icon (pystray calls this on WM_LBUTTONUP): every window of claude-plus hidden or
+            shown again (tray_click(), Panel.toggle()), with when it was made and the window in front then (see
+            tray_stale())."""
             events.put("tray:%.3f:%d" % (time.time(), user32.GetForegroundWindow() or 0))
+
+        def _on_notify(self, wparam, lparam):
+            """pystray's handler of the icon's mouse messages: a right click (WM_RBUTTONUP) opens the menu, noted first,
+            so the menu's Show or Hide knows when its press was (kept_view())."""
+            if lparam == 0x0205:
+                self.menu_at = time.time()
+            return super()._on_notify(wparam, lparam)
     menu = pystray.Menu(
-        pystray.MenuItem("Show or Hide  (Ctrl+Alt+C)", lambda: events.put("toggle"), default=True),
+        # the same as the left click, without tray_stale(): the menu made pystray's own window the foreground
+        pystray.MenuItem("Show or Hide  (Ctrl+Alt+C)",
+                         lambda icon: events.put("toggle:%.3f" % (getattr(icon, "menu_at", 0) or time.time())),
+                         default=True),
         pystray.MenuItem("Refresh", lambda: events.put("refresh")),
         # only while the panel has taken any session terminal off the taskbar (hide_off_taskbar())
         pystray.MenuItem("Show All Terminals", lambda: events.put("show-terminals"), visible=lambda _: hidden()),
@@ -6657,6 +6679,7 @@ class Panel:
         self.typed_seen = {}  # session -> when its last typed prompt was written (typed_here())
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
+        self.hid_view = None  # the screenshot the preview showed when the tray hid everything (hide_all(), show_all())
         # a covered panel, strip or Reply window brought up (with the rest of the band) by the pointer resting on it
         # (hover_turn): {"above": the window that covered it, "fg": the foreground then, "at": when, "left": when the
         # pointer left them}, None otherwise; hover_on: the band window the pointer is on; hover_from: when it moved
@@ -6813,6 +6836,8 @@ class Panel:
                     ev = woke.pop() if woke else self.events.get_nowait()
                     if ev == "toggle":
                         self.toggle()
+                    elif ev.startswith("toggle:"):
+                        self.toggle(float(ev[7:]))
                     elif ev.startswith("tray:"):
                         at, before = ev[5:].split(":")
                         self.tray_click(float(at), int(before))
@@ -7220,34 +7245,45 @@ class Panel:
             user32.SetWindowPos(self.hwnd, 0, int(x0 + (x1 - x0) * t), int(y0 + (y1 - y0) * t), w, h, 0x0004 | 0x0010)
             time.sleep(0.02)
 
-    def toggle(self):
-        """Ctrl+Alt+C and the tray: a panel covered by another window comes to the front;
-        a panel already in front hides; a hidden one shows."""
-        if self.visible and user32.GetForegroundWindow() != self.hwnd:
-            self.raise_panel()
-            return
-        self.visible = not self.visible
-        if not self.visible:
-            user32.ShowWindow(self.hwnd, 0)  # SW_HIDE
-            self.shade(None)
-            self.column_off()
+    def toggle(self, at=None):
+        """The tray icon's left click, its menu's Show or Hide (at: when the click or the menu was) and Ctrl+Alt+C,
+        all alike, and the panel's own hide button: while the panel shows, every window of claude-plus showing goes
+        (hide_all()); hidden, the same ones come back where they were, with the session terminal last in front
+        (show_all()). Whether another window covers the panel does not matter: a click on the tray makes the taskbar
+        the window in front, never the panel."""
+        if self.visible:
+            self.hide_all(at)
         else:
-            self.place()
-            user32.ShowWindow(self.hwnd, 5)
-            self.raise_panel()
-        self.update_strip()  # shown beside the panel, hidden with it
+            self.show_all(terminal=True)
 
-    def tray_click(self, at, before):
-        """A left click on the tray icon, made at `at` with the window `before` in front: as Ctrl+Alt+C, then, while
-        the panel shows, the session terminal last in front comes back too (restored if minimised; with several tabs
-        only the window, no key is sent), so the user is back where they were typing. The click gave this process the
-        right to take the foreground: the poll loop wakes for it at once, so it is used before other input can take
-        it away. The panel goes right under the terminal (lift(), as after a card click), the strip and the reply
-        window with it. A click the user has already moved on from (a card clicked since) is dropped: tray_stale()."""
-        if tray_stale(at, self.used, own(user32.GetForegroundWindow()), own(before)):
-            return
-        self.toggle()
-        if not self.visible:
+    def hide_all(self, at=None):
+        """The panel hidden, and with it the screenshot strip, the Reply window, the preview, the open column and the
+        shadow: hidden, never closed. The Reply window's page keeps its tabs, its drafts and what it shows; the strip
+        and the Reply window keep their places and their own switches; the preview's screenshot is remembered
+        (kept_view()). Session terminals are never touched."""
+        self.hid_view = kept_view(self.view_at, self.view_closed, at)
+        self.visible = False
+        user32.ShowWindow(self.hwnd, 0)  # SW_HIDE
+        self.shade(None)
+        self.column_off()
+        self.update_strip()  # the strip and the Reply window hide with the panel; the preview goes
+
+    def show_all(self, terminal=False):
+        """The panel shown again, the strip and the Reply window as their own switches say, where they were, and the
+        preview that was open. With terminal (the tray, Ctrl+Alt+C) the session terminal last in front comes back too
+        (restored if minimised; with several tabs only the window, no key is sent), so the user is back where they
+        were typing, and the panel goes right under it (lift(), as after a card click), the strip and the Reply
+        window with it. A tray click gave this process the right to take the foreground: the poll loop wakes for it
+        at once, so it is used before other input can take it away."""
+        self.visible = True
+        self.place()
+        user32.ShowWindow(self.hwnd, 5)  # SW_SHOW
+        self.raise_panel()
+        self.update_strip()  # shown beside the panel
+        view, self.hid_view = self.hid_view, None
+        if view is not None and any(i["at"] == view for i in self.strip_items):
+            self.view_show(view)
+        if not terminal:
             return
         wins = set(self.wins.values())
         hwnd = last_terminal(self.terminals, lambda h: h in wins and user32.IsWindow(h))
@@ -7255,12 +7291,20 @@ class Panel:
             bring_front(hwnd)
             self.lift(hwnd)
 
+    def tray_click(self, at, before):
+        """A left click on the tray icon, made at `at` with the window `before` in front: toggle(). A click the user
+        has already moved on from (a card clicked since) is dropped: tray_stale()."""
+        if tray_stale(at, self.used, own(user32.GetForegroundWindow()), own(before)):
+            return
+        self.toggle(at)
+
     def show(self):
-        """A second start (the desktop shortcut): as Ctrl+Alt+C, but never hides the panel."""
+        """A second start (the desktop shortcut): never hides; a hidden panel shows as the tray shows it, without
+        bringing a terminal forward."""
         if self.visible:
             self.raise_panel()
         else:
-            self.toggle()
+            self.show_all()
 
     def quiet(self, on, hwnd=None):
         """The pointer is on an open session's card, or on a tab of the Reply window (hwnd), (on) or has left it: a press there brings that session's terminal

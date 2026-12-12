@@ -39,7 +39,7 @@ Owns: the platform and tool traps met while building claude-plus-fa, each with w
 - pythonw started detached has an invalid stdin (OSError 9 from `subprocess`): pass `stdin=DEVNULL`.
 - pystray loads its ICO with `LR_DEFAULTSIZE` (32 px at 100 %) and the tray shrinks it.
 - Chromium sends a wheel to the window under the pointer; an inactive strip gets none with Windows' "Scroll inactive windows" off.
-- The panel is not topmost, so a drag on a covered panel lands on the window above it; raise it first (Ctrl+Alt+C).
+- The panel is not topmost, so a drag on a covered panel lands on the window above it; raise it first (rest the pointer on a part of it that shows).
 - A hook's detached child was killed when the hook ended; that is why the dialog waits inside the hook.
 - Testing `/compact` from Git Bash needs `MSYS_NO_PATHCONV=1`.
 - A pywebview window the user types into must not get `focus=False` or `WS_EX_NOACTIVATE`: a click then never gives it the keyboard.

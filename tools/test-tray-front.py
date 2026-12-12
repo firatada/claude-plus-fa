@@ -1,9 +1,10 @@
-# Unit tests for the tray click bringing back the last session terminal: which terminal is remembered
-# (note_terminal(), at once as a window comes forward: follow_front()), which one a tray click picks
-# (last_terminal()), what the click does (Panel.tray_click()), that a click the user moved on from (a card clicked
-# before the poll loop took it) is dropped (tray_stale()), that bring_front() restores a minimised window, and that
-# only a left click on the icon (not the menu's Show or Hide) asks for it, with its time and the window then in front
-# (tray()).
+# Unit tests for the tray click: while the panel shows, it hides every window of claude-plus (the panel, the strip,
+# the Reply window, the preview; never a terminal), and the next one shows the same ones again with the last session
+# terminal (Panel.tray_click(), toggle(), hide_all(), show_all(), kept_view()); the menu's Show or Hide and
+# Ctrl+Alt+C do the same; which terminal is remembered (note_terminal(), at once as a window comes forward:
+# follow_front()), which one is picked (last_terminal()), that a click the user moved on from (a card clicked before
+# the poll loop took it) is dropped (tray_stale()), that bring_front() restores a minimised window, and what the icon
+# and its menu put on the queue (tray()).
 # Run: python -I tools/test-tray-front.py
 # The .pyw is never imported (that would trip its one-instance mutex and raise the running panel): the functions are
 # taken from it by ast and run against fake windows and a fake user32, so no window is raised or focused and no key
@@ -55,10 +56,10 @@ class User32:
         self.calls.append(("SetWindowPos", h, after))
 
 
-ns = take({"RECENT_TERMINALS", "note_terminal", "last_terminal", "bring_front", "tray_stale"}, {},
-          ("tray_click", "follow_front"))
+ns = take({"RECENT_TERMINALS", "note_terminal", "last_terminal", "bring_front", "tray_stale", "kept_view",
+           "CLOSED_BY_PRESS"}, {}, ("tray_click", "toggle", "hide_all", "show_all", "show", "follow_front"))
 note_terminal, last_terminal, RECENT_TERMINALS = ns["note_terminal"], ns["last_terminal"], ns["RECENT_TERMINALS"]
-tray_stale = ns["tray_stale"]
+tray_stale, kept_view = ns["tray_stale"], ns["kept_view"]
 
 TERM, TERM2, TERM3, CHROME, TASKBAR, PANEL = 10, 11, 12, 20, 30, 40
 OWN = {PANEL}  # the panel's own windows
@@ -127,50 +128,163 @@ class BringFront(unittest.TestCase):
 
 
 class Panel:
-    """A stand-in for the panel: what tray_click() reads and calls."""
+    """A stand-in for the panel: what tray_click(), toggle(), hide_all(), show_all() and show() read and call, the
+    real ones bound to it. update_strip() closes the preview when the panel hides, as the real one does."""
 
-    def __init__(self, terminals, wins, visible_after=True, used=0.0):
-        self.terminals, self.wins, self.visible, self.log = terminals, wins, False, []
-        self.visible_after, self.used = visible_after, used
+    def __init__(self, terminals, wins, visible=False, used=0.0, view_at=None, view_closed=None, shots=()):
+        self.terminals, self.wins, self.visible, self.used, self.log = terminals, wins, visible, used, []
+        self.hwnd, self.view_at, self.view_closed, self.hid_view = PANEL, view_at, view_closed, None
+        self.strip_items = [{"at": a} for a in shots]
+        for m in ("tray_click", "toggle", "hide_all", "show_all", "show"):
+            setattr(self, m, types.MethodType(ns[m], self))
 
-    def toggle(self):
-        self.log.append("toggle")
-        self.visible = self.visible_after
+    def place(self):
+        self.log.append("place")
+
+    def raise_panel(self):
+        self.log.append("raise")
+
+    def shade(self, how):
+        self.log.append("shade")
+
+    def column_off(self):
+        self.log.append("column_off")
+
+    def update_strip(self):
+        self.log.append(("strip", self.visible))
+        if not self.visible and self.view_at is not None:
+            self.view_closed, self.view_at = (self.view_at, 100.0), None
+
+    def view_show(self, at):
+        self.log.append(("view", at))
+        self.view_at = at
 
     def lift(self, h):
         self.log.append(("lift", h))
 
 
+HIDE = ["shade", "column_off", ("strip", False)]
+SHOW = ["place", "raise", ("strip", True)]
+
+
 class TrayClick(unittest.TestCase):
-    def click(self, panel, u, at=100.0, before=CHROME):
+    def click(self, panel, u, at=100.0, before=TASKBAR):
         ns["user32"] = u
         ns["bring_front"] = lambda h: panel.log.append(("bring_front", h))
-        ns["tray_click"](panel, at, before)
+        panel.tray_click(at, before)
         return panel.log
 
-    def test_panel_first_then_the_last_terminal(self):
-        p = Panel([TERM2, TERM], {1: TERM, 2: TERM2})
-        self.assertEqual(self.click(p, User32(windows={TERM, TERM2})), ["toggle", ("bring_front", TERM2), ("lift", TERM2)])
+    def test_reported_case_showing_panel_hides_although_the_taskbar_is_in_front(self):
+        """The click makes the taskbar the window in front, never the panel: the old toggle took that for a covered
+        panel and only raised it, so a click on the tray did nothing while the panel showed."""
+        p, u = Panel([TERM], {1: TERM}, visible=True), User32(windows={TERM}, fg=TASKBAR)
+        self.assertEqual(self.click(p, u), HIDE)
+        self.assertFalse(p.visible)
+        self.assertEqual(u.calls, [("ShowWindow", PANEL, 0)])  # SW_HIDE on the panel, nothing else: no terminal
+
+    def test_covered_panel_hides_too(self):
+        p, u = Panel([TERM], {1: TERM}, visible=True), User32(windows={TERM}, fg=CHROME)
+        self.assertEqual(self.click(p, u, before=CHROME), HIDE)
+        self.assertFalse(p.visible)
+
+    def test_hidden_panel_shows_then_the_last_terminal(self):
+        p, u = Panel([TERM2, TERM], {1: TERM, 2: TERM2}), User32(windows={TERM, TERM2})
+        self.assertEqual(self.click(p, u), SHOW + [("bring_front", TERM2), ("lift", TERM2)])
+        self.assertTrue(p.visible)
+        self.assertEqual(u.calls, [("ShowWindow", PANEL, 5)])
+
+    def test_hide_then_show_again(self):
+        p, u = Panel([TERM], {1: TERM}, visible=True), User32(windows={TERM}, fg=TASKBAR)
+        self.click(p, u, at=100.0)
+        self.click(p, u, at=105.0)
+        self.assertEqual(p.log, HIDE + SHOW + [("bring_front", TERM), ("lift", TERM)])
+        self.assertEqual(u.calls, [("ShowWindow", PANEL, 0), ("ShowWindow", PANEL, 5)])
 
     def test_closed_terminal_skipped(self):
         p = Panel([TERM2, TERM], {1: TERM, 2: TERM2})
-        self.assertEqual(self.click(p, User32(windows={TERM})), ["toggle", ("bring_front", TERM), ("lift", TERM)])
+        self.assertEqual(self.click(p, User32(windows={TERM})), SHOW + [("bring_front", TERM), ("lift", TERM)])
 
     def test_terminal_whose_session_ended_skipped(self):
         p = Panel([TERM2, TERM], {1: TERM})  # TERM2 still exists, but shows no open session any more
-        self.assertEqual(self.click(p, User32(windows={TERM, TERM2})), ["toggle", ("bring_front", TERM), ("lift", TERM)])
+        self.assertEqual(self.click(p, User32(windows={TERM, TERM2})), SHOW + [("bring_front", TERM), ("lift", TERM)])
 
     def test_minimised_terminal_handed_to_bring_front(self):
         p = Panel([TERM], {1: TERM})
-        self.assertEqual(self.click(p, User32(windows={TERM}, iconic={TERM})), ["toggle", ("bring_front", TERM), ("lift", TERM)])
+        self.assertEqual(self.click(p, User32(windows={TERM}, iconic={TERM})),
+                         SHOW + [("bring_front", TERM), ("lift", TERM)])
 
-    def test_no_terminal_only_the_panel(self):
+    def test_no_terminal_only_the_windows(self):
         p = Panel([], {})
-        self.assertEqual(self.click(p, User32()), ["toggle"])
+        self.assertEqual(self.click(p, User32()), SHOW)
 
-    def test_panel_hidden_by_the_click_brings_nothing(self):
-        p = Panel([TERM], {1: TERM}, visible_after=False)
-        self.assertEqual(self.click(p, User32(windows={TERM})), ["toggle"])
+
+class Preview(unittest.TestCase):
+    """The preview hidden with the rest and shown again on the same screenshot."""
+
+    def round_trip(self, p, at=100.0):
+        ns["user32"], ns["bring_front"] = User32(fg=TASKBAR), lambda h: None
+        p.tray_click(at, TASKBAR)
+        hidden = p.hid_view
+        p.tray_click(at + 5, TASKBAR)
+        return hidden, [x for x in p.log if isinstance(x, tuple) and x[0] == "view"]
+
+    def test_open_preview_comes_back(self):
+        hidden, shown = self.round_trip(Panel([], {}, visible=True, view_at=7.0, shots=(7.0, 8.0)))
+        self.assertEqual((hidden, shown), (7.0, [("view", 7.0)]))
+
+    def test_preview_the_tray_press_closed_comes_back(self):
+        p = Panel([], {}, visible=True, view_closed=(7.0, 99.8), shots=(7.0,))  # Outside closed it at the press
+        self.assertEqual(self.round_trip(p), (7.0, [("view", 7.0)]))
+
+    def test_preview_closed_long_before_stays_closed(self):
+        p = Panel([], {}, visible=True, view_closed=(7.0, 90.0), shots=(7.0,))
+        self.assertEqual(self.round_trip(p), (None, []))
+
+    def test_screenshot_gone_meanwhile_is_not_shown(self):
+        p = Panel([], {}, visible=True, view_at=7.0, shots=(7.0,))
+        ns["user32"], ns["bring_front"] = User32(fg=TASKBAR), lambda h: None
+        p.tray_click(100.0, TASKBAR)
+        p.strip_items = []  # deleted while hidden
+        p.tray_click(105.0, TASKBAR)
+        self.assertNotIn(("view", 7.0), p.log)
+
+    def test_kept_view_rule(self):
+        self.assertEqual(kept_view(5.0, (7.0, 99.9), 100.0), 5.0)  # the one open now wins
+        self.assertEqual(kept_view(None, (7.0, 97.0), 100.0), 7.0)  # CLOSED_BY_PRESS 3 s
+        self.assertIsNone(kept_view(None, (7.0, 96.9), 100.0))
+        self.assertIsNone(kept_view(None, (7.0, 99.9), None))  # Ctrl+Alt+C closes no preview by a press
+        self.assertIsNone(kept_view(None, None, 100.0))
+
+
+class SameEverywhere(unittest.TestCase):
+    """Ctrl+Alt+C (toggle()) and the menu's Show or Hide (toggle(at)) do what the left click does; a second start
+    (show()) never hides and brings no terminal."""
+
+    def setUp(self):
+        ns["user32"] = self.u = User32(windows={TERM}, fg=CHROME)
+
+    def test_ctrl_alt_c_hides_a_covered_panel_and_shows_it_with_the_terminal(self):
+        p = Panel([TERM], {1: TERM}, visible=True)
+        ns["bring_front"] = lambda h: p.log.append(("bring_front", h))
+        p.toggle()
+        self.assertFalse(p.visible)
+        p.toggle()
+        self.assertEqual(p.log, HIDE + SHOW + [("bring_front", TERM), ("lift", TERM)])
+
+    def test_menu_keeps_the_preview_its_right_press_closed(self):
+        p = Panel([], {}, visible=True, view_closed=(7.0, 99.9), shots=(7.0,))
+        ns["bring_front"] = lambda h: None
+        p.toggle(100.0)  # menu opened at 100.0, picked later: the time of its opening counts
+        p.toggle(130.0)
+        self.assertIn(("view", 7.0), p.log)
+
+    def test_second_start_shows_without_a_terminal(self):
+        p = Panel([TERM], {1: TERM})
+        ns["bring_front"] = lambda h: p.log.append(("bring_front", h))
+        p.show()
+        self.assertEqual(p.log, SHOW)
+        p.show()
+        self.assertEqual(p.log, SHOW + ["raise"])  # never hides
 
 
 class Stale(unittest.TestCase):
@@ -197,7 +311,7 @@ class TrayThenCard(unittest.TestCase):
         u = User32(windows={TERM, TERM2}, fg=fg)
         ns["user32"] = u
         ns["bring_front"] = lambda h: panel.log.append(("bring_front", h))
-        ns["tray_click"](panel, at, before)
+        panel.tray_click(at, before)
         return panel.log
 
     def test_taken_after_the_card_brought_its_terminal(self):
@@ -210,7 +324,7 @@ class TrayThenCard(unittest.TestCase):
 
     def test_taken_in_time_brings_the_terminal(self):
         p = Panel([TERM], {1: TERM, 2: TERM2}, used=90.0)
-        self.assertEqual(self.tray(p, fg=CHROME), ["toggle", ("bring_front", TERM), ("lift", TERM)])
+        self.assertEqual(self.tray(p, fg=CHROME), SHOW + [("bring_front", TERM), ("lift", TERM)])
 
     def test_card_click_marks_the_panel_used(self):
         """Panel.click() (and open()) note the time first, so a tray click taken after it is stale."""
@@ -368,13 +482,16 @@ class CardAfterTray(unittest.TestCase):
 
 
 class TrayIcon(unittest.TestCase):
-    """tray() with a fake pystray: a left click (pystray calls the icon) asks for "tray", the menu's Show or Hide
-    still for "toggle"."""
+    """tray() with a fake pystray: a left click (pystray calls the icon) asks for "tray" with its time and the window
+    in front; the menu's Show or Hide for "toggle" with the time the menu opened (its right click)."""
 
     def test_left_click_and_menu(self):
         class Icon:
             def __init__(self, name, icon, title, menu=None):
-                self.menu = menu
+                self.menu, self.notified = menu, []
+
+            def _on_notify(self, wparam, lparam):
+                self.notified.append(lparam)
 
             def run_detached(self):
                 pass
@@ -396,9 +513,11 @@ class TrayIcon(unittest.TestCase):
             icon = t["tray"](events, {"dock": "right", "alerts": True, "sound": True})
             icon()
             self.assertEqual(events.get_nowait(), "tray:123.250:%d" % CHROME)  # when, and the window in front then
+            icon._on_notify(0, 0x0205)  # WM_RBUTTONUP: the menu opens
+            self.assertEqual(icon.notified, [0x0205])  # pystray's own handler still runs
             [show] = [m for m in icon.menu if m.text.startswith("Show or Hide")]
-            show.action()
-            self.assertEqual(events.get_nowait(), "toggle")
+            show.action(icon)
+            self.assertEqual(events.get_nowait(), "toggle:123.250")
         finally:
             for k, v in saved.items():
                 if v is None:
