@@ -2687,7 +2687,7 @@ function saveRename(ed, left) {
   if (!v) {
     ed.f.classList.add("bad");
     say(ed.card, "Type a name first.", true);
-    if (!left) ed.f.focus({preventScroll: true});
+    refocus(ed, left);
     return;
   }
   if (v === ed.was) return endRename(ed);
@@ -2707,7 +2707,18 @@ function saveRename(ed, left) {
     }
     ed.f.classList.add("bad");
     say(ed.card, r ? r.t : "Could not rename it. Try again.", true);
-    if (!left && editing === ed) ed.f.focus({preventScroll: true});
+    refocus(ed, left);
+  });
+}
+// A refused save leaves the field open, so it keeps Enter and Esc: after Enter the focus stays in it; after the field
+// was left by a click on its own card (the hint "Enter · Esc" included) or on nothing that takes the focus, the focus
+// comes back to it, or those keys would reach the card (Enter opens or raises its session) and the field could not be
+// saved or closed. Focus the user gave to another control (the search, another card) stays there.
+function refocus(ed, left) {
+  if (!left) { if (editing === ed) ed.f.focus({preventScroll: true}); return; }
+  setTimeout(() => {  // after the click's own focus change has landed
+    const a = document.activeElement;
+    if (editing === ed && (!a || a === document.body || a === ed.card)) ed.f.focus({preventScroll: true});
   });
 }
 function endRename(ed) {
