@@ -1775,10 +1775,11 @@ class Markdown(unittest.TestCase):
                      "(<b>" + a("https://ex.com/p?a=1&amp;b=2") + "</b>),", "[" + a("https://ex.com/k") + "]",
                      "“" + a("https://ex.com/q") + "”", " " + a("http://localhost:3000/x") + "!)",
                      '<a class="lnk" data-url="https://ex.com/t" data-tip="https://ex.com/t"><b>https://ex.com/t</b></a>',
-                     "<code>https://ex.com/code</code>",  # inline code stays text
+                     # in inline code too, keeping the code look (class cl)
+                     '<code><a class="lnk cl" data-url="https://ex.com/code" data-tip="https://ex.com/code">https://ex.com/code</a></code>',
                      '<b><span class="cand" data-path="C:\\Users\\x\\b.txt">C:\\Users\\x\\b.txt</span></b>'):
             self.assertIn(part, h)
-        self.assertEqual(h.count("<a "), 8)  # the markdown link to t once, never a link inside a link
+        self.assertEqual(h.count("<a "), 9)  # the markdown link to t once, never a link inside a link
         self.assertNotIn(chr(0), h)  # every held link put back
 
     def test_lists_quotes_headings(self):
@@ -2722,13 +2723,14 @@ class PageBareLinks(unittest.TestCase):
     def test_no_error(self):
         self.assertNotIn("error", self.o)
 
-    def test_every_bare_web_address_outside_code_is_a_link(self):
+    def test_every_bare_web_address_is_a_link_in_code_too(self):
         urls = [l[1] for l in self.o["links"]]
         self.assertEqual(sorted(urls), sorted(["http://127.0.0.1:5199/d6-screen.html", "https://ex.com/it", "https://ex.com/li",
-                                               "http://localhost:8080/t", "https://ex.com/h", "https://ex.com/qt"]))
+                                               "http://localhost:8080/t", "https://ex.com/h", "https://ex.com/qt",
+                                               "https://ex.com/code", "https://ex.com/block"]))
         self.assertTrue(all(l[0] == l[1] for l in self.o["links"]))  # the address shown whole, no punctuation in it
         self.assertIn(["http://127.0.0.1:5199/d6-screen.html", "http://127.0.0.1:5199/d6-screen.html", "B"], self.o["links"])
-        self.assertEqual(self.o["inCode"], 0)
+        self.assertEqual(self.o["inCode"], 2)  # the inline code's and the code block's
         self.assertEqual(self.o["pinned"], [["https://ex.com/pin", "https://ex.com/pin", "B"]])  # a pinned reply too
 
     def test_a_click_opens_through_the_panel_and_never_opens_an_answer_box(self):
