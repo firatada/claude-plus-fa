@@ -31,12 +31,13 @@ def take(names, ns, methods=()):
     return ns
 
 
-METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath")
-ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "TERMINAL_CLASSES", "terminal_window"}, {}, METHODS)
+METHODS = ("follow_front", "stay_on_screen", "over", "surface", "beneath", "note_min")
+ns = take({"LIFT_AGAIN", "MIN_FRONT_WAIT", "MIN_NOTE_WAIT", "TERMINAL_CLASSES", "terminal_window"}, {}, METHODS)
 
 TERM, TERM2, BACK, OTHER, PANEL = 10, 11, 20, 21, 40
+NEW = 12  # a session terminal opened moments ago: Windows Terminal, not yet in wins (the live pass finds it later)
 SHELL = 22  # a Windows Terminal window holding no listed session (a plain shell tab)
-CLASSES = {TERM: "CASCADIA_HOSTING_WINDOW_CLASS", TERM2: "CASCADIA_HOSTING_WINDOW_CLASS",
+CLASSES = {TERM: "CASCADIA_HOSTING_WINDOW_CLASS", TERM2: "CASCADIA_HOSTING_WINDOW_CLASS", NEW: "CASCADIA_HOSTING_WINDOW_CLASS",
            SHELL: "CASCADIA_HOSTING_WINDOW_CLASS", BACK: "Chrome_WidgetWin_1", OTHER: "Notepad"}
 
 
@@ -163,7 +164,8 @@ class Hook(unittest.TestCase):
                   threading=types.SimpleNamespace(Thread=lambda target, args, daemon: types.SimpleNamespace(
                       start=lambda: self.started.append((target.__name__, args)))),
                   SetWinEventHook=self.hook,
-                  ctypes=types.SimpleNamespace(byref=lambda x: x),
+                  ctypes=types.SimpleNamespace(byref=lambda x: x,
+                                               create_unicode_buffer=__import__("ctypes").create_unicode_buffer),
                   wt=types.SimpleNamespace(MSG=lambda: None), time=__import__("time"))
         ns["user32"].GetMessageW = lambda *a: 0
         self.u = u
@@ -262,6 +264,57 @@ class Hook(unittest.TestCase):
         p.front = TERM
         self.hooks[0x8001](None, 0x8001, TERM, -4, 0, 0, 0)  # a menu or a child control, not the window
         self.assertEqual(self.started, [])
+
+    # panel.log's line for a terminal in front minimised while the panel shows (note_min()): it changes nothing else
+    def test_terminal_in_front_not_yet_a_session_noted_and_nothing_else(self):
+        self.u.z = [NEW, PANEL, BACK]
+        p = self.run_hook()
+        p.front = NEW
+        self.hooks[0x16](None, 0x16, NEW, 0, 0, 0, 0)
+        self.assertEqual(self.started, [("note_min", (NEW, False, True))])
+        self.assertEqual(p.to_hide, {})
+
+    def test_session_terminal_in_front_noted_beside_stay_on_screen(self):
+        self.u.z = [TERM, PANEL, BACK]
+        p = self.run_hook()
+        p.front = TERM
+        self.hooks[0x16](None, 0x16, TERM, 0, 0, 0, 0)
+        self.assertEqual(self.started, [("stay_on_screen", (TERM,)), ("note_min", (TERM, True, True))])
+
+    def test_not_noted_when_not_in_front_hidden_or_not_a_terminal(self):
+        for kw, h in (({}, NEW), ({"visible": False}, NEW), ({}, OTHER)):
+            self.started.clear()
+            self.u.z = [h, PANEL, BACK]
+            p = self.run_hook(**kw)
+            p.front = BACK if h == NEW and not kw else h
+            self.hooks[0x16](None, 0x16, h, 0, 0, 0, 0)
+            self.assertEqual(self.started, [], (kw, h))
+
+
+class NoteMin(unittest.TestCase):
+    def line(self, fg, shown=True, covered=False, wins=None, known=False, under=True):
+        lines = []
+        u = User32([BACK, PANEL], fg=fg)
+        u.IsWindowVisible = lambda h: shown
+        fake(u)
+        ns.update(append_log=lambda path, *a: lines.append(" ".join(a)), PANEL_LOG="panel.log",
+                  class_of=lambda h: CLASSES.get(h, ""))
+        p = panel(u, wins=wins if wins is not None else {1: TERM})
+        p.covered = lambda: covered
+        p.note_min(NEW, known, under)
+        return lines
+
+    def test_covered_by_the_next_window(self):
+        self.assertEqual(self.line(BACK, covered=True),
+                         ["minimise unknown under no-session-now front:Chrome_WidgetWin_1 panel:covered"])
+
+    def test_found_since_and_kept_in_front(self):
+        self.assertEqual(self.line(BACK, wins={1: NEW}, known=True),
+                         ["minimise known under session-now front:Chrome_WidgetWin_1 panel:in-front"])
+
+    def test_hidden_panel_and_own_window_in_front(self):
+        self.assertEqual(self.line(PANEL, shown=False, under=False),
+                         ["minimise unknown not-under no-session-now front:own panel:hidden"])
 
 
 WIN = r'''

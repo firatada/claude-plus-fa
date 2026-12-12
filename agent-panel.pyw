@@ -1455,6 +1455,7 @@ FRESH_RENAME_WAIT = 20  # seconds Rename on a session the "+" menu just started 
 FRESH_FAILED_KEEP = 30  # seconds a failed new session's card stays at most (the page takes it out after reading time)
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
+MIN_NOTE_WAIT = 2.5   # seconds after a terminal's minimise before panel.log notes what became of the band (note_min)
 RISE_WAIT = 0.6       # seconds a terminal asked to the front has to rise before the panel goes under it (rising())
 TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
 HOVER_WAIT = 0.3      # seconds the pointer rests on a covered panel before it comes up, and is away from it before
@@ -7589,10 +7590,17 @@ class Panel:
 
         def on_min(hook, event, hwnd, obj, child, thread, ms):
             # a session window the panel rides under is being minimised: the panel stays on screen
-            if obj == 0 and hwnd in set(self.wins.values()):
+            if obj != 0:
+                return
+            known = hwnd in set(self.wins.values())
+            note = self.visible and hwnd == getattr(self, "front", None) and terminal_window(hwnd)
+            under = (known or note) and self.visible and self.beneath(hwnd)
+            if known:
                 self.minimised(hwnd)  # however it was minimised: hide_off_taskbar() may take it off the taskbar
-                if self.visible and self.beneath(hwnd):
+                if under:
                     threading.Thread(target=self.stay_on_screen, args=(hwnd,), daemon=True).start()
+            if note:  # the terminal in front minimised while the panel showed: what became of the band, in panel.log
+                threading.Thread(target=self.note_min, args=(hwnd, known, under), daemon=True).start()
 
         def on_gone(hook, event, hwnd, obj, child, thread, ms):
             # the session window in front is closed (its X, the last tab, exit): as for a minimise, the panel stays
@@ -7810,6 +7818,20 @@ class Panel:
                 return
             if not self.over(fg):
                 self.surface()
+
+    def note_min(self, hwnd, known, under):
+        """A terminal in front was minimised while the panel showed (on_min()): one line in panel.log MIN_NOTE_WAIT s
+        later, once stay_on_screen() has done its part, so a band reported gone with a terminal names its cause next
+        time: whether the panel knew the window as a session's at the minimise (known/unknown: a session opened
+        moments ago is not in self.wins until the live pass finds it) and rode under it, the class of the window in
+        front now, and the panel shown or hidden, covered or in front. Classes and states only, never a title."""
+        time.sleep(MIN_NOTE_WAIT)
+        fg = user32.GetForegroundWindow()
+        shown = bool(user32.IsWindowVisible(self.hwnd))
+        append_log(PANEL_LOG, "minimise", "known" if known else "unknown", "under" if under else "not-under",
+                   "session-now" if hwnd in set(self.wins.values()) else "no-session-now",
+                   "front:" + ("own" if fg and own(fg) else class_of(fg) if fg else "none"),
+                   "panel:" + ("hidden" if not shown else "covered" if self.covered() else "in-front"))
 
     def keep_under(self, fg):
         """Each poll turn, with the window in front: a session's terminal in front is never covered by the band. When
