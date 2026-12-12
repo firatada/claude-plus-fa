@@ -1724,3 +1724,6 @@ Kept: `attach`. Not tried: `--resume` against a running background session (not 
 
 - Approved: keep the card of a session named only by `--name` and closed before a prompt. Kept in `fresh.json`; a double click starts a new session with that name. A new session id: reusing the old one with no transcript was not measured.
 - Checked by unit tests with fake consoles; not installed, not seen on screen.
+
+## 2026-12-12 Two "sistem" cards with neither running
+The maintainer: after closing the terminal opened from sistem's card, Field Agents showed two "sistem" cards. The old transcript still ends with its `continued-in` line (read, `next` set), but `continued()` hid it only while the new session ran; with both closed it showed both. Fix: the old card stays out whenever the new session's transcript is listed, unless the old one runs again. Tests on a made-up pair of transcripts (`tools/test-sessions.py` `Continued`) fail without the fix.

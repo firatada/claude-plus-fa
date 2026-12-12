@@ -76,18 +76,19 @@ def shown(s, now, hours):
 
 
 def continued(sessions):
-    """The ids of the closed sessions another open one carries on (their "next": moved to the background, or forked
-    there), so only that one has a card. One that runs itself again shows again."""
+    """The ids of the closed sessions another listed one carries on (their "next": moved to the background, or forked
+    there), running or not, so only that one has a card. One that runs itself again shows again; a loop hides none."""
     by = {s["id"]: s for s in sessions}
     out = set()
     for s in sessions:
         sid, seen = s.get("next"), set()
         while not s.get("status") and sid in by and sid not in seen:
             seen.add(sid)
-            if by[sid].get("status"):
+            nxt = by[sid].get("next")
+            if by[sid].get("status") or nxt not in by:
                 out.add(s["id"])
                 break
-            sid = by[sid].get("next")
+            sid = nxt
     return out
 
 

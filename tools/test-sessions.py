@@ -191,14 +191,34 @@ class Continued(unittest.TestCase):
         self.assertIsNone(of(tail + line(FAR, "user")))  # resumed here again
         self.assertIsNone(of(line(FAR)))
 
-    def test_the_old_card_goes_only_while_the_one_that_carries_it_on_runs(self):
+    def test_the_old_card_goes_while_the_one_that_carries_it_on_is_listed(self):
         gone = pyw()["continued"]
         row = lambda sid, status=None, next=None: {"id": sid, "status": status, "next": next}
         self.assertEqual(gone([row("x", next="y"), row("y", "idle")]), {"x"})
         self.assertEqual(gone([row("x", "idle", "y"), row("y", "idle")]), set())  # both run: two cards
-        self.assertEqual(gone([row("x", next="y"), row("y")]), set())
+        self.assertEqual(gone([row("x", "idle", "y"), row("y")]), set())  # the old one runs again: its own card
+        self.assertEqual(gone([row("x", next="y"), row("y")]), {"x"})  # both closed: one card, the new one's
+        self.assertEqual(gone([row("x", next="y")]), set())  # no transcript for the new one: the old card stays
         self.assertEqual(gone([row("x", next="y"), row("y", next="z"), row("z", "busy")]), {"x", "y"})
+        self.assertEqual(gone([row("x", next="y"), row("y", next="z"), row("z")]), {"x", "y"})
         self.assertEqual(gone([row("x", next="y"), row("y", next="x")]), set())
+
+    def test_two_closed_transcripts_make_one_card(self):
+        # a made-up pair in a throwaway projects folder: the old one ends with a continued-in line, the new one is named
+        ns = pyw()
+        with tempfile.TemporaryDirectory(prefix="claude-plus-test-sessions-") as d:
+            ns["CLAUDE"] = d
+            folder = os.path.join(d, "projects", re.sub(r"[^A-Za-z0-9]", "-", FAR))
+            os.makedirs(folder)
+            new = "0000aaaa-0000-0000-0000-000000000002"
+            with open(os.path.join(folder, SID + ".jsonl"), "wb") as f:
+                f.write(line(FAR) + line(FAR, "assistant") + self.mark(new) + b'{"type":"last-prompt"}\n')
+            with open(os.path.join(folder, new + ".jsonl"), "wb") as f:
+                f.write(line(FAR) + line(FAR, "assistant")
+                        + b'{"type":"custom-title","customTitle":"pair","sessionId":"%s"}\n' % new.encode())
+            sessions = ns["scan"]({})
+            self.assertEqual({s["id"]: s.get("next") for s in sessions}, {SID: new, new: None})
+            self.assertEqual(ns["continued"](sessions), {SID})
 
 
 class Opening(unittest.TestCase):
