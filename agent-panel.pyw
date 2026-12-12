@@ -9379,13 +9379,18 @@ class Panel:
 
     def after_update(self):
         """The page is up: when an update to this version is being installed, say it runs (the updater then keeps
-        it) and show "Updated to v<x>."; put back the panel page's part of what the old panel had open."""
+        it), mark this version seen in updates.json (so show_own_releases does not offer the release just installed
+        again) and show "Updated to v<x>."; put back the panel page's part of what the old panel had open."""
         mod = self.upd_mod
         if mod and self.version:
             try:
                 if mod.say_started(UPD_DIR, self.version):
                     self.upd_done = (self.version, time.time())
                     upd_log("v%s started after the update" % self.version)
+                    st = mod.load_json(UPD_STATE)
+                    if not mod.newer(st.get("seen"), self.version):
+                        st["seen"] = self.version
+                        mod.save_json(UPD_STATE, st)
             except OSError as e:
                 upd_log("could not record the start:", repr(e))
         r = self.restoring

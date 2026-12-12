@@ -792,6 +792,39 @@ class PanelSide(unittest.TestCase):
         self.assertIsNone(self.p.upd_current)
         self.assertNotIn("seen", U.load_json(self.ns["UPD_STATE"]))
 
+    def test_own_releases_a_release_installed_by_update_is_marked_seen(self):
+        """2026-12-12: Update installed v1.12.1, the panel restarted on it, and the line offered v1.12.1 again (seen
+        stayed 1.12.0). The new panel marks its own version seen once it has said it runs; a failed or rolled-back
+        update never reaches that, and without show_own_releases seen changes nothing."""
+        self.local["show_own_releases"] = True
+        self.latest("1.0.0", seen="0.9.0")  # the release just installed; seen still the version updated from
+        self.assertEqual(self.p.update_view()["phase"], "ready")  # the bug: offered again after the restart
+        U.save_json(os.path.join(self.ns["UPD_DIR"], "progress.json"), {"phase": "starting", "version": "1.0.0"})
+        self.p.after_update()
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["seen"], "1.0.0")
+        self.assertEqual(self.p.update_view()["phase"], "done")
+        self.p.upd_done = None
+        self.assertIsNone(self.p.update_view())  # the line is gone, and stays gone
+        self.newer_out("1.0.1")  # the next own release shows at once
+        self.assertEqual(self.p.update_view()["version"], "1.0.1")
+        # failed or rolled back: no start is said, so seen stays
+        self.latest("1.0.0", seen="0.9.0")
+        U.save_json(os.path.join(self.ns["UPD_DIR"], "progress.json"), {"phase": "failed", "version": "1.0.0"})
+        self.p.after_update()
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["seen"], "0.9.0")
+        # a seen already past this version is never lowered
+        self.latest("1.0.0", seen="1.1.0")
+        U.save_json(os.path.join(self.ns["UPD_DIR"], "progress.json"), {"phase": "starting", "version": "1.0.0"})
+        self.p.after_update()
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["seen"], "1.1.0")
+        # without show_own_releases the line is as before: only a release newer than this copy
+        self.p.upd_done = None
+        self.local["show_own_releases"] = False
+        self.latest("1.0.0", seen="1.0.0")
+        self.assertIsNone(self.p.update_view())
+        self.latest("1.1.0", seen="1.0.0")
+        self.assertEqual(self.p.update_view()["phase"], "ready")
+
     def test_update_with_a_bad_download_keeps_this_version(self):
         launched = self.run_update(self.fake_mod(b"<html>not a zip</html>"))
         self.assertEqual([l for l in launched if l[0] != "no_takes"], [])
