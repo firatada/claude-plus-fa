@@ -380,49 +380,51 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 }
 #note:empty { display: none; }
 /* claude-plus-fa's own update: one box right under the header (on top: under the strip's right end), no window, no
-   popup, filled solid blue with white words so it is seen (asked 2026-12-12: at the bottom, above Status, nobody
-   noticed it): the words with What's New at the line's right end, under them the decisions as buttons, Update or Try
-   Again white, Later outlined in white; What's New opens the release's notes under the words, short and scrollable.
-   The fill is a lighter blue than the accent (asked 2026-12-12: --blue read too dark), white on it 5.2:1. A failure
-   keeps the fill: its words say it failed (red on blue would be 1.5:1). */
+   popup, filled light blue with dark blue words so it is seen (asked 2026-12-12: at the bottom, above Status, nobody
+   noticed it; then a solid blue fill read too dark): the words with What's New at the line's right end, under them
+   the decisions as buttons, Update or Try Again solid blue, Later outlined in dark blue; What's New opens the
+   release's notes under the words, short and scrollable. Dark blue on the fill 7.3:1, a mid-blue edge so the box holds
+   its shape on the grey page. A failure keeps the fill: its words say it failed. */
 #upd { flex: none; margin: 0 var(--edge) 10px; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--upd-fill);
-  border: 1px solid var(--upd-fill); font-size: 11px; line-height: 1.45; color: var(--on-accent); animation: rise .16s var(--ease);
+  border: 1px solid var(--upd-edge); font-size: 11px; line-height: 1.45; color: var(--upd-ink); animation: rise .16s var(--ease);
   position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift);
-  --upd-fill: #2563eb; /* white on it 5.2:1 */
-  --upd-peak: #2d6cf1; /* the pulse's peak: a little lighter still, white on it 4.6:1 (any lighter drops under 4.5:1) */ }
+  --upd-fill: #bfdbfe; /* light blue, clearly blue on the #f9f9f9 page */
+  --upd-ink: #1e3a8a;  /* the words, What's New and Later: 7.3:1 on the fill, 5.7:1 at the pulse's peak */
+  --upd-edge: #60a5fa; /* the box's own 1 px edge at rest */
+  --upd-peak: #93c5fd; /* the pulse's peak: a deeper light blue under a 2 px --blue border */ }
 #upd[hidden] { display: none; }
-#upd :focus-visible { outline-color: var(--on-accent); }  /* the blue ring would vanish on the blue fill */
+#upd :focus-visible { outline-color: var(--upd-ink); }  /* 7.3:1 on the fill, round the blue Update button too */
 /* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
    waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent, never red
    (red blinking is a session asking, red words a failure). A layer under the words fades in and out every 1.8 s,
-   ease-in-out: at its peak the lighter blue and a 2 px white border inside the box (on top the window is clipped to
+   ease-in-out: at its peak a deeper light blue and a 2 px --blue border inside the box (on top the window is clipped to
    the box), hard-edged, no glow (states block). Only the layer's opacity moves, the words never dim; 0.56 Hz, far
    under 3 Hz. It stops while the pointer is on the line (.hold), and is not there with What's New open, while
-   updating (the progress words are enough) or on a failure. Under reduced motion: no pulse, a still 2 px white
+   updating (the progress words are enough) or on a failure. Under reduced motion: no pulse, a still 2 px --blue
    border. */
 #upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--upd-peak); box-shadow: inset 0 0 0 2px var(--on-accent); opacity: 0;
+  background: var(--upd-peak); box-shadow: inset 0 0 0 2px var(--blue); opacity: 0;
   transition: opacity .2s var(--ease); }
 #upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
 @keyframes beckon { 50% { opacity: 1; } }
-#upd .ut { color: var(--on-accent); }
+#upd .ut { color: var(--upd-ink); }
 /* the words, What's New at the right end of their line, or on a line of its own when both do not fit */
 #upd .ul { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
 #upd .ua { margin-left: auto; white-space: nowrap; }
 /* under the words while the reader may fear for their sessions (ready, and under way): what stays safe
    (user-facing-text.md "A notice that may worry says what stays safe"); the update restarts Field Agents alone */
-#upd .us { color: var(--on-accent); text-wrap: balance; }
+#upd .us { color: var(--upd-ink); text-wrap: balance; }
 #upd .us[hidden] { display: none; }
 /* the decisions (design.md "A confirmation is a button, never a link"): two buttons of one width; the one that goes
-   ahead white with blue words, Later outlined in white; hovered, the white one takes the light tint and Later a 7 %
-   white wash (white on it 4.6:1; 12 % would drop to 4.2:1 on this fill) */
+   ahead the app's primary button (solid --blue, white words 6.1:1, hovered brightened as every .btn.go), Later
+   outlined in dark blue with dark blue words, hovered a 10 % dark blue wash (6.2:1) */
 #upd .ubar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 #upd .ubar[hidden] { display: none; }
-#upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; border-color: var(--on-accent); background: transparent;
-  color: var(--on-accent); transition: transform .16s ease-out, background-color .16s ease-out; }
-#upd .ubar .btn:hover { background: rgba(255, 255, 255, .07); }
-#upd .ubar .btn.go { background: var(--on-accent); color: var(--blue); }
-#upd .ubar .btn.go:hover { background: var(--sel-bg); filter: none; }
+#upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; border-color: var(--upd-ink); background: transparent;
+  color: var(--upd-ink); transition: transform .16s ease-out, background-color .16s ease-out; }
+#upd .ubar .btn:hover { background: rgba(30, 58, 138, .1); }
+#upd .ubar .btn.go { background: var(--blue); border-color: var(--blue); color: var(--on-accent); }
+#upd .ubar .btn.go:hover { background: var(--blue); filter: brightness(1.08); }
 /* leaving (Later, done, Already on) it fades while its height closes, so what is under it slides up (design.md
    "What opens, appears, leaves or moves is animated") */
 #upd.going { overflow: hidden; opacity: 0; max-height: 0 !important; margin-bottom: 0; padding-top: 0; padding-bottom: 0;
@@ -505,7 +507,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 :is(#upd, #aupd, #sizes) .ub:not(.btn):hover { text-decoration: underline; }
 :is(#upd, #aupd, #sizes) .ub:not(.btn):focus-visible { border-radius: 2px; }
 /* What's New only opens the notes, no decision: a quiet link */
-#upd .ua .ub:not(.btn) { font-weight: 400; color: var(--on-accent); text-decoration: underline; text-underline-offset: 2px; }
+#upd .ua .ub:not(.btn) { font-weight: 400; color: var(--upd-ink); text-decoration: underline; text-underline-offset: 2px; }
 #upd .ua .ub:not(.btn):hover { text-decoration-thickness: 2px; }
 :is(#upd, #aupd, #sizes) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
 :is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
@@ -516,7 +518,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 :is(#upd, #about) .nb p { margin: 0 0 4px; }
 :is(#upd, #about) .nb h4 { margin: 4px 0 2px; font-size: 11px; font-weight: 600; }
 :is(#upd, #about) .nb ul { margin: 0 0 4px; padding-left: 16px; }
-#upd .nb { color: var(--on-accent); border-top-color: rgba(255, 255, 255, .4); }  /* the notes on the blue fill */
+#upd .nb { color: var(--upd-ink); border-top-color: rgba(30, 58, 138, .25); }  /* the notes on the light blue fill */
 #note.err { color: var(--red); border-color: var(--red-tint); }
 /* a standing fact about the whole panel, not a failure of something the reader did */
 #note.warn { color: var(--text); background: var(--amber-tint); border-color: var(--amber-line); }
@@ -745,8 +747,8 @@ body.prefs #prefs {
   .card.ask { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); }
   /* the working card holds its tint with a stronger ring instead of breathing */
   .card.busy { box-shadow: var(--card-shadow), 0 0 0 2.5px var(--green); }
-  /* the update line waiting for the reader holds a still white border instead of pulsing */
-  #upd.beckon { border-color: var(--on-accent); box-shadow: var(--upd-lift), inset 0 0 0 1px var(--on-accent); }
+  /* the update line waiting for the reader holds a still 2 px blue border instead of pulsing */
+  #upd.beckon { border-color: var(--blue); box-shadow: var(--upd-lift), inset 0 0 0 1px var(--blue); }
 }
 
 /* ----- the top dock: one strip, --strip high, over the top edge ----- */

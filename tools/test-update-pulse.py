@@ -1,10 +1,11 @@
 # The update line under the header pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
-#   - the line sits right under the header (on top: under the strip's right end), filled solid --upd-fill
-#     (#2563eb, a lighter blue than --blue) with white words, Update / Try Again white with blue words, Later and What's New white on the fill, every text 4.5:1 or
-#     more against what is under it, in every state (failed too: no red on the blue);
+#   - the line sits right under the header (on top: under the strip's right end), filled light blue --upd-fill
+#     (#bfdbfe) with dark blue words (#1e3a8a), Update / Try Again solid --blue with white words, Later outlined in
+#     dark blue, What's New a dark blue underlined link, every text 4.5:1 or more against what is under it, in every
+#     state (failed too: no red), the keyboard focus ring dark blue;
 #   - Ready (a newer release, not yet updated or put off with Later): the line carries .beckon and the layer under its
 #     words (#upd::before) runs `beckon`, 1.8 s, ease-in-out, infinite, from opacity 0 to 1 at 50 % and back; the
-#     layer is a slightly lighter blue (white on it still 4.5:1) with a 2 px white border inside the box, hard-edged (no glow: the page's states
+#     layer is a deeper light blue (#93c5fd, the dark words on it still 4.5:1) with a 2 px --blue border inside the box, hard-edged (no glow: the page's states
 #     block), never red; the words never dim;
 #   - leaving (no update any more) it fades while its height closes, then is hidden;
 #   - the pointer on the line (pointerenter) stops it, leaving (pointerleave) starts it again;
@@ -12,7 +13,7 @@
 #   - an update under way (download, verify, save, install, wait) and done do not pulse; a failure does not either;
 #   - the About line in Settings never pulses;
 #   - on the top dock the same, the line keeps its pop shadow;
-#   - under reduced motion nothing moves and the Ready line holds a still 2 px white border instead.
+#   - under reduced motion nothing moves and the Ready line holds a still 2 px --blue border instead.
 # The page runs in a frame (the panel's 280 css px, or a wide strip on top), fed made-up states through app.update().
 # Run: python -I tools/test-update-pulse.py
 import html
@@ -64,6 +65,13 @@ MEASURE = r"""<script>
                 barBg: getComputedStyle(el.querySelector(".ubar")).backgroundColor,
                 fill: getComputedStyle(el.querySelector('.ub[data-a="update"]')).backgroundColor,
                 laterBorder: getComputedStyle(el.querySelector('.ub[data-a="later"]')).borderTopColor};
+  for (const a of ["update", "later"]) {  // the keyboard focus ring on the fill
+    const b = el.querySelector(`.ub[data-a="${a}"]`); b.focus({focusVisible: true});
+    out.layout["ring_" + a] = [b.matches(":focus-visible"), getComputedStyle(b).outlineStyle, getComputedStyle(b).outlineColor];
+    b.blur(); }
+  { const b = el.querySelector(".ua .ub"); b.focus({focusVisible: true});
+    out.layout.ring_notes = [b.matches(":focus-visible"), getComputedStyle(b).outlineStyle, getComputedStyle(b).outlineColor];
+    out.layout.notesLine = getComputedStyle(b).textDecorationLine; b.blur(); }
   el.dispatchEvent(new PointerEvent("pointerenter"));
   await wait(30);
   out.at.hover = look();
@@ -145,8 +153,9 @@ def edge_page(dock, reduced=False):
 
 BLUE = "rgb(27, 77, 245)"
 WHITE = "rgb(255, 255, 255)"
-FILL = "rgb(37, 99, 235)"
-PEAK = "rgb(45, 108, 241)"
+INK = "rgb(30, 58, 138)"
+FILL = "rgb(191, 219, 254)"
+PEAK = "rgb(147, 197, 253)"
 STILL = ("wait", "download", "verify", "save", "install", "done", "failed")
 
 
@@ -181,11 +190,12 @@ class Common:
         self.pulses("ready")
         self.pulses("again")
 
-    def test_the_layer_is_a_lighter_blue_and_a_hard_white_border_under_the_words(self):
+    def test_the_layer_is_a_deeper_light_blue_and_a_hard_blue_border_under_the_words(self):
         s = self.o["at"]["ready"]
         self.assertEqual(s["layerBg"], PEAK)
-        self.assertEqual(s["layerShadow"], WHITE + " 0px 0px 0px 2px inset")  # no blurred glow round it
-        self.assertGreaterEqual(contrast(WHITE, PEAK), 4.5)  # the words at the pulse's peak
+        self.assertEqual(s["layerShadow"], BLUE + " 0px 0px 0px 2px inset")  # no blurred glow round it
+        self.assertGreaterEqual(contrast(INK, PEAK), 4.5)  # the words at the pulse's peak
+        self.assertGreaterEqual(contrast(BLUE, FILL), 3)  # the peak's border is seen against the fill
         self.assertEqual((s["layerZ"], s["iso"]), ("-1", "isolate"))
         self.assertEqual(s["words"], "1")
         self.assertEqual(self.o["peak"], [["50%", "1"]])
@@ -216,12 +226,19 @@ class Common:
         self.assertGreaterEqual(o["bar"]["t"], o["line"]["b"])
         self.assertEqual(o["update"]["t"], o["later"]["t"])
         self.assertAlmostEqual(o["update"]["r"] - o["update"]["l"], o["later"]["r"] - o["later"]["l"], delta=1)
-        self.assertEqual((o["barBg"], o["fill"], o["laterBorder"]), ("rgba(0, 0, 0, 0)", WHITE, WHITE))
+        self.assertEqual((o["barBg"], o["fill"], o["laterBorder"]), ("rgba(0, 0, 0, 0)", BLUE, INK))
+        self.assertEqual(o["notesLine"], "underline")
+
+    def test_keyboard_focus_ring_dark_blue_on_the_fill(self):
+        o = self.o["layout"]
+        for k in ("ring_update", "ring_later", "ring_notes"):
+            self.assertEqual(o[k], [True, "solid", INK], k)
+        self.assertGreaterEqual(contrast(INK, FILL), 3)
         self.assertEqual(o["failed"], [["ubar", "ub btn go", "Try Again"], ["ubar", "ub btn", "Later"]])
         for k in ("wait", "download", "verify", "save", "install", "done"):
             self.assertEqual((o[k]["acts"], o[k]["bar"]), ([["ua", "ub", "What's New"]], "none"), k)
 
-    def test_solid_blue_white_words_readable_in_every_state(self):
+    def test_light_blue_dark_words_readable_in_every_state(self):
         for k in ("ready", "hover", "notes") + STILL:
             s = self.o["at"][k]
             self.assertEqual(s["bg"], FILL, k)
@@ -229,10 +246,11 @@ class Common:
                 self.assertNotIn(rgb(color), [(225, 29, 72), (190, 18, 60)], (k, text))  # never red
                 self.assertGreaterEqual(contrast(color, under), 4.5, (k, text, color, under))
         ink = {t: (c, u) for t, c, u in self.o["at"]["ready"]["ink"]}
-        self.assertEqual(ink["Update"], (BLUE, WHITE))
-        self.assertEqual(ink["Later"], (WHITE, FILL))
-        self.assertEqual(ink["What's New"], (WHITE, FILL))
-        self.assertEqual({t: (c, u) for t, c, u in self.o["at"]["failed"]["ink"]}["Try Again"], (BLUE, WHITE))
+        self.assertEqual(ink["Update"], (WHITE, BLUE))
+        self.assertEqual(ink["Later"], (INK, FILL))
+        self.assertEqual(ink["What's New"], (INK, FILL))
+        self.assertEqual(ink["Update available: v1.0.3"], (INK, FILL))
+        self.assertEqual({t: (c, u) for t, c, u in self.o["at"]["failed"]["ink"]}["Try Again"], (WHITE, BLUE))
 
     def test_what_stays_safe_under_the_words_while_offered_and_under_way(self):
         for k in ("ready", "notes", "wait", "download", "verify", "save", "install"):
@@ -263,7 +281,7 @@ class RightDock(Common, unittest.TestCase):
 
     def test_no_pop_shadow_on_the_right_dock(self):
         self.assertFalse(self.o["top"])
-        self.assertEqual(self.o["at"]["ready"]["border"], FILL)  # the fill's own edge at rest
+        self.assertEqual(self.o["at"]["ready"]["border"], "rgb(96, 165, 250)")  # the box's own mid-blue edge at rest
         self.assertNotIn("rgba(10, 26, 64", self.o["at"]["ready"]["shadow"])
 
     def test_right_under_the_header_above_the_search(self):
@@ -289,7 +307,7 @@ class TopDock(Common, unittest.TestCase):
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class ReducedMotion(unittest.TestCase):
-    def test_no_pulse_a_still_white_border(self):
+    def test_no_pulse_a_still_blue_border(self):
         for dock in ("right", "top"):
             o = edge_page(dock, reduced=True)
             self.assertTrue(o["reduced"])
@@ -297,12 +315,12 @@ class ReducedMotion(unittest.TestCase):
             self.assertIn("beckon", r["cls"].split())
             self.assertEqual(r["anim"], "none", dock)
             self.assertEqual(r["layerOpacity"], "0", dock)
-            self.assertEqual(r["border"], WHITE, dock)
-            self.assertIn(WHITE + " 0px 0px 0px 1px inset", r["shadow"], dock)
+            self.assertEqual(r["border"], BLUE, dock)
+            self.assertIn(BLUE + " 0px 0px 0px 1px inset", r["shadow"], dock)
             if dock == "top":
                 self.assertIn("rgba(10, 26, 64, 0.16) 0px 10px 30px", r["shadow"])
             for k in STILL + ("notes",):  # only Ready holds the border
-                self.assertNotEqual(o["at"][k]["border"], WHITE, (dock, k))
+                self.assertNotEqual(o["at"][k]["border"], BLUE, (dock, k))
 
 
 if __name__ == "__main__":
