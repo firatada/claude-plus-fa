@@ -12,8 +12,9 @@
 #                                            command cp-opus-lead, ~/.local/bin/cp-worker(.exe, .cmd), cp-opus-lead(.cmd))
 #   skills/          -> ~/.claude/skills    (save-context-fa, opus-lead-fa: /save-context-fa and /opus-lead-fa;
 #                                            a copy you changed is kept, ~/.claude/state/skills.json says which is ours)
-#   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
-#                                            characters, with the clean-up order and the memory.md rules; never blocks)
+#   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when an .md written passes the budget (memory.md and
+#                                            memory/*.md: the clean-up order and the memory.md rules; any other: plan the
+#                                            split) or a CLAUDE.md passes 200 lines; never blocks)
 #   md-children.py   -> ~/.claude/hooks     (PostToolUse on Read: names a .md file's child files, those whose Parent
 #                                            line links to it, once per session; off with "child_files": false)
 #   hidden-windows.py -> ~/.claude/hooks    (PreToolUse on Bash and PowerShell: asks Claude to start shells, scripts and
