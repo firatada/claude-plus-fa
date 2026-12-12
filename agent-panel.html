@@ -407,6 +407,10 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 /* the words, What's New at the right end of their line, or on a line of its own when both do not fit */
 #upd .ul { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
 #upd .ua { margin-left: auto; white-space: nowrap; }
+/* under the words while the reader may fear for their sessions (ready, and under way): what stays safe
+   (user-facing-text.md "A notice that may worry says what stays safe"); the update restarts Field Agents alone */
+#upd .us { color: var(--on-accent); text-wrap: balance; }
+#upd .us[hidden] { display: none; }
 /* the decisions (design.md "A confirmation is a button, never a link"): two buttons of one width; the one that goes
    ahead white with blue words, Later outlined in white; hovered, the white one takes the light tint and Later a 12 %
    white wash (white on it 5:1) */
@@ -1635,10 +1639,12 @@ const UPD_TEXT = {
   current: u => `Already on v${u.version}.`,
   failed: u => `Update to v${u.version} failed: ${u.error}. You still have v${u.from}.`,
 };
+// under the words where the worry is: an update offered or under way restarts Field Agents alone, never a session
+const UPD_SAFE = new Set(["ready", "wait", "download", "verify", "save", "install"]);
 const UPD_ACTS = {  // [label, what it does (its tooltip), the api call]
   notes: (u, open = updOpen) => [open ? "Hide Notes" : "What's New", open ? "Hides the notes of v" + u.version : "Shows what changed in v" + u.version, null],
   update: u => ["Update", u.current ? `You already have v${u.version}; nothing is downloaded, and this line closes`
-    : `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it; your sessions keep running`, "update_now"],
+    : `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it`, "update_now"],
   retry: u => ["Try Again", `Downloads v${u.version} again and installs it`, "update_now"],
   later: () => ["Later", "Hides this for 24 hours", "update_later"],
   check: () => ["Check for Updates", "Asks GitHub now whether a newer version is out", "check_updates"],
@@ -1692,8 +1698,9 @@ function drawUpd() {
   };
   const decisions = acts.filter(a => a !== "notes").map(button).join("");
   // the words keep their node while only the actions change, so a screen reader hears a new state once
-  if (!el.firstChild || el.firstChild.className !== "ul") el.innerHTML = `<div class="ul"><span class="ut" role="status"></span><span class="ua"></span></div><div class="notes"><div><div class="nb"></div></div></div><div class="ubar"></div>`;
+  if (!el.firstChild || el.firstChild.className !== "ul") el.innerHTML = `<div class="ul"><span class="ut" role="status"></span><span class="ua"></span></div><div class="us">Don't worry, your open sessions keep running.</div><div class="notes"><div><div class="nb"></div></div></div><div class="ubar"></div>`;
   if (el.querySelector(".ut").textContent !== text) el.querySelector(".ut").textContent = text;
+  el.querySelector(".us").hidden = !UPD_SAFE.has(u.phase);
   el.querySelector(".ua").innerHTML = acts.includes("notes") ? button("notes") : "";
   el.querySelector(".ubar").innerHTML = decisions;
   el.querySelector(".ubar").hidden = !decisions;

@@ -46,7 +46,8 @@ MEASURE = r"""<script>
             border: s.borderTopColor, shadow: s.boxShadow, words: getComputedStyle(el.querySelector(".ut")).opacity,
             text: el.querySelector(".ut") ? el.querySelector(".ut").textContent : "", bg: s.backgroundColor,
             // every text on the line with its own colour and the colour under it (its button's, else the line's)
-            ink: [...el.querySelectorAll(".ut, .ub")].map(e => {
+            safe: el.querySelector(".us").hidden ? null : el.querySelector(".us").textContent,
+            ink: [...el.querySelectorAll(".ut, .us:not([hidden]), .ub")].map(e => {
               const c = getComputedStyle(e), under = c.backgroundColor === "rgba(0, 0, 0, 0)" ? s.backgroundColor : c.backgroundColor;
               return [e.textContent, c.color, under]; })};
   };
@@ -58,7 +59,7 @@ MEASURE = r"""<script>
   out.at.ready = look();
   const box = q => { const r = el.querySelector(q).getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
   const acts = () => [...el.querySelectorAll(".ub")].map(b => [b.parentElement.className, b.className, b.textContent]);
-  out.layout = {ready: acts(), words: box(".ut"), link: box(".ua .ub"), line: box(".ul"), bar: box(".ubar"),
+  out.layout = {ready: acts(), words: box(".ut"), link: box(".ua .ub"), line: box(".ul"), safe: box(".us"), bar: box(".ubar"),
                 update: box('.ub[data-a="update"]'), later: box('.ub[data-a="later"]'),
                 barBg: getComputedStyle(el.querySelector(".ubar")).backgroundColor,
                 fill: getComputedStyle(el.querySelector('.ub[data-a="update"]')).backgroundColor,
@@ -231,6 +232,15 @@ class Common:
         self.assertEqual(ink["Later"], (WHITE, BLUE))
         self.assertEqual(ink["What's New"], (WHITE, BLUE))
         self.assertEqual({t: (c, u) for t, c, u in self.o["at"]["failed"]["ink"]}["Try Again"], (BLUE, WHITE))
+
+    def test_what_stays_safe_under_the_words_while_offered_and_under_way(self):
+        for k in ("ready", "notes", "wait", "download", "verify", "save", "install"):
+            self.assertEqual(self.o["at"][k]["safe"], "Don't worry, your open sessions keep running.", k)
+        for k in ("done", "failed"):
+            self.assertIsNone(self.o["at"][k]["safe"], k)
+        o = self.o["layout"]
+        self.assertGreaterEqual(o["safe"]["t"], o["line"]["b"] - 1)  # under "Update available" and What's New
+        self.assertGreaterEqual(o["bar"]["t"], o["safe"]["b"])  # above the buttons
 
     def test_leaving_fades_then_hides(self):
         self.assertIn("going", self.o["leaving"]["cls"].split())
