@@ -2842,8 +2842,27 @@ document.addEventListener("keydown", e => {
   if (nc) { e.preventDefault(); nc.focus(); }  // "Not copied" comes after its box; Tab again goes on (below)
   else if (e.key === "Tab") { e.preventDefault(); tabMove(e.target, e.shiftKey); }
   else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.blur(); }
-  else if (e.key === "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); }  // a line break, never a block
+  else if (e.key === "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); caretInView(); }  // a line break, never a block
 }, true);
+// The caret kept in sight after Shift+Enter: execCommand never scrolls to it as typing does, so with the replies at
+// their end each new line went below what shows and the box seemed not to go down (2026-12-12). A caret between two
+// line breaks has no rect of its own; the character after it (else before it) stands on its line.
+function caretInView() {
+  const s = getSelection();
+  if (!s.rangeCount) return;
+  const r = s.getRangeAt(0), n = r.startContainer, o = r.startOffset;
+  let q = r.getClientRects()[0];
+  if (!q && n.nodeType === 3 && n.nodeValue.length) {
+    const x = document.createRange(), a = o < n.nodeValue.length ? o : o - 1;
+    x.setStart(n, a);
+    x.setEnd(n, a + 1);
+    q = x.getClientRects()[0];
+  }
+  if (!q) return;
+  const b = $("body"), v = b.getBoundingClientRect();
+  if (q.bottom > v.bottom) b.scrollTop += q.bottom - v.bottom;
+  else if (q.top < v.top) b.scrollTop -= v.top - q.top;
+}
 
 // a click (not a drag) on a paragraph opens its box or closes an empty one; where the press went down tells a drag
 // (which draws the area) apart from a click
