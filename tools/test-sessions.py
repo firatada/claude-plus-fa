@@ -104,6 +104,23 @@ class Discovery(unittest.TestCase):
         self.assertEqual(self.ns["parse"](self.path)["first"],
                          "Three live sites: registrar moves --- where does https come from?")
 
+    def test_a_named_session_with_no_prompt_stays_a_closed_card(self):
+        """/rename, then closed before any prompt: what Claude Code leaves (the title lines, the command's system
+        lines and a meta line, no prompt and no reply) is a card with that name, dated when it was named."""
+        sid = {"sessionId": SID}
+        meta = {"type": "user", "isMeta": True, "cwd": HOME, "timestamp": "2026-01-02T03:04:05.000Z",
+                "message": {"role": "user", "content": "<system-reminder>\nThe user named this session.\n</system-reminder>"}}
+        rows = [{"type": "custom-title", "customTitle": "quiet_garden", **sid},
+                {"type": "agent-name", "agentName": "quiet_garden", **sid},
+                {"type": "system", "subtype": "local_command", "cwd": HOME, "timestamp": "2026-01-02T03:04:05.000Z"},
+                meta, {"type": "last-prompt", **sid}, {"type": "cost-state", **sid}]
+        with open(self.path, "wb") as f:
+            f.write("".join(json.dumps(o, separators=(",", ":")) + "\n" for o in rows).encode())
+        s, = self.ns["scan"]({})
+        self.assertEqual((s["title"], s["cwd"], s["status"], s["ctx"], s["headless"]),
+                         ("quiet_garden", HOME, None, None, False))
+        self.assertEqual(s["at"], datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc).timestamp())
+
     def test_searched_once_per_file(self):
         self.write_moved()
         calls = []

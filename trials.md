@@ -1698,3 +1698,9 @@ The maintainer, 2026-12-12 09:25, with two screenshots: "+" → the folder `test
 - Rejected `--name <folder>`: kept for good, Claude Code's summary would never reach the tab or the card, and two sessions of one folder would look the same. Rejected `wt --title`: Claude Code writes over it at once, and `--suppressApplicationTitle` freezes the tab.
 - Measured (`tools/tab-title-trial.py`, hidden pseudo console): `SetConsoleTitleW` from outside reaches the tab's title, stays through 45 s idle, and Claude Code's `ai-title` replaces it 0.7 s after the first prompt. With the panel's `name_tab()`: `✳ Claude Code` at 1.48 s, `✳ work` at 1.54 s, then the summary at the first prompt.
 - Not seen on screen: a real Windows Terminal tab and a classic console window (no test windows).
+
+## 2026-12-12: a named session with no prompt, closed
+
+- Report: a "+" session, renamed, no prompt, its terminal closed, "the card vanished". On the PC its `claude.exe` was still running, its window minimised and hidden, and `scan()` listed it as an open card; what made the card seem gone was not reproduced.
+- Measured on 2.1.346 (pseudo console, throwaway `CLAUDE_CONFIG_DIR`, dummy key, dead API address): `--name` then `/exit` or console closed: no transcript. `/rename` then either: transcript with `cwd`, `--resume` opens it with the name. A made-up file of `custom-title` + `agent-name` only: `No conversation found with session ID`.
+- Kept: no code change, `scan()` already lists the `/rename` shape; pinned in `tools/test-sessions.py`.
