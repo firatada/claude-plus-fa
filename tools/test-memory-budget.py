@@ -1,7 +1,10 @@
 # Unit tests for the memory.md budget hook (memory-budget.py) and its registration:
 #   - the warning: a project memory.md or memory/<topic>.md over 50,000 characters gets the clean-up order and the
-#     memory.md rules; under it, a file under ~/.claude, or another .md says nothing; a shell command counts only a
+#     memory.md rules on every write; under it, or a file under ~/.claude, says nothing; a shell command counts only a
 #     file changed just now; bad input never blocks (exit 0, no output);
+#   - any other .md over the budget gets the plan-the-split message (or the limits doc's section), once per file per
+#     session; a CLAUDE.md past 200 lines (or the stored claude_md_lines) gets its own message, once per file per
+#     session, ~/.claude/CLAUDE.md included and every other file under ~/.claude still skipped;
 #   - the rules are word for word the same in memory-budget.py and context-guard.py;
 #   - install.py registers exactly one PostToolUse entry: on fresh settings, on settings already holding a hand-made
 #     entry for ~/.claude/hooks/memory-budget.py (replaced, never doubled), and on a rerun; other hooks are kept;
@@ -29,11 +32,11 @@ class Base(unittest.TestCase):
         os.makedirs(os.path.join(self.home, ".claude"))
         self.env = dict(os.environ, USERPROFILE=self.home, HOME=self.home)
 
-    def write(self, rel, chars):
+    def write(self, rel, chars, text=None):
         p = os.path.join(self.home, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
-            f.write("x" * chars)
+            f.write("x" * chars if text is None else text)
         return p
 
 
@@ -44,8 +47,20 @@ class Warning(Base):
         self.assertEqual(r.returncode, 0)
         return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else None
 
-    def edit(self, path):
-        return self.hook({"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": self.home})
+    def edit(self, path, sid=None):
+        data = {"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": self.home}
+        if sid:
+            data["session_id"] = sid
+        return self.hook(data)
+
+    def set_doc(self):
+        doc = os.path.join(self.home, "docs", "md-limits.md")
+        with open(os.path.join(self.home, ".claude", "claude-plus.local.json"), "w", encoding="utf-8") as f:
+            json.dump({"limits_doc": doc}, f)
+        return doc
+
+    def lines(self, rel, n):
+        return self.write(rel, 0, "rule\n" * n)
 
     def test_over_budget(self):
         p = self.write("proj/memory.md", 50_001)
@@ -68,9 +83,12 @@ class Warning(Base):
 
     def test_silent(self):
         self.assertIsNone(self.edit(self.write("proj/memory.md", 50_000)))          # at the budget
-        self.assertIsNone(self.edit(self.write("proj/notes.md", 90_000)))           # not a memory file
+        self.assertIsNone(self.edit(self.write("proj/notes.md", 50_000)))
+        self.assertIsNone(self.edit(self.write("proj/notes.txt", 90_000)))          # not an md
         self.assertIsNone(self.edit(self.write(".claude/projects/x/memory/MEMORY.md", 90_000)))  # auto-memory
         self.assertIsNone(self.edit(self.write(".claude/memory.md", 90_000)))
+        self.assertIsNone(self.edit(self.write(".claude/notes.md", 90_000)))
+        self.assertIsNone(self.edit(self.lines(".claude/plugins/x/CLAUDE.md", 300)))  # only ~/.claude/CLAUDE.md
         self.assertIsNone(self.hook("not json"))
         self.assertIsNone(self.hook({"tool_name": "Read", "tool_input": {"file_path": "memory.md"}}))
 
@@ -81,6 +99,76 @@ class Warning(Base):
         old = time.time() - 300
         os.utime(p, (old, old))
         self.assertIsNone(self.hook(cmd))
+
+    def test_any_md_over_budget(self):
+        p = self.write("proj/docs/notes.md", 60_000)
+        msg = self.edit(p)
+        self.assertTrue(msg.startswith("md size: %s is 60,000 characters, over the 50,000 budget; "
+                                       "this file no longer fits one read." % p), msg)
+        for words in ("plan its split", "an existing md whose ## Scope covers it", "a new child md",
+                      "Parent: line", "Show the user the plan", "wait for a yes; nothing moves before it"):
+            self.assertIn(words, msg)
+        self.assertNotIn("How memory.md works", msg)
+        self.assertNotIn("delete lines a newer line replaces", msg)
+        p = self.lines("proj/long.md", 2_001)
+        self.assertIn("%s has 2,001 lines, over the 2,000 lines one Read returns" % p, self.edit(p))
+        for private in ("mindmap", "global CLAUDE.md", "Ada", "firat"):
+            self.assertNotIn(private, msg.replace(self.home, ""))
+
+    def test_any_md_points_at_the_doc(self):
+        doc = self.set_doc()
+        msg = self.edit(self.write("proj/notes.md", 60_000))
+        self.assertIn("Open %s § Splitting an md that does not fit one read and follow it: plan the split" % doc, msg)
+        self.assertIn("show the user the plan and wait for a yes; nothing moves before it", msg)
+
+    def test_once_per_file_per_session(self):
+        p = self.write("proj/notes.md", 60_000)
+        q = self.write("proj/other.md", 60_000)
+        self.assertIsNotNone(self.edit(p, "s-one"))
+        self.assertIsNone(self.edit(p, "s-one"))
+        self.assertIsNotNone(self.edit(q, "s-one"))          # another file
+        self.assertIsNotNone(self.edit(p, "s-two"))          # another session
+        self.assertIsNotNone(self.edit(p))                   # no session id: no record
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".claude", "state", "md-budget", "s-one.json")))
+        m = self.write("proj/memory.md", 60_000)              # memory.md: every write, as before
+        self.assertIsNotNone(self.edit(m, "s-one"))
+        self.assertIsNotNone(self.edit(m, "s-one"))
+
+    def test_old_session_records_go(self):
+        state = os.path.join(self.home, ".claude", "state", "md-budget")
+        os.makedirs(state)
+        old = os.path.join(state, "s-old.json")
+        with open(old, "w", encoding="utf-8") as f:
+            json.dump(["x"], f)
+        t = time.time() - 8 * 86400
+        os.utime(old, (t, t))
+        self.edit(self.write("proj/notes.md", 60_000), "s-new")
+        self.assertFalse(os.path.exists(old))
+
+    def test_claude_md(self):
+        self.assertIsNone(self.edit(self.lines("proj/CLAUDE.md", 200)))
+        self.assertIsNone(self.edit(self.write("proj/x/CLAUDE.md", 0, "x" * 90_000)))  # one long line: its length only
+        p = self.lines("proj/CLAUDE.md", 201)
+        msg = self.edit(p, "s-one")
+        self.assertTrue(msg.startswith("CLAUDE.md length: %s has 201 lines, past the 200 lines Claude Code "
+                                       "recommends for a CLAUDE.md." % p), msg)
+        for words in ("rules that apply only to one kind of task", "the on-demand md whose ## Scope covers it",
+                      "leaving one line in the CLAUDE.md saying when to open it", "wait for a yes"):
+            self.assertIn(words, msg)
+        self.assertNotIn("§", msg)
+        self.assertIsNone(self.edit(p, "s-one"))
+        g = self.lines(".claude/CLAUDE.md", 250)               # the user's global CLAUDE.md
+        self.assertIn("%s has 250 lines" % g, self.edit(g, "s-one"))
+        doc = self.set_doc()
+        self.assertIn("The steps: %s § Splitting an md that does not fit one read." % doc, self.edit(g, "s-two"))
+
+    def test_claude_md_follows_the_watch(self):
+        state = os.path.join(self.home, ".claude", "state", "agent-panel")
+        os.makedirs(state)
+        with open(os.path.join(state, "limits.json"), "w", encoding="utf-8") as f:
+            json.dump({"values": {"claude_md_lines": {"value": 150}}}, f)
+        self.assertIsNone(self.edit(self.lines("proj/CLAUDE.md", 150)))
+        self.assertIn("past the 150 lines", self.edit(self.lines("proj/CLAUDE.md", 151)))
 
     def test_rules_match_context_guard(self):
         hook = load("memory_budget", HOOK)

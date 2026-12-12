@@ -9,7 +9,7 @@
 #     is missing;
 #   - git: in a temp repo, Write and the Last checked update commit only that file (another staged file stays staged);
 #     a doc with changes of the person's own is written but not committed, and says so; outside a repo, no commit;
-#   - memory-budget.py: with limits_doc set, the warning points at "<doc> § Splitting an md that does not fit one read"
+#   - memory-budget.py: with limits_doc set, the memory.md warning points at "<doc> § memory.md over budget"
 #     instead of the clean-up order; the panel's limits_doc() reads the same key;
 #   - the person's own table: on a temp copy of the doc "limits_doc" names, every watched number's row is found by its
 #     name, and a change of each in turn offers Update and writes that row (skipped without "limits_doc").
@@ -346,7 +346,7 @@ class BudgetPointer(unittest.TestCase):
         with open(os.path.join(self.home, ".claude", "claude-plus.local.json"), "w", encoding="utf-8") as f:
             json.dump({"limits_doc": doc}, f)
         msg = self.warn()
-        self.assertIn("Before going on, bring it under: see %s § Splitting an md that does not fit one read." % doc, msg)
+        self.assertIn("Before going on, bring it under: see %s § memory.md over budget." % doc, msg)
         self.assertNotIn("delete lines a newer line replaces", msg)
         self.assertIn("How memory.md works", msg, "the rules still close it")
 
