@@ -1712,3 +1712,14 @@ The maintainer: "when I click the sistem card, sistem's terminal should open and
 - after `claude stop`: `attach` started one worker again on the same transcript and took a prompt.
 - after `claude stop`, `claude --resume <id> --dangerously-skip-permissions`: one `interactive` session with the history, so a closed card needs no change.
 Kept: `attach`. Not tried: `--resume` against a running background session (not needed).
+
+## 2026-12-12: a named session with no prompt, closed
+
+- Report: a "+" session, renamed, no prompt, its terminal closed, "the card vanished". On the PC its `claude.exe` was still running, its window minimised and hidden, and `scan()` listed it as an open card; what made the card seem gone was not reproduced.
+- Measured on 2.1.346 (pseudo console, throwaway `CLAUDE_CONFIG_DIR`, dummy key, dead API address): `--name` then `/exit` or console closed: no transcript. `/rename` then either: transcript with `cwd`, `--resume` opens it with the name. A made-up file of `custom-title` + `agent-name` only: `No conversation found with session ID`.
+- Kept: no code change, `scan()` already lists the `/rename` shape; pinned in `tools/test-sessions.py`.
+
+## 2026-12-12: a New Folder… name kept by the panel
+
+- Approved: keep the card of a session named only by `--name` and closed before a prompt. Kept in `fresh.json`; a double click starts a new session with that name. A new session id: reusing the old one with no transcript was not measured.
+- Checked by unit tests with fake consoles; not installed, not seen on screen.

@@ -2644,7 +2644,7 @@ def start_new(path, launch=open_session, sessions=(), probe=claude_in, watch=Non
     except OSError as e:
         return err("Claude Code could not start in %s: %s" % (name, e.strerror or e))
     if fresh:
-        fresh(sid, title or name, cwd, distro, proc)
+        fresh(sid, title or name, cwd, distro, proc, title)
     if watch and proc is not None:
         watch(proc, name, sid if fresh else None)
     return dict(ok("Starting a new session in %s…" % name), fresh=sid)
@@ -2711,8 +2711,10 @@ def remember_made(path, now=None):
 def save_fresh(fresh):
     """The sessions the "+" menu started that still have a card of their own (Panel.fresh), kept on disk: a panel
     started again (an install, an update, a crash) gives them their card back (load_fresh()), since an open session
-    with no transcript yet is in no other list and so could no longer be renamed from Field Agents."""
-    keep = {sid: {k: f[k] for k in ("title", "cwd", "distro", "born")} for sid, f in fresh.items() if not f["failed"]}
+    with no transcript yet is in no other list and so could no longer be renamed from Field Agents. "name" is the one
+    New Folder… typed: Claude Code writes it nowhere before a first prompt, so it is this file alone that keeps it."""
+    keep = {sid: {k: f.get(k) for k in ("title", "name", "cwd", "distro", "born")}
+            for sid, f in fresh.items() if not f["failed"]}
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
         with open(FRESH_FILE, "w", encoding="utf-8") as f:
@@ -2722,8 +2724,9 @@ def save_fresh(fresh):
 
 
 def load_fresh(live):
-    """save_fresh()'s sessions that are still running (live: running()), as Panel.fresh holds them: no console of
-    this panel's to watch, already seen, no longer pinned on top. One that closed meanwhile is dropped."""
+    """save_fresh()'s sessions that are still running (live: running()) or carry a typed name, as Panel.fresh holds
+    them: no console of this panel's to watch, already seen, no longer pinned on top. A closed one with no name is
+    dropped."""
     try:
         with open(FRESH_FILE, encoding="utf-8") as f:
             got = json.load(f)
@@ -2731,8 +2734,11 @@ def load_fresh(live):
         return {}
     out = {}
     for sid, f in (got.items() if isinstance(got, dict) else ()):
-        if sid in live and isinstance(f, dict) and isinstance(f.get("cwd"), str) and isinstance(f.get("born"), (int, float)):
-            out[sid] = {"id": sid, "title": str(f.get("title") or folder_name(f["cwd"])), "cwd": f["cwd"],
+        if not (isinstance(f, dict) and isinstance(f.get("cwd"), str) and isinstance(f.get("born"), (int, float))):
+            continue
+        name = f.get("name") if isinstance(f.get("name"), str) else None
+        if sid in live or name:
+            out[sid] = {"id": sid, "title": str(f.get("title") or folder_name(f["cwd"])), "name": name, "cwd": f["cwd"],
                         "distro": f.get("distro"), "proc": None, "born": f["born"], "pin": False, "seen": True,
                         "failed": None}
     return out
@@ -10898,14 +10904,17 @@ class Panel:
         return next((s for s in self.sessions if s["id"] == sid), None)
 
     # ----- a session the "+" menu started: its card at once, on top -----
-    def add_fresh(self, sid, name, cwd, distro, proc):
+    def add_fresh(self, sid, name, cwd, distro, proc, typed=None, again=False):
         """start_new() started a session with this id: its card shows now (merge_fresh() after the scan this asks
-        for), marked and pinned on top until the user works in another session; any earlier one loses its pin."""
+        for), marked and pinned on top until the user works in another session; any earlier one loses its pin.
+        typed: the name New Folder… gave it, which keeps its card after it ends with no transcript.
+        again: started from that closed card (open_again())."""
         for f in self.fresh.values():
             f["pin"] = False
         self.launched[sid] = time.time()
-        self.fresh[sid] = {"id": sid, "title": name, "cwd": cwd, "distro": distro, "proc": proc, "born": time.time(),
-                           "pin": True, "seen": False, "failed": None}
+        self.fresh[sid] = {"id": sid, "title": name, "name": typed, "cwd": cwd, "distro": distro, "proc": proc,
+                           "born": time.time(),
+                           "pin": True, "seen": False, "failed": None, "again": again}
         save_fresh(self.fresh)
         self.events.put("refresh")
         if getattr(proc, "pid", None):
@@ -10924,12 +10933,13 @@ class Panel:
     def merge_fresh(self, live=None):
         """Puts the sessions the "+" menu started into self.sessions: a card of their own (placeholder) until Claude
         Code writes a transcript, which scan() then lists under the same id. One whose console ended (or that closed)
-        before it wrote any leaves; a failed one stays for the page to say so (drop_fresh()). The pin ends once
-        another session starts a turn after it was started."""
+        before it wrote any leaves, unless it has a typed name: that one stays as a closed card, in its place by age,
+        until it is opened again (open_again()) or its folder is deleted. A failed one stays for the page to say so
+        (drop_fresh()). The pin ends once another session starts a turn after it was started."""
         if not self.fresh:
             return
         live = running() if live is None else live
-        before = set(self.fresh)
+        before, dirty = set(self.fresh), False
         have = {s["id"]: s for s in self.sessions}
         now = time.time()
         for sid, f in list(self.fresh.items()):
@@ -10940,14 +10950,21 @@ class Panel:
                 f["pin"] = False
             s = have.get(sid)
             if s and not s.get("placeholder"):  # its transcript is listed: the real card from here on
+                if f.get("name"):  # which holds the name now: a Delete of it must not bring this card back
+                    f["name"], dirty = None, True
                 if not f["pin"]:
                     del self.fresh[sid]
                 continue
             ended = f["proc"] is not None and f["proc"].poll() is not None
+            # its session is over with nothing written. A console that ended within QUICK_EXIT is watch_launch()'s to
+            # say (failed) first
+            over = not run and (f["seen"] or (ended and now - f["born"] > QUICK_EXIT + 1))
+            gone = over and not (f.get("name") and (f["distro"] or os.path.isdir(f["cwd"]) or away_of(f)))
+            if over and not gone:
+                self.launched.pop(sid, None)  # closed: a double click may start it again at once
             if f["failed"] and now - f["failed"] < FRESH_FAILED_KEEP:
                 pass
-            # a console that ended within QUICK_EXIT is watch_launch()'s to say (failed); after that, it just leaves
-            elif f["failed"] or (f["seen"] and not run) or (ended and not run and now - f["born"] > QUICK_EXIT + 1):
+            elif f["failed"] or gone:
                 del self.fresh[sid]
                 if s:
                     self.sessions.remove(s)
@@ -10956,13 +10973,47 @@ class Panel:
                 s = {"id": sid, "cwd": f["cwd"], "distro": f["distro"], "title": f["title"], "folder": f["title"],
                      "path": "" if f["distro"] else os.path.join(CLAUDE, "projects", slug(f["cwd"]), sid + ".jsonl"),
                      "at": f["born"], "key": None, "headless": False, "cache": None, "ctx": None, "placeholder": True}
-                self.sessions.insert(0, s)
+                # a closed card goes where its age puts it; a new or running one first
+                at = next((i for i, o in enumerate(self.sessions) if o["at"] < f["born"]), len(self.sessions)) \
+                    if over else 0
+                self.sessions.insert(at, s)
             s["status"], s["pid"] = (run or {}).get("status"), (run or {}).get("pid")
             s["waiting"], s["since"] = (run or {}).get("waiting"), (run or {}).get("since")
             if (run or {}).get("name") and run["name"] != s.get("name"):
                 s["name"] = s["title"] = run["name"]
-        if set(self.fresh) != before:
+        if dirty or set(self.fresh) != before:
             save_fresh(self.fresh)
+
+    def held(self, s):
+        """A closed card held by its typed name alone (merge_fresh()): no transcript, no session, and no console of
+        this panel's still coming up. Its fresh entry, else None."""
+        f = self.fresh.get(s["id"])
+        if not (f and f.get("name") and s.get("placeholder") and not s["status"] and not f["failed"]):
+            return None
+        ended = f["proc"] is None or f["proc"].poll() is not None
+        return f if f["seen"] or ended else None
+
+    def open_again(self, sid, s, f):
+        """A double click on a held() card: a new session in its folder with its name (--name), and the card is that
+        session's from then on. Nothing to resume, so its id is a new one. A start that fails leaves the card."""
+        with self.opening:
+            if self.fresh.get(sid) is not f or time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT:
+                return None
+            self.launched[sid] = time.time()
+        r = start_new(where_of(s), sessions=list(self.sessions), watch=self.watch_launch,
+                      fresh=lambda *a: self.add_fresh(*a, again=True), title=f["name"])
+        if r["err"]:
+            self.launched.pop(sid, None)
+            return r
+        new = r["fresh"]
+        if sid in self.hidden:
+            self.hidden.discard(sid)
+            self.hidden.add(new)
+            save_hidden(self.hidden)
+        self.fresh.pop(sid, None)  # no push here: the refresh add_fresh() asked for swaps the two cards at once
+        self.sessions = [x for x in self.sessions if x["id"] != sid]
+        save_fresh(self.fresh)
+        return r
 
     def fresh_view(self, s):
         """What the page needs of a session the "+" menu started: born (marked a short while), pin (kept on top),
@@ -10975,7 +11026,7 @@ class Panel:
                 out["failed"] = True
         if s.get("placeholder"):
             out["noFile"] = True
-            if f and not f["failed"] and not s["status"] and not f["seen"] and \
+            if f and not f["failed"] and not s["status"] and not f["seen"] and not self.held(s) and \
                     not (f["distro"] and time.time() - f["born"] > QUICK_EXIT):
                 out["starting"] = True
         return out
@@ -11056,7 +11107,8 @@ class Panel:
         self.used = time.time()
         self.unpin(sid)
         s = self.find(sid)
-        if not s or (s.get("placeholder") and not s["status"]):  # still starting: its own console is coming up
+        # still starting: its own console is coming up
+        if not s or (s.get("placeholder") and not s["status"] and not self.held(s)):
             return None
         if not folder_exists(s):
             away = away_of(s)
@@ -11144,6 +11196,11 @@ class Panel:
         self.used = time.time()
         self.unpin(sid)
         s = self.find(sid)
+        f = s and s.get("placeholder") and self.held(s)
+        if f:
+            if not folder_exists(s):
+                return away_err(away_of(s), s["cwd"]) if away_of(s) else None
+            return self.open_again(sid, s, f)
         if s and not s.get("placeholder") and not s["status"] and not folder_exists(s) and away_of(s):
             return away_err(away_of(s), s["cwd"])  # its drive or cloud app is not there: nothing is started
         if not s or not folder_exists(s) or s.get("placeholder"):  # a new session has nothing to resume yet
@@ -11179,7 +11236,9 @@ class Panel:
             if sid:
                 self.launched.pop(sid, None)
             f = self.fresh.get(sid)
-            if f:  # a new session's card says it did not start, on top, then goes (the page takes it out: drop_new())
+            # a new session's card says it did not start, on top, then goes (the page takes it out: drop_new()); one
+            # started again from a held() card stays, closed, with the line under it
+            if f and not f.get("again"):
                 f["failed"] = time.time()
                 for _ in range(40):  # a console that ended at once may come before its card: the line goes under it
                     if self.find(sid):
@@ -11229,6 +11288,13 @@ class Panel:
             return err("That session is gone.")
         if sid in self.returns and self.returns[sid].get("open"):
             return err("It is running on %s. Rename it once it is back on Claude." % self.returns[sid]["via"])
+        f = s.get("placeholder") and self.held(s)
+        if f:  # nothing to write it into yet: the card keeps it and the next start gives it to Claude Code
+            name = name.replace('"', "'")  # it travels inside cmd's quotes (open_session())
+            f["name"] = f["title"] = s["title"] = name
+            save_fresh(self.fresh)
+            self.push()
+            return dict(ok("Renamed to %s" % short(name, end=".")), title=name)
         if s.get("placeholder"):
             why = self.fresh_ready(s)
             if why:
