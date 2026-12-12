@@ -25,7 +25,7 @@ TERMS = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(TERMS)
 
 FUNCS = {"off_taskbar", "not_found", "find_window", "class_of", "window_of", "HIDE_WAIT", "SHOWN_AGAIN", "HIDE_SETTLE",
-         "WHY_NOT"}
+         "WHY_NOT", "background_session"}
 METHODS = ("minimised", "hide_off_taskbar", "hide_terminal", "set_hidden_terms", "show_terminals")
 
 
@@ -261,6 +261,15 @@ class Why(unittest.TestCase):
                                                                                   200: (1, "Code.exe")})
         self.assertEqual((h, why), (None, ("host", "Code.exe")))
         self.assertEqual(nf(why), "Its window was not found: its terminal (Code.exe) does not say which window it is in.")
+
+    def test_a_background_session_is_told_by_its_session_file(self):
+        with tempfile.TemporaryDirectory(prefix="claude-plus-test-") as d:
+            os.mkdir(os.path.join(d, "sessions"))
+            for pid, kind in ((1, "bg"), (2, "interactive")):
+                with open(os.path.join(d, "sessions", "%d.json" % pid), "w", encoding="utf-8") as f:
+                    json.dump({"pid": pid, "kind": kind}, f)
+            is_bg = take(CLAUDE=d, json=json, os=os)["background_session"]
+            self.assertEqual([is_bg(1), is_bg(2), is_bg(3)], [True, False, False])
 
     def test_the_lines(self):
         nf = take()["not_found"]

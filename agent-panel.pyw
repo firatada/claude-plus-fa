@@ -2810,6 +2810,20 @@ def not_found(why):
         "Already open, but its window was not found. Look for it on the taskbar."
 
 
+# the line for a background session's card, shown only when the Reply window cannot show it instead (show_in_reply())
+BACKGROUND = "It is a Claude Code background session, which has no window."
+
+
+def background_session(pid):
+    """Whether this process is a Claude Code background session (its session file says "kind": "bg"): it runs under
+    Claude Code's daemon on a pseudo console of its own, so there is no window to find, by design."""
+    try:
+        with open(os.path.join(CLAUDE, "sessions", "%d.json" % int(pid)), encoding="utf-8") as f:
+            return json.load(f).get("kind") == "bg"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def window_of(pid):
     """The top window showing a console process (find_window()), else None."""
     return find_window(pid)[0]
@@ -6775,6 +6789,8 @@ class Panel:
                         self.leave_box(ev[5:])
                         self.update_reply()
                         self.update_strip()
+                    elif ev == "reply-front":
+                        self.reply_front()
                     elif ev.startswith("tab:"):
                         self.reply_pick, self.pick_why = (ev[4:], time.time()), "tab press"
                         self.update_reply()
@@ -9101,7 +9117,8 @@ class Panel:
         self.alert_away.discard(sid)
         self.show_alert()
         if s and s["status"]:
-            focus_session(s, self.other_names(s))
+            if not focus_session(s, self.other_names(s)) and s.get("pid") and background_session(s["pid"]):
+                self.show_in_reply(sid)
 
     def alert_dismiss(self):
         self.alert_ids = []
@@ -10155,6 +10172,8 @@ class Panel:
             return err('The paste key is not running ("paste_keys" is off), so nothing can be pasted. Use Copy.')
         hwnd = self.window_for(s)
         if not hwnd:
+            if background_session(s["pid"]):
+                return err("%s Use Copy." % BACKGROUND)
             return err("Its terminal window was not found. Use Copy.")
         name = s.get("name") or s.get("title") or "the session"
 
@@ -10906,6 +10925,28 @@ class Panel:
             self.reply_pick, self.pick_why = (sid, time.time()), "card"
             self.events.put("card:" + sid)
 
+    def show_in_reply(self, sid):
+        """A background session's card: its tab in the Reply window, the window switched on, opened and brought
+        forward (the poll loop's "reply-front"). False when the Reply window cannot show it (no tab for it, the
+        screenshot keeper off, the sign-up gate closed, its page not loaded)."""
+        if not (self.reply_mod and self.reply_ready and self.keeping() and not getattr(self, "gated", False)
+                and any(x["s"]["id"] == sid for x in self.tabs)):
+            return False
+        self.pick_card(sid)
+        self.events.put("reply-front")
+        return True
+
+    def reply_front(self):
+        """The Reply window on (kept, as its button does), unfolded and in front."""
+        if not self.reply_on:
+            self.toggle_reply(True)
+        if not self.reply_open:
+            self.set_reply_open(True)
+        else:
+            self.update_strip()
+        if self.reply_now and user32.IsWindowVisible(self.reply_hwnd):
+            bring_front(self.reply_hwnd)
+
     def pressed(self, sid, toggle):
         """click() with follow_terminal() quiet until what it brought forward has settled."""
         self.presses += 1
@@ -10954,6 +10995,8 @@ class Panel:
                 self.put_down(hwnd)
                 return None
             if not focus_session(s, self.other_names(s)):
+                if s.get("pid") and background_session(s["pid"]):  # no terminal: the Reply window is its window
+                    return None if self.show_in_reply(sid) else ok(BACKGROUND)
                 return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))
             hwnd = hwnd or self.window_for(s)
             if toggle:

@@ -111,7 +111,8 @@ class Host:
         ns.update(user32=self.u, window_of=lambda pid: TERM, window_title=lambda h: "✳ invoice",
                   shown_name=lambda t: t[2:], folder_exists=lambda s: True, own=lambda h: h in BAND,
                   press=lambda *k: self.u.rec("press", k), err=lambda t: {"t": t, "err": True},
-                  ok=lambda t: {"t": t, "err": False})
+                  ok=lambda t: {"t": t, "err": False}, background_session=lambda pid: False,
+                  BACKGROUND="background line")
         self.ns = ns
         P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising",
                                               "between", "put_down", "let_down")})
@@ -228,6 +229,46 @@ class TabClick(unittest.TestCase):
         h.tab()
         h.p.click("a")  # raises it, as a first click does
         self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
+
+    def background(self, shows):
+        h = self.host()
+        h.p.window_for = lambda s: None
+        h.ns.update(focus_session=lambda s, others=(): False, background_session=lambda pid: True)
+        h.shown = []
+        h.p.show_in_reply = lambda sid: h.shown.append(sid) or shows
+        return h
+
+    def test_a_background_session_opens_in_the_reply_window_with_no_line(self):
+        h = self.background(True)
+        self.assertIsNone(h.p.click("a"))
+        self.assertEqual((h.shown, h.u.calls), (["a"], []))
+
+    def test_a_background_session_the_reply_window_cannot_show_says_so_and_not_as_an_error(self):
+        h = self.background(False)
+        self.assertEqual(h.p.click("a"), {"t": "background line", "err": False})
+
+    def test_the_reply_window_takes_a_background_session_only_when_it_has_its_tab(self):
+        ns = take(set(), {"show_in_reply", "reply_front"})
+        done = []
+        u = type("U", (), {"IsWindowVisible": lambda self, h: True})()
+        ns["show_in_reply"].__globals__.update(user32=u, bring_front=lambda h: done.append(("front", h)))
+        p = type("P", (), {k: ns[k] for k in ("show_in_reply", "reply_front")})()
+        p.reply_mod, p.reply_ready, p.gated, p.tabs = True, True, False, [{"s": {"id": "a"}}]
+        p.reply_on, p.reply_open, p.reply_now, p.reply_hwnd = False, False, (0, 0, 1, 1), REPLY
+        p.keeping = lambda: True
+        p.pick_card = lambda sid: done.append(("pick", sid))
+        p.events = type("Q", (), {"put": lambda self, e: done.append(("event", e))})()
+        p.toggle_reply = lambda on: done.append(("switch", on))
+        p.set_reply_open = lambda on: done.append(("open", on))
+        self.assertFalse(p.show_in_reply("b"))  # no tab for it
+        p.keeping = lambda: False
+        self.assertFalse(p.show_in_reply("a"))  # the keeper is off: no Reply window
+        self.assertEqual(done, [])
+        p.keeping = lambda: True
+        self.assertTrue(p.show_in_reply("a"))
+        p.reply_front()
+        self.assertEqual(done, [("pick", "a"), ("event", "reply-front"), ("switch", True), ("open", True),
+                                ("front", REPLY)])
 
     def test_no_terminal_window_says_the_cards_line_and_touches_nothing(self):
         h = self.host()
