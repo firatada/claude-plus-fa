@@ -379,35 +379,48 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
   animation: rise .16s var(--ease);
 }
 #note:empty { display: none; }
-/* claude-plus-fa's own update: one quiet box above the bottom link (no window, no popup): the words with What's New at
-   the line's right end, under them the decisions as buttons; What's New opens the release's notes under the words,
-   short and scrollable */
-#upd { margin: 8px var(--edge) 0; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--panel);
-  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--muted); animation: rise .16s var(--ease);
-  position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift); }
+/* claude-plus-fa's own update: one box right under the header (on top: under the strip's right end), no window, no
+   popup, filled solid blue with white words so it is seen (asked 2026-12-12: at the bottom, above Status, nobody
+   noticed it): the words with What's New at the line's right end, under them the decisions as buttons, Update or Try
+   Again white, Later outlined in white; What's New opens the release's notes under the words, short and scrollable.
+   White on --blue is 6.1:1. A failure keeps the fill: its words say it failed (red on blue would be 1.5:1). */
+#upd { flex: none; margin: 0 var(--edge) 10px; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--blue);
+  border: 1px solid var(--blue); font-size: 11px; line-height: 1.45; color: var(--on-accent); animation: rise .16s var(--ease);
+  position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift);
+  --upd-deep: #0d36c4; /* the pulse's peak: a deeper blue, white on it 9:1 (a lighter blue would drop under 4.5:1) */ }
 #upd[hidden] { display: none; }
+#upd :focus-visible { outline-color: var(--on-accent); }  /* the blue ring would vanish on the blue fill */
 /* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
-   waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent. A layer
-   under the words fades in and out every 1.8 s, ease-in-out: at its peak the --hit tint, a 2 px --blue border inside
-   the box (on top the window is clipped to the box), hard-edged, no glow (states block); at rest the quiet line.
-   Only the layer's opacity moves, the words never dim; 0.56 Hz, far under 3 Hz. It stops while the pointer is on the
-   line (.hold), and is not there with What's New open, while updating (the progress words are enough) or on a
-   failure (red stays still). Under reduced motion: no pulse, a still 2 px blue border. */
+   waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent, never red
+   (red blinking is a session asking, red words a failure). A layer under the words fades in and out every 1.8 s,
+   ease-in-out: at its peak the deeper blue and a 2 px white border inside the box (on top the window is clipped to
+   the box), hard-edged, no glow (states block). Only the layer's opacity moves, the words never dim; 0.56 Hz, far
+   under 3 Hz. It stops while the pointer is on the line (.hold), and is not there with What's New open, while
+   updating (the progress words are enough) or on a failure. Under reduced motion: no pulse, a still 2 px white
+   border. */
 #upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--hit); box-shadow: inset 0 0 0 2px var(--blue); opacity: 0;
+  background: var(--upd-deep); box-shadow: inset 0 0 0 2px var(--on-accent); opacity: 0;
   transition: opacity .2s var(--ease); }
 #upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
 @keyframes beckon { 50% { opacity: 1; } }
-#upd .ut { color: var(--text); }
-#upd.err .ut { color: var(--red); }
+#upd .ut { color: var(--on-accent); }
 /* the words, What's New at the right end of their line, or on a line of its own when both do not fit */
 #upd .ul { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
 #upd .ua { margin-left: auto; white-space: nowrap; }
-/* the decisions (design.md "A confirmation is a button, never a link"): two buttons sharing one soft accent strip */
-#upd .ubar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 4px; border-radius: var(--r-ctl);
-  background: var(--sel-bg); }
+/* the decisions (design.md "A confirmation is a button, never a link"): two buttons of one width; the one that goes
+   ahead white with blue words, Later outlined in white; hovered, the white one takes the light tint and Later a 12 %
+   white wash (white on it 5:1) */
+#upd .ubar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 #upd .ubar[hidden] { display: none; }
-#upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; }
+#upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; border-color: var(--on-accent); background: transparent;
+  color: var(--on-accent); transition: transform .16s ease-out, background-color .16s ease-out; }
+#upd .ubar .btn:hover { background: rgba(255, 255, 255, .12); }
+#upd .ubar .btn.go { background: var(--on-accent); color: var(--blue); }
+#upd .ubar .btn.go:hover { background: var(--sel-bg); filter: none; }
+/* leaving (Later, done, Already on) it fades while its height closes, so what is under it slides up (design.md
+   "What opens, appears, leaves or moves is animated") */
+#upd.going { overflow: hidden; opacity: 0; max-height: 0 !important; margin-bottom: 0; padding-top: 0; padding-bottom: 0;
+  border-width: 0; transition: opacity .12s var(--ease), max-height .12s var(--ease), margin .12s var(--ease), padding .12s var(--ease); }
 /* The spending section (drawSpend()): while a session works on API credit, the plan limit used up and until when,
    then one line each for usage credits and the API credit: about what is left of the balance read from its page (or,
    until one is typed in, what it spent since), a small link icon after the last word opening that page. An amount is
@@ -486,8 +499,8 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 :is(#upd, #aupd, #sizes) .ub:not(.btn):hover { text-decoration: underline; }
 :is(#upd, #aupd, #sizes) .ub:not(.btn):focus-visible { border-radius: 2px; }
 /* What's New only opens the notes, no decision: a quiet link */
-#upd .ua .ub:not(.btn) { font-weight: 400; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
-#upd .ua .ub:not(.btn):hover { color: var(--blue); }
+#upd .ua .ub:not(.btn) { font-weight: 400; color: var(--on-accent); text-decoration: underline; text-underline-offset: 2px; }
+#upd .ua .ub:not(.btn):hover { text-decoration-thickness: 2px; }
 :is(#upd, #aupd, #sizes) .usep { color: var(--faint); padding: 0 3px; }  /* not .sep: that is the menus' rule line */
 :is(#upd, #about) .notes { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s var(--ease); }
 #upd.open .notes, #anotes.open { grid-template-rows: 1fr; }
@@ -497,6 +510,7 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 :is(#upd, #about) .nb p { margin: 0 0 4px; }
 :is(#upd, #about) .nb h4 { margin: 4px 0 2px; font-size: 11px; font-weight: 600; }
 :is(#upd, #about) .nb ul { margin: 0 0 4px; padding-left: 16px; }
+#upd .nb { color: var(--on-accent); border-top-color: rgba(255, 255, 255, .4); }  /* the notes on the blue fill */
 #note.err { color: var(--red); border-color: var(--red-tint); }
 /* a standing fact about the whole panel, not a failure of something the reader did */
 #note.warn { color: var(--text); background: var(--amber-tint); border-color: var(--amber-line); }
@@ -725,8 +739,8 @@ body.prefs #prefs {
   .card.ask { background: var(--red-tint); box-shadow: var(--card-shadow), 0 0 0 2px var(--red); }
   /* the working card holds its tint with a stronger ring instead of breathing */
   .card.busy { box-shadow: var(--card-shadow), 0 0 0 2.5px var(--green); }
-  /* the update line waiting for the reader holds a stronger border instead of pulsing */
-  #upd.beckon { border-color: var(--blue); box-shadow: var(--upd-lift), inset 0 0 0 1px var(--blue); }
+  /* the update line waiting for the reader holds a still white border instead of pulsing */
+  #upd.beckon { border-color: var(--on-accent); box-shadow: var(--upd-lift), inset 0 0 0 1px var(--on-accent); }
 }
 
 /* ----- the top dock: one strip, --strip high, over the top edge ----- */
@@ -844,6 +858,7 @@ body.top #drop.open {
       stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
   </button>
 </header>
+<div id="upd" hidden></div>
 <div id="find">
 <label class="search">
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
@@ -899,7 +914,6 @@ body.top #drop.open {
 <!--signup-->
 <div id="bottom">
   <div id="sizes" hidden></div>
-  <div id="upd" hidden></div>
   <div id="note"></div>
   <div id="spend" role="region" aria-label="Spending on extra usage" hidden></div>
   <div id="foot">
@@ -1609,7 +1623,7 @@ function announce(text) { $("live").textContent = ""; requestAnimationFrame(() =
 // state.update: null, or {phase, version, from, notes, got, error}. phase: ready (a newer release), wait (a dictation
 // take first), download, verify, save, install (the updater runs; the panel closes and opens again), done, failed.
 // The wait shows its fixed line alone, no changing lines (waiting.md): the panel around it is still in use.
-let updOpen = false, updKey = "", updHold = false;
+let updOpen = false, updKey = "", updHold = false, updGoing = null;
 const UPD_TEXT = {
   ready: u => `Update available: v${u.version}`,
   wait: u => `Waiting for the dictation to finish before updating to v${u.version}…`,
@@ -1645,7 +1659,21 @@ function updNotes(md) {  // the release's notes (markdown) as plain blocks: head
 }
 function drawUpd() {
   const u = state.update, el = $("upd");
-  if (!u) { el.hidden = true; updKey = ""; updOpen = false; document.body.style.removeProperty("--updh"); return; }
+  if (!u) {  // leaving: it fades while its height closes, then it is hidden
+    updKey = ""; updOpen = false;
+    if (el.hidden || updGoing) return;
+    el.style.maxHeight = el.offsetHeight + "px";
+    el.offsetHeight;  // the height it closes from
+    el.classList.add("going");
+    updGoing = setTimeout(() => {
+      updGoing = null;
+      el.classList.remove("going"); el.style.maxHeight = "";
+      if (state.update) return drawUpd();  // came back while it left
+      el.hidden = true; document.body.style.removeProperty("--updh");
+    }, 130);
+    return;
+  }
+  if (updGoing) { clearTimeout(updGoing); updGoing = null; el.classList.remove("going"); el.style.maxHeight = ""; }
   const acts = u.phase === "ready" ? ["notes", "update", "later"] : u.phase === "failed" ? ["retry", "later"]
     : u.notes ? ["notes"] : [];
   const key = JSON.stringify([u, updOpen]);
@@ -1670,6 +1698,12 @@ function drawUpd() {
   el.querySelector(".ubar").innerHTML = decisions;
   el.querySelector(".ubar").hidden = !decisions;
   el.querySelector(".nb").innerHTML = u.notes ? updNotes(u.notes) : "";
+  updH();
+}
+// on top the notices under the line (size limits, spending, a message) stand --updh lower: its height, measured again
+// once the notes have opened or closed
+function updH() {
+  const el = $("upd");
   if (onTop()) requestAnimationFrame(() => document.body.style.setProperty("--updh", el.hidden ? "0px" : el.offsetHeight + 6 + "px"));
 }
 // ----- the same in the About section (agent-panel.pyw about_view()), whether or not Later hides the line: under the
@@ -1696,7 +1730,7 @@ function drawAbout() {
   const job = !ABOUT_TEXT[u.phase], acts = ABOUT_ACTS[u.phase] || [];
   const text = job ? (UPD_TEXT[u.phase] ? UPD_TEXT[u.phase](u) : "") : ABOUT_TEXT[u.phase](u);
   // the words keep their node, so a screen reader hears each new state once; an update under way is already heard
-  // from the line above Status
+  // from the update line under the header
   if (!el.querySelector(".ut")) el.innerHTML = `<span class="ut" role="status"></span><span class="ua"></span>`;
   el.className = u.phase === "failed" || u.phase === "checkfail" ? "err" : u.phase === "ready" || job ? "new" : "";
   const ut = el.querySelector(".ut");
@@ -1726,7 +1760,7 @@ $("upd").addEventListener("click", e => {
   const b = e.target.closest(".ub");
   if (!b || !state.update) return;
   tipHide();
-  if (b.dataset.a === "notes") { updOpen = !updOpen; drawUpd(); if (onTop()) setTimeout(() => drawUpd(), 220); return; }
+  if (b.dataset.a === "notes") { updOpen = !updOpen; drawUpd(); if (onTop()) setTimeout(updH, 220); return; }
   const call = UPD_ACTS[b.dataset.a](state.update)[2];
   if (call && bridged) api()[call]();
 });

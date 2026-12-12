@@ -1,14 +1,18 @@
-# The update line above Status pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
+# The update line under the header pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
+#   - the line sits right under the header (on top: under the strip's right end), filled solid --blue with white
+#     words, Update / Try Again white with blue words, Later and What's New white on the fill, every text 4.5:1 or
+#     more against what is under it, in every state (failed too: no red on the blue);
 #   - Ready (a newer release, not yet updated or put off with Later): the line carries .beckon and the layer under its
 #     words (#upd::before) runs `beckon`, 1.8 s, ease-in-out, infinite, from opacity 0 to 1 at 50 % and back; the
-#     layer is the --hit tint with a 2 px --blue border inside the box, hard-edged (no glow: the page's states
-#     block); the words never dim;
+#     layer is a deeper blue with a 2 px white border inside the box, hard-edged (no glow: the page's states
+#     block), never red; the words never dim;
+#   - leaving (no update any more) it fades while its height closes, then is hidden;
 #   - the pointer on the line (pointerenter) stops it, leaving (pointerleave) starts it again;
 #   - What's New open stops it, Hide Notes starts it again;
 #   - an update under way (download, verify, save, install, wait) and done do not pulse; a failure does not either;
 #   - the About line in Settings never pulses;
 #   - on the top dock the same, the line keeps its pop shadow;
-#   - under reduced motion nothing moves and the Ready line holds a 2 px blue border instead.
+#   - under reduced motion nothing moves and the Ready line holds a still 2 px white border instead.
 # The page runs in a frame (the panel's 280 css px, or a wide strip on top), fed made-up states through app.update().
 # Run: python -I tools/test-update-pulse.py
 import html
@@ -40,7 +44,11 @@ MEASURE = r"""<script>
             ease: b.animationTimingFunction, count: b.animationIterationCount, layerBg: b.backgroundColor,
             layerShadow: b.boxShadow, layerOpacity: b.opacity, layerZ: b.zIndex, iso: s.isolation,
             border: s.borderTopColor, shadow: s.boxShadow, words: getComputedStyle(el.querySelector(".ut")).opacity,
-            text: el.querySelector(".ut") ? el.querySelector(".ut").textContent : ""};
+            text: el.querySelector(".ut") ? el.querySelector(".ut").textContent : "", bg: s.backgroundColor,
+            // every text on the line with its own colour and the colour under it (its button's, else the line's)
+            ink: [...el.querySelectorAll(".ut, .ub")].map(e => {
+              const c = getComputedStyle(e), under = c.backgroundColor === "rgba(0, 0, 0, 0)" ? s.backgroundColor : c.backgroundColor;
+              return [e.textContent, c.color, under]; })};
   };
   const out = {reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
                top: document.body.classList.contains("top"), at: {}};
@@ -53,7 +61,8 @@ MEASURE = r"""<script>
   out.layout = {ready: acts(), words: box(".ut"), link: box(".ua .ub"), line: box(".ul"), bar: box(".ubar"),
                 update: box('.ub[data-a="update"]'), later: box('.ub[data-a="later"]'),
                 barBg: getComputedStyle(el.querySelector(".ubar")).backgroundColor,
-                fill: getComputedStyle(el.querySelector('.ub[data-a="update"]')).backgroundColor};
+                fill: getComputedStyle(el.querySelector('.ub[data-a="update"]')).backgroundColor,
+                laterBorder: getComputedStyle(el.querySelector('.ub[data-a="later"]')).borderTopColor};
   el.dispatchEvent(new PointerEvent("pointerenter"));
   await wait(30);
   out.at.hover = look();
@@ -79,6 +88,11 @@ MEASURE = r"""<script>
   feed({phase: "ready", version: "1.0.3", from: "1.0.2", notes}, {phase: "ready", version: "1.0.3", notes});
   await wait(20);
   out.at.again = look();
+  el.style.animation = "none";  // its rise in (4 px under, scaled) left out: headless Edge holds it at its start
+  const rect = e => { const r = e.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
+  out.place = {upd: rect(el), header: rect(document.querySelector("header")), find: rect(document.getElementById("find")),
+               foot: rect(document.getElementById("foot")), before: el.previousElementSibling.tagName};
+  el.style.animation = "";
   const a = document.getElementById("aupd");
   out.about = {anim: [a, a.querySelector(".ut")].concat([...a.querySelectorAll(".ub")])
                  .map(e => [getComputedStyle(e).animationName, getComputedStyle(e, "::before").animationName]),
@@ -86,6 +100,11 @@ MEASURE = r"""<script>
   const kf = [...document.styleSheets].flatMap(sh => [...sh.cssRules])
     .find(r => r.type === CSSRule.KEYFRAMES_RULE && r.name === "beckon");
   out.peak = kf ? [...kf.cssRules].map(r => [r.keyText, r.style.opacity]) : null;
+  feed(null);
+  await wait(30);
+  out.leaving = {cls: el.className, hidden: el.hidden};
+  await wait(250);
+  out.left = {cls: el.className, hidden: el.hidden};
   parent.document.getElementById("tout").textContent = JSON.stringify(out);
 })().catch(e => { parent.document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
 </script>"""
@@ -124,7 +143,23 @@ def edge_page(dock, reduced=False):
 
 
 BLUE = "rgb(27, 77, 245)"
+WHITE = "rgb(255, 255, 255)"
+DEEP = "rgb(13, 54, 196)"
 STILL = ("wait", "download", "verify", "save", "install", "done", "failed")
+
+
+def rgb(c):
+    m = re.match(r"rgba?\((\d+), (\d+), (\d+)", c)
+    return tuple(int(x) for x in m.groups())
+
+
+def contrast(a, b):
+    def lum(c):
+        v = [x / 255 for x in rgb(c)]
+        v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
 
 
 class Common:
@@ -144,11 +179,11 @@ class Common:
         self.pulses("ready")
         self.pulses("again")
 
-    def test_the_layer_is_the_tint_and_a_hard_blue_border_under_the_words(self):
+    def test_the_layer_is_a_deeper_blue_and_a_hard_white_border_under_the_words(self):
         s = self.o["at"]["ready"]
-        self.assertEqual(s["layerBg"], "rgb(219, 228, 255)")  # --hit
-        self.assertIn(BLUE + " 0px 0px 0px 2px inset", s["layerShadow"])
-        self.assertEqual(s["layerShadow"], BLUE + " 0px 0px 0px 2px inset")  # no blurred glow round it
+        self.assertEqual(s["layerBg"], DEEP)
+        self.assertEqual(s["layerShadow"], WHITE + " 0px 0px 0px 2px inset")  # no blurred glow round it
+        self.assertGreaterEqual(contrast(WHITE, DEEP), 4.5)  # the words at the pulse's peak
         self.assertEqual((s["layerZ"], s["iso"]), ("-1", "isolate"))
         self.assertEqual(s["words"], "1")
         self.assertEqual(self.o["peak"], [["50%", "1"]])
@@ -179,10 +214,29 @@ class Common:
         self.assertGreaterEqual(o["bar"]["t"], o["line"]["b"])
         self.assertEqual(o["update"]["t"], o["later"]["t"])
         self.assertAlmostEqual(o["update"]["r"] - o["update"]["l"], o["later"]["r"] - o["later"]["l"], delta=1)
-        self.assertEqual((o["barBg"], o["fill"]), ("rgb(237, 242, 255)", BLUE))
+        self.assertEqual((o["barBg"], o["fill"], o["laterBorder"]), ("rgba(0, 0, 0, 0)", WHITE, WHITE))
         self.assertEqual(o["failed"], [["ubar", "ub btn go", "Try Again"], ["ubar", "ub btn", "Later"]])
         for k in ("wait", "download", "verify", "save", "install", "done"):
             self.assertEqual((o[k]["acts"], o[k]["bar"]), ([["ua", "ub", "What's New"]], "none"), k)
+
+    def test_solid_blue_white_words_readable_in_every_state(self):
+        for k in ("ready", "hover", "notes") + STILL:
+            s = self.o["at"][k]
+            self.assertEqual(s["bg"], BLUE, k)
+            for text, color, under in s["ink"]:
+                self.assertNotIn(rgb(color), [(225, 29, 72), (190, 18, 60)], (k, text))  # never red
+                self.assertGreaterEqual(contrast(color, under), 4.5, (k, text, color, under))
+        ink = {t: (c, u) for t, c, u in self.o["at"]["ready"]["ink"]}
+        self.assertEqual(ink["Update"], (BLUE, WHITE))
+        self.assertEqual(ink["Later"], (WHITE, BLUE))
+        self.assertEqual(ink["What's New"], (WHITE, BLUE))
+        self.assertEqual({t: (c, u) for t, c, u in self.o["at"]["failed"]["ink"]}["Try Again"], (BLUE, WHITE))
+
+    def test_leaving_fades_then_hides(self):
+        self.assertIn("going", self.o["leaving"]["cls"].split())
+        self.assertFalse(self.o["leaving"]["hidden"])
+        self.assertTrue(self.o["left"]["hidden"])
+        self.assertNotIn("going", self.o["left"]["cls"].split())
 
     def test_the_about_line_never_pulses(self):
         self.assertIn("v1.0.3 available", self.o["about"]["text"])
@@ -198,8 +252,16 @@ class RightDock(Common, unittest.TestCase):
 
     def test_no_pop_shadow_on_the_right_dock(self):
         self.assertFalse(self.o["top"])
-        line = re.search(r"--line:\s*#(\w{6})", open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8").read()).group(1)
-        self.assertEqual(self.o["at"]["ready"]["border"], "rgb(%d, %d, %d)" % tuple(bytes.fromhex(line)))  # --line, the quiet line at rest
+        self.assertEqual(self.o["at"]["ready"]["border"], BLUE)  # the fill's own edge at rest
+        self.assertNotIn("rgba(10, 26, 64", self.o["at"]["ready"]["shadow"])
+
+    def test_right_under_the_header_above_the_search(self):
+        p = self.o["place"]
+        self.assertEqual(p["before"], "HEADER")
+        self.assertGreaterEqual(p["upd"]["t"], p["header"]["b"])
+        self.assertLessEqual(p["upd"]["t"] - p["header"]["b"], 2)
+        self.assertLess(p["upd"]["b"], p["find"]["t"])
+        self.assertLess(p["upd"]["b"], p["foot"]["t"])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
@@ -210,12 +272,13 @@ class TopDock(Common, unittest.TestCase):
 
     def test_the_line_keeps_its_pop_shadow(self):
         self.assertTrue(self.o["top"])
+        self.assertEqual(self.o["place"]["upd"]["t"], 46 + 6)  # right under the strip
         self.assertIn("rgba(10, 26, 64, 0.16) 0px 10px 30px", self.o["at"]["ready"]["shadow"])
 
 
 @unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
 class ReducedMotion(unittest.TestCase):
-    def test_no_pulse_a_stronger_still_border(self):
+    def test_no_pulse_a_still_white_border(self):
         for dock in ("right", "top"):
             o = edge_page(dock, reduced=True)
             self.assertTrue(o["reduced"])
@@ -223,12 +286,12 @@ class ReducedMotion(unittest.TestCase):
             self.assertIn("beckon", r["cls"].split())
             self.assertEqual(r["anim"], "none", dock)
             self.assertEqual(r["layerOpacity"], "0", dock)
-            self.assertEqual(r["border"], BLUE, dock)
-            self.assertIn(BLUE + " 0px 0px 0px 1px inset", r["shadow"], dock)
+            self.assertEqual(r["border"], WHITE, dock)
+            self.assertIn(WHITE + " 0px 0px 0px 1px inset", r["shadow"], dock)
             if dock == "top":
                 self.assertIn("rgba(10, 26, 64, 0.16) 0px 10px 30px", r["shadow"])
             for k in STILL + ("notes",):  # only Ready holds the border
-                self.assertNotEqual(o["at"][k]["border"], BLUE, (dock, k))
+                self.assertNotEqual(o["at"][k]["border"], WHITE, (dock, k))
 
 
 if __name__ == "__main__":
