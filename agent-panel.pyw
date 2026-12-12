@@ -7905,7 +7905,7 @@ class Panel:
         while True:
             keys = {k: user32.GetAsyncKeyState(k) for k in SWITCH_KEYS}
             if any(v & 0x8001 for v in keys.values()):
-                self.acted, self.acted_how = time.time(), switch_how(keys)
+                self.note_act(keys)
             fg = user32.GetForegroundWindow()
             if fg not in self.wins.values():
                 down = looking = False
@@ -7927,6 +7927,21 @@ class Panel:
                     self.link_click = (root, time.time())
             down = held
             time.sleep(CLICK_EVERY)
+
+    def note_act(self, keys):
+        """A mouse button or a switching key is down: self.acted, which follow_terminal() takes as what brought a
+        terminal forward. A mouse button over a window of this process (a card, a Reply window tab) is not: that
+        press is no act toward a terminal, and it ends what an earlier one counted for, so a terminal that gets the
+        foreground back right after it (a background session's card raises none) does not take the tab."""
+        if not any(keys[k] & 0x8001 for k in (0x09, 0x12, 0x5B, 0x5C)):
+            pt = wt.POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+            h = user32.WindowFromPoint(pt)
+            root = h and user32.GetAncestor(h, 2)  # GA_ROOT
+            if root and own(root):
+                self.acted = 0.0
+                return
+        self.acted, self.acted_how = time.time(), switch_how(keys)
 
     def note_touch(self, fg, keys, before, same):
         """One look at the session window fg in front: a mouse button that went down over it, or a typing key that
@@ -9171,6 +9186,7 @@ class Panel:
         self.alert_away.discard(sid)
         self.show_alert()
         if s and s["status"]:
+            self.pick_card(sid)  # as a card: the click on the alert is no act in the terminal it raises
             if not focus_session(s, self.other_names(s)) and s.get("pid") and background_session(s["pid"]):
                 self.show_in_reply(sid)
 
@@ -9506,10 +9522,11 @@ class Panel:
                 self.press_until = 0.0
             return False
         now, touch = time.time(), self.touch
-        if touch and (touch[0] != raw[0] or now - touch[1] > ACT_WAIT):
-            self.touch = touch = None  # made in a window no longer in front
+        chosen = self.reply_pick[1] if self.reply_pick else 0.0  # a click or key older than this choice is spent
+        if touch and (touch[0] != raw[0] or now - touch[1] > ACT_WAIT or touch[1] < chosen):
+            self.touch = touch = None  # made in a window no longer in front, or before the choice
         if s and self.front_sid != was:
-            if now - self.acted <= ACT_WAIT:
+            if now - self.acted <= ACT_WAIT and self.acted >= chosen:
                 return self.follow(s, self.acted_how or "terminal-click")
             if touch:  # a key switched the tab inside this window (Ctrl+PageDown)
                 return self.follow(s, touch[2])

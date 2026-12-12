@@ -1698,3 +1698,10 @@ The maintainer, 2026-12-12 09:25, with two screenshots: "+" → the folder `test
 - Rejected `--name <folder>`: kept for good, Claude Code's summary would never reach the tab or the card, and two sessions of one folder would look the same. Rejected `wt --title`: Claude Code writes over it at once, and `--suppressApplicationTitle` freezes the tab.
 - Measured (`tools/tab-title-trial.py`, hidden pseudo console): `SetConsoleTitleW` from outside reaches the tab's title, stays through 45 s idle, and Claude Code's `ai-title` replaces it 0.7 s after the first prompt. With the panel's `name_tab()`: `✳ Claude Code` at 1.48 s, `✳ work` at 1.54 s, then the summary at the first prompt.
 - Not seen on screen: a real Windows Terminal tab and a classic console window (no test windows).
+
+## 2026-12-12: a background session's card did not keep its tab
+
+The maintainer, 2026-12-12 ~09:58: "clicking the sistem card does not open it" (a background session, no window). `panel.log`: the Reply window came in front every time; `reply-tab.log`: 1 to 2 s after each `card`, `terminal-click` back to the session of the terminal that had been in front.
+- Cause: `watch_clicks()` took a mouse button anywhere as `acted`, the card's own press included, so that terminal getting the foreground back within `ACT_WAIT` counted as brought forward by the user. A card with a terminal of its own never showed it: the press raises that terminal.
+- Not found out: what handed the foreground back (no line records it; not reproduced on real windows, none of the user's touched). The fix does not depend on it.
+- Fix: a mouse button over the panel's own windows is no act; an act older than the last choice is spent; an alert row picks its session itself. Tests `BackgroundCardSticks` (fake sessions and terminal) fail without the fix. Not tried on the live panel.

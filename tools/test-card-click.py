@@ -7,6 +7,7 @@
 # The .pyw is never imported (that would trip its one-instance mutex): the functions are taken from it by ast; the
 # page's half runs in node.
 import ast, ctypes, json, os, re, subprocess, tempfile, time, unittest
+from ctypes import wintypes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -413,6 +414,66 @@ class PressPicks(unittest.TestCase):
         self.assertEqual(p.reply_pick[0], "b")
         front(20, "b")
         front(10, "a")
+        self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "terminal-click"))
+
+
+class BackgroundCardSticks(unittest.TestCase):
+    """A background session's card (no window): the terminal that was in front stays the front one, or comes back to
+    it, and only the user's own click or key in a terminal after the card moves the tab. Fake sessions, fake
+    terminal."""
+
+    CARD, TERMINAL = 40, 10  # the panel under the pointer, a's terminal
+
+    def panel(self):
+        p = PressPicks.panel(self)
+        under = self.under = [self.CARD]
+        fake = type("U", (), {"GetForegroundWindow": lambda s: self.fg[0], "GetCursorPos": lambda s, pt: 1,
+                              "WindowFromPoint": lambda s, pt: under[0], "GetAncestor": lambda s, h, f: h})()
+        ns = take({"switch_how"}, {"note_act"})
+        ns.update(user32=fake, wt=wintypes, own=lambda h: h == self.CARD)
+        p.note_act = ns["note_act"].__get__(p)
+        p.acted, p.reply_sid = 0.0, "a"
+        self.front = lambda h, name: p.follow_terminal((h, "\u2733 " + name), (h, name))
+        self.front(self.TERMINAL, "a")
+        return p
+
+    def click(self, p, over):
+        self.under[0] = over
+        p.note_act({k: 0x8000 if k == 0x01 else 0 for k in (0x01, 0x02, 0x04, 0x09, 0x12, 0x5B, 0x5C)})
+
+    def test_the_cards_own_click_is_no_act_in_a_terminal(self):
+        p = self.panel()
+        self.click(p, self.CARD)
+        p.card_press("b")
+        p.press_until = 0.0  # PRESS_SETTLE has passed
+        p.reply_sid = "b"  # update_reply() on the "card:" event
+        self.front(42, "Field Agents Reply")  # the Reply window came forward
+        self.assertFalse(self.front(self.TERMINAL, "a"))  # and the foreground went back to the terminal
+        self.assertEqual(p.reply_pick[0], "b")
+        self.assertEqual(self.log[-1], ("a", "ignored: no click or key of yours brought it forward"))
+
+    def test_an_act_older_than_the_card_never_takes_the_tab_back(self):
+        p = self.panel()
+        self.click(p, self.TERMINAL)
+        p.touch = (self.TERMINAL, time.time() - 0.1, "terminal-click")
+        time.sleep(0.05)
+        p.card_press("b")  # by the keyboard: no mouse button
+        p.press_until = 0.0
+        self.front(42, "Field Agents Reply")
+        self.front(self.TERMINAL, "a")
+        p.touch = p.touch and (p.touch[0], p.touch[1] - 0.4, p.touch[2])
+        self.front(self.TERMINAL, "a")
+        self.assertEqual(p.reply_pick[0], "b")
+
+    def test_a_click_in_the_terminal_after_the_card_shows_its_tab(self):
+        p = self.panel()
+        self.click(p, self.CARD)
+        p.card_press("b")
+        p.press_until = 0.0
+        self.front(42, "Field Agents Reply")
+        time.sleep(0.05)
+        self.click(p, self.TERMINAL)
+        self.front(self.TERMINAL, "a")
         self.assertEqual((p.reply_pick[0], p.pick_why), ("a", "terminal-click"))
 
 
