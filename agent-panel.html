@@ -383,23 +383,25 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
    popup, filled solid blue with white words so it is seen (asked 2026-12-12: at the bottom, above Status, nobody
    noticed it): the words with What's New at the line's right end, under them the decisions as buttons, Update or Try
    Again white, Later outlined in white; What's New opens the release's notes under the words, short and scrollable.
-   White on --blue is 6.1:1. A failure keeps the fill: its words say it failed (red on blue would be 1.5:1). */
-#upd { flex: none; margin: 0 var(--edge) 10px; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--blue);
-  border: 1px solid var(--blue); font-size: 11px; line-height: 1.45; color: var(--on-accent); animation: rise .16s var(--ease);
+   The fill is a lighter blue than the accent (asked 2026-12-12: --blue read too dark), white on it 5.2:1. A failure
+   keeps the fill: its words say it failed (red on blue would be 1.5:1). */
+#upd { flex: none; margin: 0 var(--edge) 10px; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--upd-fill);
+  border: 1px solid var(--upd-fill); font-size: 11px; line-height: 1.45; color: var(--on-accent); animation: rise .16s var(--ease);
   position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift);
-  --upd-deep: #0d36c4; /* the pulse's peak: a deeper blue, white on it 9:1 (a lighter blue would drop under 4.5:1) */ }
+  --upd-fill: #2563eb; /* white on it 5.2:1 */
+  --upd-peak: #2d6cf1; /* the pulse's peak: a little lighter still, white on it 4.6:1 (any lighter drops under 4.5:1) */ }
 #upd[hidden] { display: none; }
 #upd :focus-visible { outline-color: var(--on-accent); }  /* the blue ring would vanish on the blue fill */
 /* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
    waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent, never red
    (red blinking is a session asking, red words a failure). A layer under the words fades in and out every 1.8 s,
-   ease-in-out: at its peak the deeper blue and a 2 px white border inside the box (on top the window is clipped to
+   ease-in-out: at its peak the lighter blue and a 2 px white border inside the box (on top the window is clipped to
    the box), hard-edged, no glow (states block). Only the layer's opacity moves, the words never dim; 0.56 Hz, far
    under 3 Hz. It stops while the pointer is on the line (.hold), and is not there with What's New open, while
    updating (the progress words are enough) or on a failure. Under reduced motion: no pulse, a still 2 px white
    border. */
 #upd::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--upd-deep); box-shadow: inset 0 0 0 2px var(--on-accent); opacity: 0;
+  background: var(--upd-peak); box-shadow: inset 0 0 0 2px var(--on-accent); opacity: 0;
   transition: opacity .2s var(--ease); }
 #upd.beckon:not(.hold)::before { animation: beckon 1.8s ease-in-out infinite; }
 @keyframes beckon { 50% { opacity: 1; } }
@@ -412,13 +414,13 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 #upd .us { color: var(--on-accent); text-wrap: balance; }
 #upd .us[hidden] { display: none; }
 /* the decisions (design.md "A confirmation is a button, never a link"): two buttons of one width; the one that goes
-   ahead white with blue words, Later outlined in white; hovered, the white one takes the light tint and Later a 12 %
-   white wash (white on it 5:1) */
+   ahead white with blue words, Later outlined in white; hovered, the white one takes the light tint and Later a 7 %
+   white wash (white on it 4.6:1; 12 % would drop to 4.2:1 on this fill) */
 #upd .ubar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 #upd .ubar[hidden] { display: none; }
 #upd .ubar .btn { flex: 1 1 0; padding: 4px 10px; border-color: var(--on-accent); background: transparent;
   color: var(--on-accent); transition: transform .16s ease-out, background-color .16s ease-out; }
-#upd .ubar .btn:hover { background: rgba(255, 255, 255, .12); }
+#upd .ubar .btn:hover { background: rgba(255, 255, 255, .07); }
 #upd .ubar .btn.go { background: var(--on-accent); color: var(--blue); }
 #upd .ubar .btn.go:hover { background: var(--sel-bg); filter: none; }
 /* leaving (Later, done, Already on) it fades while its height closes, so what is under it slides up (design.md

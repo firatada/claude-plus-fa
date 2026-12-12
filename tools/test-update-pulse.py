@@ -1,10 +1,10 @@
 # The update line under the header pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
-#   - the line sits right under the header (on top: under the strip's right end), filled solid --blue with white
-#     words, Update / Try Again white with blue words, Later and What's New white on the fill, every text 4.5:1 or
+#   - the line sits right under the header (on top: under the strip's right end), filled solid --upd-fill
+#     (#2563eb, a lighter blue than --blue) with white words, Update / Try Again white with blue words, Later and What's New white on the fill, every text 4.5:1 or
 #     more against what is under it, in every state (failed too: no red on the blue);
 #   - Ready (a newer release, not yet updated or put off with Later): the line carries .beckon and the layer under its
 #     words (#upd::before) runs `beckon`, 1.8 s, ease-in-out, infinite, from opacity 0 to 1 at 50 % and back; the
-#     layer is a deeper blue with a 2 px white border inside the box, hard-edged (no glow: the page's states
+#     layer is a slightly lighter blue (white on it still 4.5:1) with a 2 px white border inside the box, hard-edged (no glow: the page's states
 #     block), never red; the words never dim;
 #   - leaving (no update any more) it fades while its height closes, then is hidden;
 #   - the pointer on the line (pointerenter) stops it, leaving (pointerleave) starts it again;
@@ -145,7 +145,8 @@ def edge_page(dock, reduced=False):
 
 BLUE = "rgb(27, 77, 245)"
 WHITE = "rgb(255, 255, 255)"
-DEEP = "rgb(13, 54, 196)"
+FILL = "rgb(37, 99, 235)"
+PEAK = "rgb(45, 108, 241)"
 STILL = ("wait", "download", "verify", "save", "install", "done", "failed")
 
 
@@ -180,11 +181,11 @@ class Common:
         self.pulses("ready")
         self.pulses("again")
 
-    def test_the_layer_is_a_deeper_blue_and_a_hard_white_border_under_the_words(self):
+    def test_the_layer_is_a_lighter_blue_and_a_hard_white_border_under_the_words(self):
         s = self.o["at"]["ready"]
-        self.assertEqual(s["layerBg"], DEEP)
+        self.assertEqual(s["layerBg"], PEAK)
         self.assertEqual(s["layerShadow"], WHITE + " 0px 0px 0px 2px inset")  # no blurred glow round it
-        self.assertGreaterEqual(contrast(WHITE, DEEP), 4.5)  # the words at the pulse's peak
+        self.assertGreaterEqual(contrast(WHITE, PEAK), 4.5)  # the words at the pulse's peak
         self.assertEqual((s["layerZ"], s["iso"]), ("-1", "isolate"))
         self.assertEqual(s["words"], "1")
         self.assertEqual(self.o["peak"], [["50%", "1"]])
@@ -223,14 +224,14 @@ class Common:
     def test_solid_blue_white_words_readable_in_every_state(self):
         for k in ("ready", "hover", "notes") + STILL:
             s = self.o["at"][k]
-            self.assertEqual(s["bg"], BLUE, k)
+            self.assertEqual(s["bg"], FILL, k)
             for text, color, under in s["ink"]:
                 self.assertNotIn(rgb(color), [(225, 29, 72), (190, 18, 60)], (k, text))  # never red
                 self.assertGreaterEqual(contrast(color, under), 4.5, (k, text, color, under))
         ink = {t: (c, u) for t, c, u in self.o["at"]["ready"]["ink"]}
         self.assertEqual(ink["Update"], (BLUE, WHITE))
-        self.assertEqual(ink["Later"], (WHITE, BLUE))
-        self.assertEqual(ink["What's New"], (WHITE, BLUE))
+        self.assertEqual(ink["Later"], (WHITE, FILL))
+        self.assertEqual(ink["What's New"], (WHITE, FILL))
         self.assertEqual({t: (c, u) for t, c, u in self.o["at"]["failed"]["ink"]}["Try Again"], (BLUE, WHITE))
 
     def test_what_stays_safe_under_the_words_while_offered_and_under_way(self):
@@ -262,7 +263,7 @@ class RightDock(Common, unittest.TestCase):
 
     def test_no_pop_shadow_on_the_right_dock(self):
         self.assertFalse(self.o["top"])
-        self.assertEqual(self.o["at"]["ready"]["border"], BLUE)  # the fill's own edge at rest
+        self.assertEqual(self.o["at"]["ready"]["border"], FILL)  # the fill's own edge at rest
         self.assertNotIn("rgba(10, 26, 64", self.o["at"]["ready"]["shadow"])
 
     def test_right_under_the_header_above_the_search(self):
