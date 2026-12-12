@@ -1685,3 +1685,8 @@ Asked: drag the line between two columns so a wrapping cell (a long author name)
 
 ## 2026-12-11: Copy in a code block's head
 - Placed on the head row's right end, outside the `<pre>` (a corner over the code would hide its first line; inside the scrolling pre it would scroll away). Seen in headless Edge, test data only: open, scrolled sideways, shut. Tests: `CodeCopyPage`, `LongCodeHeadPage`, `CodeAnswerPage`, the area/pin/mouse pages.
+
+## 2026-12-12: two cards for one background session, and the card that seemed not to open
+- The maintainer: two "sistem" cards, the active-looking one does not open. The terminal session had gone on in a background one (`--fork-session --resume`); its transcript ends with `{"type":"continued-in",...,"continuedInSessionId"}`. Taken as the signal instead of the fork's command line: it is in the transcript already read (whether a hand-made `--fork-session`, where both can run, writes it was not tried; if both run, both cards show anyway).
+- The click: `reply-tab.log` shows both presses after d7ccc57 choosing the background session's tab (`card`, 09:09:53 and 09:09:57), each followed by `terminal-click` back within 3 s. Whether the Reply window came to the front then is not recorded and was not tried on his windows; it was already at the top left. Added: `reply-front` in `panel.log`, and the card's plain line when it does not come to the front (unit test only).
+- Hidden test instance with a made-up pair (ctx 34 % old, 39 % new): one card, "sistem", 39 %.

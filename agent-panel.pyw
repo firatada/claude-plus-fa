@@ -75,6 +75,22 @@ def shown(s, now, hours):
     return not s.get("headless") or bool(s.get("status")) or now - s["at"] <= hours * 3600
 
 
+def continued(sessions):
+    """The ids of the closed sessions another open one carries on (their "next": moved to the background, or forked
+    there), so only that one has a card. One that runs itself again shows again."""
+    by = {s["id"]: s for s in sessions}
+    out = set()
+    for s in sessions:
+        sid, seen = s.get("next"), set()
+        while not s.get("status") and sid in by and sid not in seen:
+            seen.add(sid)
+            if by[sid].get("status"):
+                out.add(s["id"])
+                break
+            sid = by[sid].get("next")
+    return out
+
+
 # the buttons in an empty answer box of the reply window, in order: the label on the button, the text it puts in
 # the box (said so that any Claude takes it without a rule of its own), the tooltip. "quick_answers" in
 # claude-plus.local.json replaces them (asked 2026-12-06)
@@ -1893,7 +1909,23 @@ def parse(path):
     info["title"] = custom or ai
     info["at"] = last_at(path, size, tail)
     info["cache"] = cache_of(path, size, tail)
+    info["next"] = continued_in(tail)
     return info
+
+
+def continued_in(tail):
+    """The session that carries this transcript on, from Claude Code's own "continued-in" line (written when a session
+    goes on in a background one); None without it, or once a prompt or a reply follows it (resumed here again)."""
+    at = tail.rfind(b'{"type":"continued-in"')
+    if at < 0:
+        return None
+    rest = tail[at:]
+    if b'"type":"user"' in rest or b'"type":"assistant"' in rest:
+        return None
+    try:
+        return json.loads(rest.split(b"\n", 1)[0]).get("continuedInSessionId")
+    except (ValueError, AttributeError):
+        return None
 
 
 def slug(path):
@@ -2145,7 +2177,7 @@ def scan(cache):
                     continue
                 key = "%s|%s" % (st.st_mtime, st.st_size)
                 hit = cache.get(path)
-                if not hit or hit.get("key") != key or "at" not in hit or "cache" not in hit:
+                if not hit or hit.get("key") != key or "at" not in hit or "cache" not in hit or "next" not in hit:
                     old = hit or {}
                     try:
                         hit = dict(parse(path), key=key)
@@ -2176,7 +2208,7 @@ def scan(cache):
                                  "waiting": (run or {}).get("waiting"), "since": (run or {}).get("since"),
                                  "pid": (run or {}).get("pid"), "name": (run or {}).get("name"),
                                  "ctx": read_ctx(sid), "headless": hit.get("entry") == "sdk-cli",
-                                 "cache": hit.get("cache")})
+                                 "cache": hit.get("cache"), "next": hit.get("next")})
     for gone in [p for p in cache if p not in seen]:
         del cache[gone]
     sessions.sort(key=lambda s: s["at"], reverse=True)  # last real activity, newest first (last_at())
@@ -6778,8 +6810,8 @@ class Panel:
                         self.leave_box(ev[5:])
                         self.update_reply()
                         self.update_strip()
-                    elif ev == "reply-front":
-                        self.reply_front()
+                    elif ev.startswith("reply-front:"):
+                        self.reply_front(ev[12:])
                     elif ev.startswith("tab:"):
                         self.reply_pick, self.pick_why = (ev[4:], time.time()), "tab press"
                         self.update_reply()
@@ -10717,6 +10749,7 @@ class Panel:
         credit = credit_view(self.sessions, now)
         leads, models = lead_of(self.sessions, now)
         turns, seen, warn, keep = {}, {}, cache_warning_on(), keepalive_on()
+        carried = continued(self.sessions)  # one card for a session and the background one that goes on with it
 
         def usage(v, fmt):
             try:
@@ -10743,7 +10776,7 @@ class Panel:
                              "agents": [{"name": a["name"], "since": int(a["since"] * 1000), "runs": a.get("runs", 1)}
                                         for a in s.get("agents", [])] if s["status"] else [],
                              **self.fresh_view(s)}
-                            for s in self.sessions if shown(s, now, hours)],
+                            for s in self.sessions if shown(s, now, hours) and s["id"] not in carried],
                "limits": {"five_hour": usage(lim.get("five_hour"), "%H:%M"),
                           "seven_day": usage(lim.get("seven_day"), "%a %H:%M"),
                           "hide5h": not five_hour_window(lim)},
@@ -10922,19 +10955,22 @@ class Panel:
                 and any(x["s"]["id"] == sid for x in self.tabs)):
             return False
         self.pick_card(sid)
-        self.events.put("reply-front")
+        self.events.put("reply-front:" + sid)
         return True
 
-    def reply_front(self):
-        """The Reply window on (kept, as its button does), unfolded and in front."""
+    def reply_front(self, sid):
+        """The Reply window on (kept, as its button does), unfolded and in front; when it does not come to the front,
+        the background session's line under its card."""
         if not self.reply_on:
             self.toggle_reply(True)
         if not self.reply_open:
             self.set_reply_open(True)
         else:
             self.update_strip()
-        if self.reply_now and user32.IsWindowVisible(self.reply_hwnd):
-            bring_front(self.reply_hwnd)
+        came = bool(self.reply_now and user32.IsWindowVisible(self.reply_hwnd) and bring_front(self.reply_hwnd))
+        append_log(PANEL_LOG, "reply-front", str(sid)[:8], "in front" if came else "did not come to the front")
+        if not came:
+            self.card_say(sid, ok(BACKGROUND))
 
     def pressed(self, sid, toggle):
         """click() with follow_terminal() quiet until what it brought forward has settled."""

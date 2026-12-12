@@ -294,7 +294,7 @@ class HeadlessShown(unittest.TestCase):
     NOW = 2_000_000_000
 
     def setUp(self):
-        ns = pyw_functions("shown", "headless_hours", "cache_view", "cache_stage", "cache_warning_on", "CACHE_LEAD", "keepalive_on", "stretch_rec",
+        ns = pyw_functions("shown", "continued", "headless_hours", "cache_view", "cache_stage", "cache_warning_on", "CACHE_LEAD", "keepalive_on", "stretch_rec",
                            "cache_base", "keepalive_fits", "KEEPALIVE_MAX", "KEEPALIVE_MIN_TOKENS",
                            cls_methods=("state",))
         ns.update(HEADLESS_HOURS=24, local=lambda k: None, read_limits=lambda: {}, credit_view=lambda ss, now: {}, lead_of=lambda ss, now: (set(), None), spend_of=lambda c, now: None, where_of=lambda s: s["cwd"],
@@ -328,6 +328,7 @@ class HeadlessShown(unittest.TestCase):
             keeping = lambda self: False
             update_view = lambda self, now=None: None  # the update line: tools/test-updates.py
             about_view = lambda self: None  # the About line's update state: tools/test-updates.py
+            paste_view = lambda self: None  # the paste bubble: tools/test-paste-bubble.py
             sizes_view = lambda self: None  # the size limits line: tools/test-limits.py
             fresh_view = lambda self, s: {}  # a new session's card: tools/test-new-session.py
         self.p = P()
@@ -374,7 +375,7 @@ class LastActivity(unittest.TestCase):
     DAY = 86400
 
     def setUp(self):
-        self.ns = pyw_functions("scan", "parse", "text_of", "prompt_words", "PASTED", "last_at", "TURN_LINE", "AT_LOOK", "SESSION_FILE",
+        self.ns = pyw_functions("scan", "continued_in", "parse", "text_of", "prompt_words", "PASTED", "last_at", "TURN_LINE", "AT_LOOK", "SESSION_FILE",
                                 "slug", "home_of", "find_home", "CWD", "HOME_LOOK", "cache_of", "USAGE_LINE",
                                 "CACHE_LOOK", "TEST_PREFIX", "OLD_TEST_PREFIXES", "is_test_dir", cls_methods=("update_live",))
         self.tmp = tempfile.mkdtemp(prefix="claude-plus-test-at-")

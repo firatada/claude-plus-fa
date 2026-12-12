@@ -11,7 +11,7 @@ import ast, ctypes, datetime, json, msvcrt, os, re, shutil, tempfile, time, unit
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 NAMES = ("TURN_LINE", "AT_LOOK", "HOME_LOOK", "USAGE_LINE", "CACHE_LOOK", "cache_of", "SESSION_FILE", "CWD", "RESUME", "CREATE_NEW_CONSOLE",
-         "text_of", "PASTED", "prompt_words", "last_at", "parse", "slug", "find_home", "home_of", "scan", "folder_exists", "clean", "open_session",
+         "text_of", "PASTED", "continued_in", "continued", "prompt_words", "last_at", "parse", "slug", "find_home", "home_of", "scan", "folder_exists", "clean", "open_session",
          "TEST_PREFIX", "OLD_TEST_PREFIXES", "temp_roots", "TEMP_ROOTS", "is_test_dir")
 SID = "0f0f0f0f-1111-2222-3333-444444444444"
 HOME = "\\\\host\\share\\proj"      # where the session lives now (a UNC folder, as a WSL project is)
@@ -158,6 +158,30 @@ class Discovery(unittest.TestCase):
         took = time.time() - t
         self.assertEqual(s[0]["cwd"], OLD)  # named nowhere it is read: the first folder stands in
         self.assertLess(took, 1.0, "scan of a 1.2 GB transcript took %.2f s" % took)
+
+
+class Continued(unittest.TestCase):
+    """A session gone on in a background one (Claude Code's "continued-in" line): one card for the two."""
+
+    def mark(self, to):
+        return (json.dumps({"type": "continued-in", "sessionId": SID, "continuedInSessionId": to},
+                           separators=(",", ":")) + "\n").encode()
+
+    def test_the_line_counts_only_while_no_conversation_follows_it(self):
+        of = pyw()["continued_in"]
+        tail = line(FAR) + self.mark("fork") + b'{"type":"last-prompt"}\n'
+        self.assertEqual(of(tail), "fork")
+        self.assertIsNone(of(tail + line(FAR, "user")))  # resumed here again
+        self.assertIsNone(of(line(FAR)))
+
+    def test_the_old_card_goes_only_while_the_one_that_carries_it_on_runs(self):
+        gone = pyw()["continued"]
+        row = lambda sid, status=None, next=None: {"id": sid, "status": status, "next": next}
+        self.assertEqual(gone([row("x", next="y"), row("y", "idle")]), {"x"})
+        self.assertEqual(gone([row("x", "idle", "y"), row("y", "idle")]), set())  # both run: two cards
+        self.assertEqual(gone([row("x", next="y"), row("y")]), set())
+        self.assertEqual(gone([row("x", next="y"), row("y", next="z"), row("z", "busy")]), {"x", "y"})
+        self.assertEqual(gone([row("x", next="y"), row("y", next="x")]), set())
 
 
 class Opening(unittest.TestCase):

@@ -251,7 +251,10 @@ class TabClick(unittest.TestCase):
         ns = take(set(), {"show_in_reply", "reply_front"})
         done = []
         u = type("U", (), {"IsWindowVisible": lambda self, h: True})()
-        ns["show_in_reply"].__globals__.update(user32=u, bring_front=lambda h: done.append(("front", h)))
+        comes = [True]
+        ns["show_in_reply"].__globals__.update(user32=u, bring_front=lambda h: done.append(("front", h)) or comes[0],
+                                               append_log=lambda *a: None, PANEL_LOG="", BACKGROUND="background line",
+                                               ok=lambda t: {"t": t, "err": False})
         p = type("P", (), {k: ns[k] for k in ("show_in_reply", "reply_front")})()
         p.reply_mod, p.reply_ready, p.gated, p.tabs = True, True, False, [{"s": {"id": "a"}}]
         p.reply_on, p.reply_open, p.reply_now, p.reply_hwnd = False, False, (0, 0, 1, 1), REPLY
@@ -266,9 +269,14 @@ class TabClick(unittest.TestCase):
         self.assertEqual(done, [])
         p.keeping = lambda: True
         self.assertTrue(p.show_in_reply("a"))
-        p.reply_front()
-        self.assertEqual(done, [("pick", "a"), ("event", "reply-front"), ("switch", True), ("open", True),
+        p.card_say = lambda sid, r: done.append(("say", sid, r["t"], r["err"]))
+        p.reply_front("a")
+        self.assertEqual(done, [("pick", "a"), ("event", "reply-front:a"), ("switch", True), ("open", True),
                                 ("front", REPLY)])
+        del done[:]
+        comes[0] = False  # Windows kept it behind: the card says so, in the plain line
+        p.reply_front("a")
+        self.assertEqual(done[-1], ("say", "a", "background line", False))
 
     def test_no_terminal_window_says_the_cards_line_and_touches_nothing(self):
         h = self.host()

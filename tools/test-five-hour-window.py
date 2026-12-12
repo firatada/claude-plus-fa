@@ -100,7 +100,7 @@ class StateSendsIt(unittest.TestCase):
     """Panel.state() carries limits.hide5h from the rule, with no sessions and stubs for everything else."""
 
     def state(self, lim):
-        ns = pyw("five_hour_window", cls_methods=("state",))
+        ns = pyw("five_hour_window", "continued", cls_methods=("state",))
         ns.update(read_limits=lambda: lim, headless_hours=lambda: 24, credit_view=lambda ss, now: {},
                   cache_warning_on=lambda: False, keepalive_on=lambda: False, spend_of=lambda c, now: None,
                   lead_of=lambda ss, now: (set(), None),
@@ -112,6 +112,7 @@ class StateSendsIt(unittest.TestCase):
             turns, bg_seen = {}, {}
             keeping = lambda self: False
             update_view = lambda self, now=None: None
+            paste_view = lambda self: None
             about_view = lambda self: None
             sizes_view = lambda self: None
         return P().state()["limits"]
