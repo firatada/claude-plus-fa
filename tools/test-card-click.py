@@ -112,7 +112,8 @@ class Host:
         ns.update(user32=self.u, window_of=lambda pid: TERM, window_title=lambda h: "✳ invoice",
                   shown_name=lambda t: t[2:], folder_exists=lambda s: True, own=lambda h: h in BAND,
                   press=lambda *k: self.u.rec("press", k), err=lambda t: {"t": t, "err": True},
-                  ok=lambda t: {"t": t, "err": False}, background_job=lambda pid: None)
+                  ok=lambda t: {"t": t, "err": False}, background_session=lambda pid: False,
+                  BACKGROUND="background line")
         self.ns = ns
         P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising",
                                               "between", "put_down", "let_down")})
@@ -230,37 +231,53 @@ class TabClick(unittest.TestCase):
         h.p.click("a")  # raises it, as a first click does
         self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
 
-    def background(self):
+    def background(self, shows):
         h = self.host()
         h.p.window_for = lambda s: None
-        h.ns.update(focus_session=lambda s, others=(): False, background_job=lambda pid: "1a2b")
-        h.opened = []
-        h.p.open_background = lambda sid, s, job: h.opened.append((sid, job)) or "line"
+        h.ns.update(focus_session=lambda s, others=(): False, background_session=lambda pid: True)
+        h.shown = []
+        h.p.show_in_reply = lambda sid: h.shown.append(sid) or shows
         return h
 
-    def test_a_background_session_with_no_terminal_gets_one(self):
-        h = self.background()
-        self.assertEqual(h.p.click("a"), "line")
-        self.assertEqual((h.opened, h.u.calls), ([("a", "1a2b")], []))
+    def test_a_background_session_opens_in_the_reply_window_with_no_line(self):
+        h = self.background(True)
+        self.assertIsNone(h.p.click("a"))
+        self.assertEqual((h.shown, h.u.calls), (["a"], []))
 
-    def test_its_terminal_is_opened_with_claude_attach_once(self):
-        ns = take(set(), {"open_background"})
-        started, view = [], [None]
-        ns["open_background"].__globals__.update(
-            attach_pid=lambda job: view[0], open_session=lambda s, cmd: started.append(cmd), LAUNCH_WAIT=8,
-            ATTACH="claude attach %s", find_window=lambda pid: (None, "admin"), not_found=lambda why: why,
-            ok=lambda t: {"t": t, "err": False}, err=lambda t: {"t": t, "err": True})
-        p = type("P", (), {"open_background": ns["open_background"]})()
-        p.opening, p.launched = __import__("threading").Lock(), {}
-        p.watch_launch = lambda proc, name, sid: None
-        s = {"folder": "f"}
-        self.assertFalse(p.open_background("a", s, "1a2b")["err"])
-        self.assertIsNone(p.open_background("a", s, "1a2b"))  # still coming up
-        view[0] = 5
-        self.assertIsNone(p.open_background("a", s, "1a2b"))
-        p.launched.clear()  # later: a terminal has it but its window cannot be raised, so no second one
-        self.assertEqual(p.open_background("a", s, "1a2b"), {"t": "admin", "err": True})
-        self.assertEqual(started, ["claude attach 1a2b"])
+    def test_a_background_session_the_reply_window_cannot_show_says_so_and_not_as_an_error(self):
+        h = self.background(False)
+        self.assertEqual(h.p.click("a"), {"t": "background line", "err": False})
+
+    def test_the_reply_window_takes_a_background_session_only_when_it_has_its_tab(self):
+        ns = take(set(), {"show_in_reply", "reply_front"})
+        done = []
+        u = type("U", (), {"IsWindowVisible": lambda self, h: True})()
+        comes = [True]
+        ns["show_in_reply"].__globals__.update(user32=u, bring_front=lambda h: done.append(("front", h)) or comes[0],
+                                               append_log=lambda *a: None, PANEL_LOG="", BACKGROUND="background line",
+                                               ok=lambda t: {"t": t, "err": False})
+        p = type("P", (), {k: ns[k] for k in ("show_in_reply", "reply_front")})()
+        p.reply_mod, p.reply_ready, p.gated, p.tabs = True, True, False, [{"s": {"id": "a"}}]
+        p.reply_on, p.reply_open, p.reply_now, p.reply_hwnd = False, False, (0, 0, 1, 1), REPLY
+        p.keeping = lambda: True
+        p.pick_card = lambda sid: done.append(("pick", sid))
+        p.events = type("Q", (), {"put": lambda self, e: done.append(("event", e))})()
+        p.toggle_reply = lambda on: done.append(("switch", on))
+        p.set_reply_open = lambda on: done.append(("open", on))
+        self.assertFalse(p.show_in_reply("b"))  # no tab for it
+        p.keeping = lambda: False
+        self.assertFalse(p.show_in_reply("a"))  # the keeper is off: no Reply window
+        self.assertEqual(done, [])
+        p.keeping = lambda: True
+        self.assertTrue(p.show_in_reply("a"))
+        p.card_say = lambda sid, r: done.append(("say", sid, r["t"], r["err"]))
+        p.reply_front("a")
+        self.assertEqual(done, [("pick", "a"), ("event", "reply-front:a"), ("switch", True), ("open", True),
+                                ("front", REPLY)])
+        del done[:]
+        comes[0] = False  # Windows kept it behind: the card says so, in the plain line
+        p.reply_front("a")
+        self.assertEqual(done[-1], ("say", "a", "background line", False))
 
     def test_no_terminal_window_says_the_cards_line_and_touches_nothing(self):
         h = self.host()

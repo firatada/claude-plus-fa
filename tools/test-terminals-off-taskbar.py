@@ -11,7 +11,6 @@
 #   killed (as a crash), brought back by a card, shown by Show All Terminals; find_window() on a console, a process
 #   without one, a hidden console and an ended process. The record lives in a temp folder; nothing is left.
 # The .pyw is never imported (that would trip its one-instance mutex): the functions are taken from it by ast.
-import re
 import ast, ctypes, ctypes.wintypes as wt, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,7 +25,7 @@ TERMS = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(TERMS)
 
 FUNCS = {"off_taskbar", "not_found", "find_window", "class_of", "window_of", "HIDE_WAIT", "SHOWN_AGAIN", "HIDE_SETTLE",
-         "WHY_NOT", "background_job", "attach_pid"}
+         "WHY_NOT", "background_session"}
 METHODS = ("minimised", "hide_off_taskbar", "hide_terminal", "set_hidden_terms", "show_terminals")
 
 
@@ -268,17 +267,9 @@ class Why(unittest.TestCase):
             os.mkdir(os.path.join(d, "sessions"))
             for pid, kind in ((1, "bg"), (2, "interactive")):
                 with open(os.path.join(d, "sessions", "%d.json" % pid), "w", encoding="utf-8") as f:
-                    json.dump({"pid": pid, "kind": kind, "jobId": "1a2b"}, f)
-            job = take(CLAUDE=d, json=json, os=os, re=re)["background_job"]
-            self.assertEqual([job(1), job(2), job(3)], ["1a2b", None, None])
-
-    def test_a_background_sessions_window_is_the_attached_terminals(self):
-        lines = {7: "claude.exe --session-id 1a2b-0", 8: "claude.exe attach 1a2bf", 9: 'claude.EXE  attach 1a2b'}
-        ns = take(re=re, procs=lambda: {p: (1, "claude.exe") for p in lines}, command_line=lines.get)
-        self.assertEqual([ns["attach_pid"]("1a2b"), ns["attach_pid"]("ffff")], [9, None])
-        ns["window_of"].__globals__.update(find_window=lambda pid: ({9: 77}.get(pid), None),
-                                           background_job=lambda pid: "1a2b")
-        self.assertEqual(ns["window_of"](7), 77)
+                    json.dump({"pid": pid, "kind": kind}, f)
+            is_bg = take(CLAUDE=d, json=json, os=os)["background_session"]
+            self.assertEqual([is_bg(1), is_bg(2), is_bg(3)], [True, False, False])
 
     def test_the_lines(self):
         nf = take()["not_found"]

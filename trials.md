@@ -1712,6 +1712,7 @@ The maintainer: "when I click the sistem card, sistem's terminal should open and
 - after `claude stop`: `attach` started one worker again on the same transcript and took a prompt.
 - after `claude stop`, `claude --resume <id> --dangerously-skip-permissions`: one `interactive` session with the history, so a closed card needs no change.
 Kept: `attach`. Not tried: `--resume` against a running background session (not needed).
+- Reverted the same day on the maintainer's request (he did not want it): the card brings the Reply window forward again, as after d7ccc57.
 
 ## 2026-12-12: a named session with no prompt, closed
 

@@ -1307,7 +1307,6 @@ VIEW_MIN_W = 480       # logical pixels: the preview is never narrower (its head
 VIEW_MARGIN = 24       # logical pixels the preview keeps from the screen's edges and from the strip
 SESSION_FILE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$")
 RESUME = "claude --resume %s --dangerously-skip-permissions"
-ATTACH = "claude attach %s"  # a background session in a terminal: the same running session, never a second copy
 NEW = "claude --dangerously-skip-permissions --session-id %s"  # a new session from the header's "+" (start_new())
 NAME_VAR = "CLAUDE_PLUS_NAME"  # carries the name New Folder… typed to cmd's --name, so cmd never reads its & or %
 NEW_MAX = 10           # recent folders the "+" menu lists
@@ -2869,38 +2868,23 @@ def not_found(why):
         "Already open, but its window was not found. Look for it on the taskbar."
 
 
-def background_job(pid):
-    """The id `claude attach` takes when this process is a Claude Code background session (its session file says
-    "kind": "bg"), else None. Such a session runs under Claude Code's daemon on a pseudo console of its own, so it has
-    no window of its own, by design."""
+# the line for a background session's card, shown only when the Reply window cannot show it instead (show_in_reply())
+BACKGROUND = "It is a Claude Code background session, which has no window."
+
+
+def background_session(pid):
+    """Whether this process is a Claude Code background session (its session file says "kind": "bg"): it runs under
+    Claude Code's daemon on a pseudo console of its own, so there is no window to find, by design."""
     try:
         with open(os.path.join(CLAUDE, "sessions", "%d.json" % int(pid)), encoding="utf-8") as f:
-            o = json.load(f)
-        job = str(o.get("jobId") or o.get("sessionId") or "")[:36] if o.get("kind") == "bg" else ""
+            return json.load(f).get("kind") == "bg"
     except (OSError, ValueError, TypeError, AttributeError):
-        return None
-    return job if re.fullmatch(r"[\w-]+", job) else None  # it goes into a command line
-
-
-def attach_pid(job):
-    """The process showing background session `job` in a terminal (`claude attach <job>`, started by the panel or by
-    the user; node.exe for an npm install), else None."""
-    want = re.compile(r'\sattach\s+"?%s(?![\w-])' % re.escape(job))
-    for pid, (_, exe) in procs().items():
-        if exe.lower() in ("claude.exe", "node.exe") and want.search(command_line(pid)):
-            return pid
-    return None
+        return False
 
 
 def window_of(pid):
-    """The top window showing a console process (find_window()), else None; a background session's is the window of
-    the terminal attached to it."""
-    hwnd = find_window(pid)[0]
-    if not hwnd:
-        job = background_job(pid)
-        view = job and attach_pid(job)
-        hwnd = view and find_window(view)[0]
-    return hwnd or None
+    """The top window showing a console process (find_window()), else None."""
+    return find_window(pid)[0]
 
 
 def press(*keys):
@@ -3387,8 +3371,7 @@ def close_session(s):
     pid = s.get("pid")
     if not pid:
         return False
-    # a background session's window is only a view on it: closing that would leave the session running
-    hwnd = None if background_job(pid) else window_of(pid)
+    hwnd = window_of(pid)
     others = [o for o in running().values() if o.get("pid") != pid]
     shared = hwnd and any(window_of(o["pid"]) == hwnd for o in others)
     if hwnd and not shared:
@@ -6866,6 +6849,8 @@ class Panel:
                         self.leave_box(ev[5:])
                         self.update_reply()
                         self.update_strip()
+                    elif ev.startswith("reply-front:"):
+                        self.reply_front(ev[12:])
                     elif ev.startswith("tab:"):
                         self.reply_pick, self.pick_why = (ev[4:], time.time()), "tab press"
                         self.update_reply()
@@ -9208,11 +9193,8 @@ class Panel:
         self.show_alert()
         if s and s["status"]:
             self.pick_card(sid)  # as a card: the click on the alert is no act in the terminal it raises
-            job = not focus_session(s, self.other_names(s)) and s.get("pid") and background_job(s["pid"])
-            if job:
-                r = self.open_background(sid, s, job)
-                if r:
-                    self.card_say(sid, r)
+            if not focus_session(s, self.other_names(s)) and s.get("pid") and background_session(s["pid"]):
+                self.show_in_reply(sid)
 
     def alert_dismiss(self):
         self.alert_ids = []
@@ -10267,8 +10249,8 @@ class Panel:
             return err('The paste key is not running ("paste_keys" is off), so nothing can be pasted. Use Copy.')
         hwnd = self.window_for(s)
         if not hwnd:
-            if background_job(s["pid"]):
-                return err("It is a background session with no terminal. Click its card to open one, or use Copy.")
+            if background_session(s["pid"]):
+                return err("%s Use Copy." % BACKGROUND)
             return err("Its terminal window was not found. Use Copy.")
         name = s.get("name") or s.get("title") or "the session"
 
@@ -11078,6 +11060,31 @@ class Panel:
             self.reply_pick, self.pick_why = (sid, time.time()), "card"
             self.events.put("card:" + sid)
 
+    def show_in_reply(self, sid):
+        """A background session's card: its tab in the Reply window, the window switched on, opened and brought
+        forward (the poll loop's "reply-front"). False when the Reply window cannot show it (no tab for it, the
+        screenshot keeper off, the sign-up gate closed, its page not loaded)."""
+        if not (self.reply_mod and self.reply_ready and self.keeping() and not getattr(self, "gated", False)
+                and any(x["s"]["id"] == sid for x in self.tabs)):
+            return False
+        self.pick_card(sid)
+        self.events.put("reply-front:" + sid)
+        return True
+
+    def reply_front(self, sid):
+        """The Reply window on (kept, as its button does), unfolded and in front; when it does not come to the front,
+        the background session's line under its card."""
+        if not self.reply_on:
+            self.toggle_reply(True)
+        if not self.reply_open:
+            self.set_reply_open(True)
+        else:
+            self.update_strip()
+        came = bool(self.reply_now and user32.IsWindowVisible(self.reply_hwnd) and bring_front(self.reply_hwnd))
+        append_log(PANEL_LOG, "reply-front", str(sid)[:8], "in front" if came else "did not come to the front")
+        if not came:
+            self.card_say(sid, ok(BACKGROUND))
+
     def pressed(self, sid, toggle):
         """click() with follow_terminal() quiet until what it brought forward has settled."""
         self.presses += 1
@@ -11127,9 +11134,8 @@ class Panel:
                 self.put_down(hwnd)
                 return None
             if not focus_session(s, self.other_names(s)):
-                job = s.get("pid") and background_job(s["pid"])
-                if job:  # no terminal on it: open one
-                    return self.open_background(sid, s, job)
+                if s.get("pid") and background_session(s["pid"]):  # no terminal: the Reply window is its window
+                    return None if self.show_in_reply(sid) else ok(BACKGROUND)
                 return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))
             hwnd = hwnd or self.window_for(s)
             if toggle:
@@ -11139,25 +11145,6 @@ class Panel:
             self.lift(hwnd)  # the window was just put on top: the panel goes right under it
             return None
         return ok("Double-click to open it.")
-
-    def open_background(self, sid, s, job):
-        """A background session with no terminal: one is opened on it with `claude attach`, the card's name as its
-        title, once per LAUNCH_WAIT. A terminal that has it already and cannot be raised is said so, never doubled."""
-        with self.opening:
-            recent = time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT
-            view = attach_pid(job)
-            if view:
-                return None if recent else err(not_found(find_window(view)[1]))
-            if recent:
-                return None
-            self.launched[sid] = time.time()
-            try:
-                proc = open_session(s, ATTACH % job)
-            except OSError as e:
-                self.launched.pop(sid, None)
-                return err("Its terminal could not open: %s" % (e.strerror or e))
-            self.watch_launch(proc, s["folder"], sid)
-        return ok("Opening its terminal…")
 
     def pick_folder(self, dialog=None):
         """The "+" menu's Choose Folder…: Windows' own folder picker, owned by the panel, opening in the folder of the
