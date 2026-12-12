@@ -36,13 +36,13 @@ class User32:
     together (they stay right above it); every call is recorded."""
 
     def __init__(self, z, fg):
-        self.z, self.fg, self.calls, self.ex = list(z), fg, [], {PANEL: 0x80}
+        self.z, self.fg, self.calls, self.ex, self.iconic = list(z), fg, [], {PANEL: 0x80}, set()
 
     def rec(self, *a):
         self.calls.append(a)
 
     def IsIconic(self, h):
-        return False
+        return h in self.iconic
 
     def IsWindowVisible(self, h):
         return True
@@ -75,6 +75,8 @@ class User32:
 
     def ShowWindow(self, h, cmd):
         self.rec("ShowWindow", h, cmd)
+        if cmd == 9:  # SW_RESTORE
+            self.iconic.discard(h)
         return 1
 
     def SetWindowRgn(self, h, r, redraw):
@@ -99,11 +101,10 @@ class Host:
 
     def __init__(self, z=(TERM, REPLY, STRIP, PANEL, OTHER), fg=PANEL):
         self.u = User32(z, fg)
-        ns = take({"focus_session", "bring_front", "put_away"},
-                  {"click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising", "between", "put_down",
-                   "let_down"})
+        ns = take({"focus_session", "bring_front"},
+                  {"click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising", "between"})
         self.clock, self.later = [100.0], []
-        ns.update(RISE_WAIT=0.6, RAISE_SETTLE=0.3, MIN_FRONT_WAIT=0.5, cloaked=lambda h: False,
+        ns.update(RISE_WAIT=0.6, MIN_FRONT_WAIT=0.5, cloaked=lambda h: False,
                   window_rect=lambda h: (0, 0, 10, 10), window_box=lambda h: (0, 0, 10, 10),
                   terminal_window=lambda h: False,
                   time=type("T", (), {"time": lambda s: self.clock[0], "sleep": lambda s, n: None})(),
@@ -116,16 +117,15 @@ class Host:
                   BACKGROUND="background line")
         self.ns = ns
         P = type("P", (), {k: ns[k] for k in ("click", "lift", "beneath", "own_over", "hover_holds", "quiet", "rising",
-                                              "between", "put_down", "let_down")})
+                                              "between")})
         p = self.p = P()
-        p.hwnd, p.visible, p.dragging, p.hover, p.used, p.raised, p.returns, p.wins = PANEL, True, False, None, 0, None, {}, {}
+        p.hwnd, p.visible, p.dragging, p.hover, p.used, p.returns, p.wins = PANEL, True, False, None, 0, {}, {}
         s = {"id": "a", "pid": 7, "status": "idle", "name": "invoice"}
         p.find = lambda sid: s if sid == "a" else None
         p.band = lambda: BAND
         p.unpin = lambda sid: None
         p.window_for = lambda s: TERM
         p.other_names = lambda s: []
-        p.shown_in_front = lambda s, h: self.u.fg == h and self.u.z[0] == h
 
 
 class CardClick(unittest.TestCase):
@@ -158,18 +158,28 @@ class CardClick(unittest.TestCase):
         self.assertEqual([c for c in h.u.calls if c[0] == "SetWindowPos" and c[1] in BAND], [])
         self.assertEqual(self.band_calls(h.u), [])
 
-    def test_the_same_card_again_only_puts_its_terminal_away(self):
+    def test_the_same_card_again_never_minimises_its_terminal(self):
+        """Every click on an open session's card brings its window forward or leaves it in front (2026-12-12): the
+        second, third and later clicks never minimise it, and nothing of the band moves for them."""
         h = Host(z=(REPLY, STRIP, PANEL, TERM, OTHER), fg=OTHER)
         h.p.click("a")
         before = len(h.u.calls)
-        h.p.click("a")  # the second click of the card's own toggle: its terminal is minimised, as before
+        for _ in range(3):
+            self.assertIsNone(h.p.click("a"))
         again = h.u.calls[before:]
-        # the panel is topmost while the terminal goes, so the next window cannot come over it
-        self.assertEqual(again, [("SetWindowPos", PANEL, -1, 0x13), ("ShowWindow", TERM, 6)])
-        h.u.fg = OTHER
-        target, args = h.later.pop()
-        target(*args)
-        self.assertEqual(h.u.calls[-1], ("SetWindowPos", PANEL, -2, 0x13))  # then an ordinary window again
+        self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)  # SW_MINIMIZE never sent
+        self.assertEqual([c for c in again if c[0] == "SetWindowPos" and c[1] in BAND], [])
+        self.assertEqual(h.u.z[:4], [TERM, REPLY, STRIP, PANEL])
+        self.assertEqual(h.u.fg, TERM)
+        self.assertEqual(h.later, [])  # no thread left to put the panel back after a minimise
+
+    def test_a_minimised_terminal_comes_back_on_any_click(self):
+        h = Host(z=(REPLY, STRIP, PANEL, TERM, OTHER), fg=OTHER)
+        h.p.click("a")
+        h.u.iconic.add(TERM)  # minimised by its own caption button
+        h.p.click("a")
+        self.assertIn(("ShowWindow", TERM, 9), h.u.calls)  # SW_RESTORE
+        self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
 
     def test_a_terminal_not_risen_yet_does_not_take_the_panel_behind_another_window(self):
         h = Host(z=(REPLY, STRIP, PANEL, OTHER, TERM), fg=TERM)  # its foreground event is out, it has not moved
@@ -200,7 +210,7 @@ class TabClick(unittest.TestCase):
         extra = take(set(), {"tab_click", "pressed"})
         extra["tab_click"].__globals__["PRESS_SETTLE"] = 0.5
         h.p.presses, h.p.press_until = 0, 0.0
-        h.p.pressed = lambda sid, toggle: extra["pressed"](h.p, sid, toggle)
+        h.p.pressed = lambda sid: extra["pressed"](h.p, sid)
         h.p.said = []
         h.p.card_say = lambda sid, r: h.p.said.append((sid, r))
         h.tab = lambda sid="a": extra["tab_click"](h.p, sid)
@@ -225,10 +235,10 @@ class TabClick(unittest.TestCase):
         self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
         self.assertEqual(h.u.z[0], TERM)
 
-    def test_a_tab_is_not_the_cards_first_click(self):
+    def test_a_tab_then_the_card_never_minimises(self):
         h = self.host()
         h.tab()
-        h.p.click("a")  # raises it, as a first click does
+        h.p.click("a")  # raises it, as every click does
         self.assertNotIn(("ShowWindow", TERM, 6), h.u.calls)
 
     def background(self, shows):
@@ -331,7 +341,7 @@ class PressPicks(unittest.TestCase):
         p.find = sessions.get
         p.events = type("Q", (list,), {"put": list.append})()
         p.clicked = []
-        p.click = lambda sid, toggle=True: p.clicked.append((sid, toggle, p.presses))
+        p.click = lambda sid: p.clicked.append((sid, p.presses))
         for n in ("card_press", "pick_card", "pressed", "follow_terminal", "follow", "ignored", "typed_here"):
             setattr(p, n, ns[n].__get__(p))
         return p
@@ -340,7 +350,7 @@ class PressPicks(unittest.TestCase):
         p = self.panel()
         p.card_press("b")
         self.assertEqual((p.reply_pick[0], p.pick_why, p.events), ("b", "card", ["card:b"]))
-        self.assertEqual(p.clicked, [("b", True, 1)])
+        self.assertEqual(p.clicked, [("b", 1)])
         self.assertEqual(p.presses, 0)
 
     def test_a_closed_card_is_picked_for_when_it_opens(self):

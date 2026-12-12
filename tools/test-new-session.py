@@ -116,7 +116,7 @@ def panel():
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
                      + method("open", 2, "self.launched") + method("add_fresh", 8) + method("merge_fresh", 2)
                      + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
-                     + method("fresh_ready", 3) + method("unwritten", 2) + method("click", 3, "put_away")
+                     + method("fresh_ready", 3) + method("unwritten", 2) + method("click", 2, "focus_session")
                      + method("rename", 3, "fresh_ready") + method("held", 2) + method("open_again", 4),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)

@@ -55,10 +55,10 @@ class User32:
         self.calls.append(("SetWindowPos", h, after))
 
 
-ns = take({"RECENT_TERMINALS", "note_terminal", "last_terminal", "bring_front", "tray_stale", "put_away"}, {},
+ns = take({"RECENT_TERMINALS", "note_terminal", "last_terminal", "bring_front", "tray_stale"}, {},
           ("tray_click", "follow_front"))
 note_terminal, last_terminal, RECENT_TERMINALS = ns["note_terminal"], ns["last_terminal"], ns["RECENT_TERMINALS"]
-tray_stale, put_away = ns["tray_stale"], ns["put_away"]
+tray_stale = ns["tray_stale"]
 
 TERM, TERM2, TERM3, CHROME, TASKBAR, PANEL = 10, 11, 12, 20, 30, 40
 OWN = {PANEL}  # the panel's own windows
@@ -229,7 +229,7 @@ class TrayThenCard(unittest.TestCase):
         procs = []
 
         class P:
-            visible, dragging, shots, wins, terminals, used, raised = True, False, None, {1: TERM, 2: TERM2}, [TERM], 0.0, None
+            visible, dragging, shots, wins, terminals, used = True, False, None, {1: TERM, 2: TERM2}, [TERM], 0.0
 
             def lift(self, h):
                 pass
@@ -254,11 +254,9 @@ class TrayThenCard(unittest.TestCase):
 
 
 class CardAfterTray(unittest.TestCase):
-    """The reported sequence: a tray click brings back the last terminal, then a click on that terminal's own card.
-    It is the first click on that card: the window stays in front (raised again); minimised, it went to the taskbar
-    and Windows handed the foreground to the browser under it, so no terminal was left on screen. Only a second
-    click on the card, while the window its first click raised is still in front, puts it away. Panel.click() and
-    the foreground hook (follow_front()) run on a fake user32; focus_session() only records."""
+    """A tray click brings back the last terminal, then clicks on cards: every click on an open session's card
+    brings its window forward or leaves it in front; no click ever minimises it (2026-12-12). Panel.click() and the
+    foreground hook (follow_front()) run on a fake user32; focus_session() only records."""
 
     SID = {TERM: "a", TERM2: "b", TERM3: "c"}
 
@@ -268,7 +266,7 @@ class CardAfterTray(unittest.TestCase):
         u.GetWindowThreadProcessId = lambda h, ref: 0
         u.UnhookWinEvent = lambda h: None
         self.u, self.top = u, CHROME
-        c = take({"put_away", "note_terminal", "RECENT_TERMINALS"}, {}, ("click", "shown_in_front", "shared", "follow_front"))
+        c = take({"note_terminal", "RECENT_TERMINALS"}, {}, ("click", "shared", "follow_front"))
         c.update(user32=u, own=OWN.__contains__, wt_window=lambda h: False, tidy_window=lambda h, w: False, top_window=lambda: self.top, window_title=lambda h: "",
                  folder_exists=lambda s: True, ok=lambda t: t, err=lambda t: ("err", t),
                  focus_session=self.focus, WINEVENTPROC=lambda f: f, SetWinEventHook=lambda *a: self.procs.append(a[3]) or 0,
@@ -277,14 +275,13 @@ class CardAfterTray(unittest.TestCase):
                  wt=types.SimpleNamespace(DWORD=lambda: types.SimpleNamespace(value=0)), time=__import__("time"))
         sessions = {sid: {"id": sid, "status": "idle", "pid": h, "name": sid} for h, sid in self.SID.items()}
         p = types.SimpleNamespace(visible=True, dragging=False, shots=None, wins={h: h for h in self.SID}, terminals=[],
-                                  used=0.0, raised=None, front=CHROME, returns={})
+                                  used=0.0, front=CHROME, returns={})
         p.find = sessions.get
         p.unpin = lambda sid: None  # a new session's pin: tools/test-new-session.py
         p.window_for = lambda s: s["pid"]
         p.other_names = lambda s: set()
         p.lift = p.stay_over = lambda h: None
-        p.put_down = lambda h: self.u.ShowWindow(h, 6)  # keeping the panel on screen: tools/test-card-click.py
-        for m in ("click", "shown_in_front", "shared", "follow_front"):
+        for m in ("click", "shared", "follow_front"):
             setattr(p, m, types.MethodType(c[m], p))
         p.follow_front()  # the hook is refused (0): it returns without a message loop
         self.p, self.on_front = p, self.procs[0]
@@ -316,20 +313,22 @@ class CardAfterTray(unittest.TestCase):
         self.assertEqual(self.raised_by, [TERM])
         self.assertEqual(self.u.fg, TERM)
 
-    def test_second_click_on_that_card_puts_it_away(self):
+    def test_second_and_third_click_on_that_card_keep_it_in_front(self):
         self.come_forward(TERM)
         self.card(TERM)
         self.card(TERM)
-        self.assertEqual(self.minimised(), [TERM])
+        self.card(TERM)
+        self.assertEqual(self.minimised(), [])
+        self.assertEqual(self.raised_by, [TERM, TERM, TERM])
+        self.assertEqual(self.u.fg, TERM)
 
-    def test_third_click_brings_it_back(self):
+    def test_click_after_its_own_minimise_brings_it_back(self):
         self.card(TERM)
-        self.card(TERM)
-        self.u.iconic.add(TERM)
+        self.u.iconic.add(TERM)    # minimised by its caption button
         self.come_forward(CHROME)  # Windows hands the foreground on
         self.top = CHROME
         self.card(TERM)
-        self.assertEqual(self.minimised(), [TERM])
+        self.assertEqual(self.minimised(), [])
         self.assertEqual(self.raised_by, [TERM, TERM])
 
     def test_terminal_windows_activated_after_a_minimise_then_the_tray_then_its_card(self):
@@ -366,16 +365,6 @@ class CardAfterTray(unittest.TestCase):
         self.top = CHROME          # another window covers it, the foreground unchanged
         self.card(TERM)
         self.assertEqual(self.minimised(), [])
-
-
-class PutAway(unittest.TestCase):
-    def test_rule(self):
-        self.assertTrue(put_away(("a", TERM), "a", TERM, lambda: True))
-        self.assertFalse(put_away(None, "a", TERM, lambda: True))
-        self.assertFalse(put_away(("b", TERM), "a", TERM, lambda: True))   # another tab's card raised it
-        self.assertFalse(put_away(("a", TERM2), "a", TERM, lambda: True))
-        self.assertFalse(put_away(("a", TERM), "a", TERM, lambda: False))  # no longer in front
-        self.assertFalse(put_away(("a", None), "a", None, lambda: True))
 
 
 class TrayIcon(unittest.TestCase):

@@ -1395,7 +1395,6 @@ FRESH_FAILED_KEEP = 30  # seconds a failed new session's card stays at most (the
 LIFT_AGAIN = (0.1, 0.2, 0.4, 0.8)  # seconds between looks after a session's window comes to the front (stay_over)
 MIN_FRONT_WAIT = 0.5  # seconds a minimised session window is given to hand the foreground on (stay_on_screen)
 RISE_WAIT = 0.6       # seconds a terminal asked to the front has to rise before the panel goes under it (rising())
-RAISE_SETTLE = 0.3    # seconds the next window is given to raise itself after a card put its terminal away (let_down)
 TIDY_WAIT = 0.3       # seconds a terminal stays in front before the other terminals are minimised (tidy)
 HOVER_WAIT = 0.3      # seconds the pointer rests on a covered panel before it comes up, and is away from it before
                       # the panel goes back under the window that covered it (hover_turn)
@@ -2964,16 +2963,6 @@ def tray_stale(at, used, front_own, before_own):
     comes in. Acted on then, the click would hide the panel under the pointer (the panel in front: the toggle hides
     it) or raise the last terminal over the window the card just brought forward."""
     return used > at or (front_own and not before_own)
-
-
-def put_away(raised, sid, hwnd, shown):
-    """A click on an open session's card minimises its window only as the second click of the card's own toggle:
-    raised is (session id, window) the last card click brought forward, kept while nothing else comes to the front
-    (follow_front() drops it), and shown() says that window is still showing in front (shown_in_front()). A window
-    that came forward any other way (a tray click bringing back the last terminal, the taskbar, Alt+Tab, Windows
-    after another window was minimised) is raised by the first click on its card: minimised then, it went to the
-    taskbar and Windows handed the foreground to the window under it (the browser), so no terminal was left."""
-    return bool(hwnd) and raised == (sid, hwnd) and shown()
 
 
 def last_terminal(recent, alive):
@@ -6668,7 +6657,6 @@ class Panel:
         self.typed_seen = {}  # session -> when its last typed prompt was written (typed_here())
         self.terminals = []  # session terminals, newest in front first (note_terminal(), read by tray_click())
         self.used = 0.0  # when the panel was last used: a card clicked or opened, one of its windows in front (tray_stale)
-        self.raised = None  # (session id, window) the last card click raised, while nothing else came forward (put_away)
         # a covered panel, strip or Reply window brought up (with the rest of the band) by the pointer resting on it
         # (hover_turn): {"above": the window that covered it, "fg": the foreground then, "at": when, "left": when the
         # pointer left them}, None otherwise; hover_on: the band window the pointer is on; hover_from: when it moved
@@ -7404,8 +7392,6 @@ class Panel:
                 return
             self.before = (self.front, time.time())  # on_gone(): a closed window hands the foreground on first
             self.front = hwnd
-            if self.raised and self.raised[1] != hwnd:
-                self.raised = None  # another window came forward: a click on the card is a first click again
             wins = set(self.wins.values())
             if tidy_window(hwnd, wins):
                 self.tidy_soon(hwnd)
@@ -7618,28 +7604,6 @@ class Panel:
                 found = bool(b) and any(b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3] for r in band)
             h = user32.GetWindow(h, 2)
         return False
-
-    def put_down(self, hwnd):
-        """The card's second press: its terminal is minimised and the panel stays on screen all along. Windows raises
-        the next window over every ordinary one, the panel too, which stay_on_screen() only mends afterwards: the
-        panel vanished and came back. So it is topmost while the terminal goes, until the next window is up
-        (let_down())."""
-        flags = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
-        user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
-        user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-        threading.Thread(target=self.let_down, args=(hwnd,), daemon=True).start()
-
-    def let_down(self, hwnd):
-        """The panel an ordinary window again once the window that follows a put-away terminal has risen: over it, or
-        right under it when it is a terminal (a terminal in front is never covered by the band)."""
-        end = time.time() + MIN_FRONT_WAIT
-        while user32.GetForegroundWindow() in (hwnd, None, 0) and time.time() < end:
-            time.sleep(0.01)
-        time.sleep(RAISE_SETTLE)
-        fg = user32.GetForegroundWindow()
-        under = fg and fg != hwnd and not own(fg) and (fg in set(self.wins.values()) or terminal_window(fg))
-        # under a window that is not topmost, or HWND_NOTOPMOST: either ends the panel's being topmost
-        user32.SetWindowPos(self.hwnd, fg if under else -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
     def stay_over(self, hwnd):
         """The foreground event can arrive before the terminal has raised itself (its own thread does that, a moment
@@ -8071,21 +8035,6 @@ class Panel:
             wins[s["pid"]] = h
             self.wins = wins
         return h
-
-    def shown_in_front(self, s, hwnd):
-        """The session's window is showing and in front: it was the foreground window before the click on the panel
-        (or still is, when the click did not activate the panel) AND it is the top ordinary window right now. The
-        foreground alone is not enough: a raised window can be the foreground window while another one covers it.
-        In a terminal holding several tabs, only while the session's own tab shows."""
-        if user32.IsIconic(hwnd):
-            return False
-        fg = user32.GetForegroundWindow()
-        if fg and own(fg):
-            fg = self.front
-        if fg != hwnd or top_window() != hwnd:
-            return False
-        name = s.get("name")
-        return not self.shared(s, hwnd) or not name or name in window_title(hwnd)
 
     def other_names(self, s):
         """The names every other listed session goes by (its name, its title), as a terminal tab would show them."""
@@ -11052,7 +11001,7 @@ class Panel:
         """A press on a card: the Reply window shows that session's tab at once, by the press itself (its terminal
         may already be in front, show another tab, or not be found), then the card's click."""
         self.pick_card(sid)
-        return self.pressed(sid, True)
+        return self.pressed(sid)
 
     def pick_card(self, sid):
         """The card's session is the one chosen. A closed one has no tab yet: it shows once it has opened (the
@@ -11086,11 +11035,11 @@ class Panel:
         if not came:
             self.card_say(sid, ok(BACKGROUND))
 
-    def pressed(self, sid, toggle):
+    def pressed(self, sid):
         """click() with follow_terminal() quiet until what it brought forward has settled."""
         self.presses += 1
         try:
-            return self.click(sid, toggle=toggle)
+            return self.click(sid)
         finally:
             self.press_until = time.time() + PRESS_SETTLE
             self.presses -= 1
@@ -11105,13 +11054,13 @@ class Panel:
                 pass
 
     def tab_click(self, sid):
-        """A Reply window tab: the card's click, except that it never puts the window away, so the tab already shown
-        brings its terminal forward too. What the card would say goes under that card, never in a popup."""
-        r = self.pressed(sid, False)
+        """A Reply window tab: the card's click, so the tab already shown brings its terminal forward too. What the
+        card would say goes under that card, never in a popup."""
+        r = self.pressed(sid)
         if r:
             self.card_say(sid, r)
 
-    def click(self, sid, toggle=True):
+    def click(self, sid):
         self.used = time.time()
         self.unpin(sid)
         s = self.find(sid)
@@ -11127,22 +11076,12 @@ class Panel:
         if sid in self.returns and self.returns[sid]["open"]:
             return self.raise_return(sid)
         if s["status"]:
-            # a second click on the card puts away the window its first click raised (put_away()); a window that
-            # came forward any other way (the tray, the taskbar) is raised by this click, never minimised by it
-            hwnd = self.window_for(s)
-            if toggle and put_away(self.raised, sid, hwnd, lambda: self.shown_in_front(s, hwnd)):
-                self.raised = None
-                self.put_down(hwnd)
-                return None
+            # every click brings the session's window forward (or leaves it in front); a click never minimises it
             if not focus_session(s, self.other_names(s)):
                 if s.get("pid") and background_session(s["pid"]):  # no terminal: the Reply window is its window
                     return None if self.show_in_reply(sid) else ok(BACKGROUND)
                 return err(not_found(find_window(s["pid"])[1] if s.get("pid") else None))
-            hwnd = hwnd or self.window_for(s)
-            if toggle:
-                self.raised = (sid, hwnd) if hwnd else None
-            elif self.raised and self.raised[0] != sid:
-                self.raised = None  # a tab brought another window forward
+            hwnd = self.window_for(s)
             self.lift(hwnd)  # the window was just put on top: the panel goes right under it
             return None
         return ok("Double-click to open it.")
@@ -11241,14 +11180,11 @@ class Panel:
         threading.Thread(target=run, daemon=True).start()
 
     def raise_return(self, sid):
-        """A click on the card of a session still running on GLM or Codex: that window comes up (a second click
-        while it is in front puts it away), as for an open session; the model does not change."""
+        """A click on the card of a session still running on GLM or Codex: that window comes up (or stays in front;
+        a click never minimises it), as for an open session; the model does not change."""
         hwnd = self.return_window(sid)
         if not hwnd:
             return err("Its %s window was not found. Look for it on the taskbar." % self.returns[sid]["via"])
-        if user32.GetForegroundWindow() == hwnd:
-            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-            return None
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
         user32.SetForegroundWindow(hwnd)

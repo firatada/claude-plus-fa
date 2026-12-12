@@ -2899,8 +2899,7 @@ addEventListener("click", e => { if (swallow) { swallow = false; e.stopPropagati
 // An open session comes forward on a single click; a closed one opens only on a double click,
 // so a stray click never starts a session.
 // the answer to a single click waits a moment, so a double click never flashes "Double-click to open it." first
-// A second click on an open session's card minimises the window its first click raised (the panel decides), so the
-// second click of a double click is ignored: a double click counts as one click there, not as raise and minimise.
+// The second click of a double click is ignored: on an open session's card a double click counts as one click.
 let dblAt = 0, firstClick = null;
 // Only a press the user made counts as one (it chooses the Reply window's tab): the primary button down and up on the
 // same card, or Enter or Space on the focused card. A click event that comes with neither does nothing.

@@ -1,7 +1,7 @@
 # Tests for a session terminal that Windows Terminal minimises to the notification area ("minimizeToNotificationArea":
 # true in its settings): minimised, Windows Terminal hides the window (IsIconic and not IsWindowVisible, no taskbar
 # button). The panel must still find it as the session's window, treat it as minimised (not in front, not gone), bring
-# it back restored and in front on a card click, and send it back to the notification area on the card's second click.
+# it back restored and in front on a card click (every click; a card's click never minimises it).
 # Run: python -I tools/test-tray-terminal.py --windows
 #      Opens one throwaway Windows Terminal window (wt.exe -w new) running a sleeping Python, and only that window is
 #      minimised, restored and raised; no key is sent (bring_front()'s lone Alt is stubbed and counted). Every other
@@ -18,9 +18,9 @@ if WINDOWS:
 with open(os.path.join(HERE, "..", "agent-panel.pyw"), encoding="utf-8") as f:
     TREE = ast.parse(f.read())
 
-FUNCS = {"LIFT_AGAIN", "MIN_FRONT_WAIT", "TERMINAL_CLASSES", "terminal_window", "CLAUDE_TITLE", "window_of", "bring_front", "top_window", "focus_session", "put_away", "last_terminal",
+FUNCS = {"LIFT_AGAIN", "MIN_FRONT_WAIT", "TERMINAL_CLASSES", "terminal_window", "CLAUDE_TITLE", "window_of", "bring_front", "top_window", "focus_session", "last_terminal",
          "shown_name", "window_title", "find_window", "class_of", "alive"}
-METHODS = ("shown_in_front", "shared", "stay_on_screen", "over", "surface", "beneath")
+METHODS = ("shared", "stay_on_screen", "over", "surface", "beneath")
 keep = [n for n in TREE.body if isinstance(n, ast.Assign) and any(getattr(t, "id", None) in FUNCS for t in n.targets)]
 keep += [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in FUNCS]
 for c in [n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "Panel"]:
@@ -116,7 +116,7 @@ class TrayTerminal(unittest.TestCase):
 
     def to_tray(self):
         if u.IsWindowVisible(self.hwnd):  # never to a hidden one: see test_5
-            u.ShowWindow(self.hwnd, 6)  # SW_MINIMIZE: what the card's second click sends
+            u.ShowWindow(self.hwnd, 6)  # SW_MINIMIZE: what its caption button sends
         self.assertTrue(wait(lambda: not u.IsWindowVisible(self.hwnd)), "Windows Terminal did not hide it")
         self.assertTrue(u.IsIconic(self.hwnd))
 
@@ -128,11 +128,6 @@ class TrayTerminal(unittest.TestCase):
         self.to_tray()
         self.assertEqual(ns["window_of"](self.pid), self.hwnd)  # find_windows(), window_for(), in_front()
         self.assertEqual(ns["last_terminal"]([self.hwnd], lambda h: u.IsWindow(h)), self.hwnd)  # tray_click()
-        s = {"id": "a", "pid": self.pid, "name": "zz"}
-        p = self.panel()
-        p.front = self.hwnd  # even when it was the last window in front before it went
-        self.assertFalse(p.shown_in_front(s, self.hwnd))  # so a card click raises it, never minimises
-        self.assertFalse(ns["put_away"](("a", self.hwnd), "a", self.hwnd, lambda: p.shown_in_front(s, self.hwnd)))
         self.assertNotEqual(ns["top_window"](), self.hwnd)
 
     def test_3_card_click_brings_it_back_restored_and_on_top(self):
@@ -147,19 +142,9 @@ class TrayTerminal(unittest.TestCase):
         if not PRESSED:  # the foreground needs no lone Alt when Windows grants it; with the stub nothing was pressed
             self.assertEqual(u.GetForegroundWindow(), self.hwnd)
 
-    def test_4_second_click_sends_it_back(self):
-        ns["bring_front"](self.hwnd)
-        self.assertTrue(wait(lambda: ns["top_window"]() == self.hwnd))
-        s = {"id": "a", "pid": self.pid, "name": "zz"}
-        p = self.panel()
-        p.front = self.hwnd
-        if u.GetForegroundWindow() == self.hwnd:
-            self.assertTrue(ns["put_away"](("a", self.hwnd), "a", self.hwnd, lambda: p.shown_in_front(s, self.hwnd)))
-        self.to_tray()
-
     def test_5_minimise_on_a_hidden_window_puts_it_on_the_taskbar(self):
-        # why put_away() must see the window showing in front: SW_MINIMIZE to a window already in the notification
-        # area shows it again, minimised, as a taskbar button, and Windows Terminal does not hide it a second time
+        # a platform fact: SW_MINIMIZE to a window already in the notification area shows it again, minimised, as a
+        # taskbar button, and Windows Terminal does not hide it a second time
         self.to_tray()
         u.ShowWindow(self.hwnd, 6)
         self.assertTrue(wait(lambda: u.IsWindowVisible(self.hwnd)))

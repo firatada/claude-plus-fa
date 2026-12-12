@@ -1727,3 +1727,6 @@ Kept: `attach`. Not tried: `--resume` against a running background session (not 
 
 ## 2026-12-12 Two "sistem" cards with neither running
 The maintainer: after closing the terminal opened from sistem's card, Field Agents showed two "sistem" cards. The old transcript still ends with its `continued-in` line (read, `next` set), but `continued()` hid it only while the new session ran; with both closed it showed both. Fix: the old card stays out whenever the new session's transcript is listed, unless the old one runs again. Tests on a made-up pair of transcripts (`tools/test-sessions.py` `Continued`) fail without the fix.
+
+## 2026-12-12: a card's click never minimises its terminal
+The maintainer (agreed ~10:45): every click on an open session's card brings its window forward or leaves it in front. Until then a second click on the same card minimised the window its first click raised (`put_away()`, `put_down()`, `let_down()`, `self.raised`, `shown_in_front()`, `RAISE_SETTLE`), and a click on a GLM or Codex window already in front minimised it (`raise_return()`). All removed; the page still counts a double click as one click. Checked with fake windows only: `tools/test-card-click.py`, `test-tray-front.py`, `test-new-session.py`, `test-away.py`; `test-tray-terminal.py --windows` not run (it opens a Windows Terminal window).
