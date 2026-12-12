@@ -1705,3 +1705,10 @@ The maintainer, 2026-12-12 ~09:58: "clicking the sistem card does not open it" (
 - Cause: `watch_clicks()` took a mouse button anywhere as `acted`, the card's own press included, so that terminal getting the foreground back within `ACT_WAIT` counted as brought forward by the user. A card with a terminal of its own never showed it: the press raises that terminal.
 - Not found out: what handed the foreground back (no line records it; not reproduced on real windows, none of the user's touched). The fix does not depend on it.
 - Fix: a mouse button over the panel's own windows is no act; an act older than the last choice is spent; an alert row picks its session itself. Tests `BackgroundCardSticks` (fake sessions and terminal) fail without the fix. Not tried on the live panel.
+
+## 2026-12-12 A background session's card opens its terminal
+The maintainer: "when I click the sistem card, sistem's terminal should open and I continue where I left off." Replaces d7ccc57's Reply window. Throwaway session `claude --bg --model haiku` in a `claude-plus-test-` folder, 2.1.346, `claude attach <id>` in a hidden pseudo console:
+- running: same process, no new `claude` session; a typed prompt went into the same transcript; ending the terminal left the background process running (`unwatched`).
+- after `claude stop`: `attach` started one worker again on the same transcript and took a prompt.
+- after `claude stop`, `claude --resume <id> --dangerously-skip-permissions`: one `interactive` session with the history, so a closed card needs no change.
+Kept: `attach`. Not tried: `--resume` against a running background session (not needed).
