@@ -1,5 +1,5 @@
-// claude-plus-api: sign-up and consent log for claude-plus-fa.
-// Cloudflare Worker + D1. No secrets here: RESEND_API_KEY and ATTEST_KEY are Worker secrets.
+// claude-plus-api: sign-up and consent log for claude-plus-fa, and the bug reports Field Agents sends.
+// Cloudflare Worker + D1. No secrets here: RESEND_API_KEY, ATTEST_KEY and ADMIN_KEY are Worker secrets.
 // Never log an e-mail, a token or an IP.
 
 import { verificationMail, verifyPage, languageOf, languageAccepted } from "./mail.js";
@@ -15,6 +15,16 @@ export const MARKETING_RECORD_KEEP_YEARS = 5;  // after /delete, marketing conse
 export const UNVERIFIED_ACCOUNT_DAYS = 7;      // an account never verified is deleted after this
 export const ATTEST_DAYS = 90;                 // a sign-up attestation is good this long; the app renews it daily
 export const MAX_BODY_BYTES = 2048;
+// Bug reports (POST /report, Field Agents' "Report a Bug"):
+export const REPORT_MAX_BYTES = 4000000;        // one report, pictures included (the request body)
+export const REPORT_IMAGE_MAX_BYTES = 1200000;  // one picture (PNG)
+export const REPORT_IMAGES_MAX = 3;             // one per claude-plus window: panel, Reply window, screenshot strip
+export const REPORT_TEXT_MAX = 4000;            // "What happened?", characters
+export const REPORT_LOG_MAX = 24000;            // the tail of panel.log, characters
+export const REPORT_ACTIONS_MAX = 60;           // the last actions, lines (the app keeps 50)
+export const REPORTS_PER_DAY = 50;              // reports a UTC day, all users
+export const REPORT_STORE_MAX_BYTES = 200000000; // all reports waiting at once (D1 Free: 500 MB a database)
+export const REPORT_KEEP_DAYS = 30;             // a report the maintainer has not fetched is deleted after this
 export const DEFAULT_MAIL_FROM = "no-reply@firatada.com";
 export const MAIL_NAME = "Field Agents";
 export const PUBLIC_URL = "https://claude-plus-api.firatada-com.workers.dev"; // where the cron's mails point; var PUBLIC_URL overrides
@@ -68,7 +78,7 @@ async function readBody(request, spec) {
 }
 
 async function limited(env, request, kind) {
-  const rl = kind === "status" ? env.RL_STATUS : env.RL_STRICT;
+  const rl = kind === "status" ? env.RL_STATUS : kind === "report" ? env.RL_REPORT : env.RL_STRICT;
   if (!rl) return false;
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   try { return !(await rl.limit({ key: kind + ":" + ip })).success; } catch { return false; }
@@ -384,8 +394,110 @@ async function remove(env, request, t) {
   return json(200, { ok: true });
 }
 
+// ---- bug reports ----
+// The body is application/octet-stream: 4 bytes (big-endian) giving the head's length, the head (JSON, UTF-8), then
+// each picture's PNG bytes one after another, in the order and sizes the head lists. Raw bytes rather than base64 in
+// JSON, so the Worker decodes nothing large (the free plan allows 10 ms of CPU a call).
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const REPORT_WINDOWS = new Set(["panel", "reply", "strip"]);
+const str = (max, min = 0) => (v) => typeof v === "string" && v.length <= max && v.trim().length >= min;
+const REPORT_SPEC = {
+  text: [str(REPORT_TEXT_MAX, 1), true],
+  email: [is.email, false],
+  version: [str(40), true],
+  windows: [str(120), true],
+  scale: [str(120), true],
+  log: [str(REPORT_LOG_MAX), true],
+  actions: [(v) => Array.isArray(v) && v.length <= REPORT_ACTIONS_MAX && v.every(str(300)), true],
+  images: [(v) => Array.isArray(v) && v.length <= REPORT_IMAGES_MAX && v.every((i) =>
+    i && typeof i === "object" && !Array.isArray(i) && Object.keys(i).sort().join() === "bytes,masked,name" &&
+    REPORT_WINDOWS.has(i.name) && is.bool(i.masked) && Number.isInteger(i.bytes) && i.bytes > 8 && i.bytes <= REPORT_IMAGE_MAX_BYTES)
+    && new Set(v.map((i) => i.name)).size === v.length, true],
+};
+
+async function report(env, request, t) {
+  if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/octet-stream")) return fail(415, "octet_stream_only");
+  if (Number(request.headers.get("content-length") || 0) > REPORT_MAX_BYTES) return fail(413, "too_large");
+  const buf = new Uint8Array(await request.arrayBuffer());
+  if (buf.length > REPORT_MAX_BYTES) return fail(413, "too_large");
+  if (buf.length < 4) return fail(400, "invalid");
+  const hl = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0;
+  if (hl > 65536 || 4 + hl > buf.length) return fail(400, "invalid");
+  let head;
+  try { head = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(4, 4 + hl))); } catch { return fail(400, "invalid"); }
+  const v = check(head, REPORT_SPEC);
+  if (!v) return fail(400, "invalid");
+  let at = 4 + hl;
+  const pngs = [];
+  for (const i of v.images) {
+    const png = buf.subarray(at, at + i.bytes);
+    if (png.length !== i.bytes || PNG_SIG.some((b, k) => png[k] !== b)) return fail(400, "invalid");
+    pngs.push(png);
+    at += i.bytes;
+  }
+  if (at !== buf.length) return fail(400, "invalid");
+  const used = await env.DB.prepare("SELECT COALESCE(SUM(bytes), 0) AS b FROM reports").first();
+  if (used.b + buf.length > REPORT_STORE_MAX_BYTES) return fail(503, "reports_full");
+  const took = await env.DB.prepare(
+    "INSERT INTO report_days (day, n) VALUES (?1, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1 WHERE n + 1 <= ?2")
+    .bind(day(t), REPORTS_PER_DAY).run();
+  if (took.meta.changes !== 1) return fail(503, "reports_day_limit");
+  const row = await env.DB.prepare("INSERT INTO reports (created_at, head, bytes) VALUES (?, ?, ?) RETURNING id")
+    .bind(t, JSON.stringify(v), buf.length).first();
+  try {
+    if (pngs.length) await env.DB.batch(pngs.map((p, k) =>
+      env.DB.prepare("INSERT INTO report_images (report_id, idx, png) VALUES (?, ?, ?)").bind(row.id, k, p)));
+  } catch (e) {
+    await env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(row.id).run();
+    throw e;
+  }
+  return json(200, { ok: true, id: row.id });
+}
+
+// The maintainer's inbox (agent-panel-bugs.py): every call carries "Authorization: Bearer <ADMIN_KEY>", the Worker
+// secret. Without the secret these routes do not exist.
+async function isAdmin(env, request) {
+  const key = String(env.ADMIN_KEY || "").replace(/[^\x21-\x7e]/g, "");
+  const m = /^Bearer ([\x21-\x7e]{16,200})$/.exec(request.headers.get("authorization") || "");
+  return !!(key && m && (await sha256(m[1])) === (await sha256(key)));
+}
+const reportId = (request) => {
+  const n = Number(new URL(request.url).searchParams.get("id"));
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+async function adminList(env) {
+  const r = await env.DB.prepare("SELECT id, created_at, bytes FROM reports ORDER BY id LIMIT 20").all();
+  return json(200, { reports: r.results });
+}
+
+async function adminGet(env, request) {
+  const id = reportId(request);
+  const r = id && (await env.DB.prepare("SELECT id, created_at, head FROM reports WHERE id = ?").bind(id).first());
+  if (!r) return fail(404, "no_report");
+  return json(200, { id: r.id, created_at: r.created_at, ...JSON.parse(r.head) });
+}
+
+async function adminImage(env, request) {
+  const id = reportId(request), i = Number(new URL(request.url).searchParams.get("i"));
+  const r = id && Number.isInteger(i) && (await env.DB.prepare("SELECT png FROM report_images WHERE report_id = ? AND idx = ?").bind(id, i).first());
+  if (!r) return fail(404, "no_image");
+  return new Response(new Uint8Array(r.png), { status: 200, headers: { ...HEADERS, "content-type": "image/png" } });
+}
+
+async function adminDone(env, request) {
+  const { v, err } = await readBody(request, { id: [(n) => Number.isInteger(n) && n > 0, true] });
+  if (err) return err;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM report_images WHERE report_id = ?").bind(v.id),
+    env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(v.id),
+  ]);
+  return json(200, { ok: true });
+}
+
 export async function purge(env, t) {
   const cut = t - UNVERIFIED_ACCOUNT_DAYS * DAY;
+  const old = t - REPORT_KEEP_DAYS * DAY;
   const stale = "IN (SELECT id FROM accounts WHERE verified_at IS NULL AND created_at < ?)";
   const q = (sql, a) => env.DB.prepare(sql).bind(a);
   await env.DB.batch([
@@ -395,6 +507,9 @@ export async function purge(env, t) {
     q("DELETE FROM mail_requests WHERE created_at < ?", t - DAY),
     q("DELETE FROM mail_days WHERE day < ?", day(t - 7 * DAY)),
     q("DELETE FROM consents WHERE account_deleted_at IS NOT NULL AND account_deleted_at < ?", t - Math.round(MARKETING_RECORD_KEEP_YEARS * 365 * DAY)),
+    q("DELETE FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE created_at < ?)", old),
+    q("DELETE FROM reports WHERE created_at < ?", old),
+    q("DELETE FROM report_days WHERE day < ?", day(t - 7 * DAY)),
   ]);
 }
 
@@ -417,6 +532,11 @@ const ROUTES = {
   "POST /consent": [consent, "strict"],
   "POST /delete": [remove, "strict"],
   "POST /attest": [attest, "strict"],
+  "POST /report": [report, "report"],
+  "GET /admin/reports": [adminList, "status", "admin"],
+  "GET /admin/report": [adminGet, "status", "admin"],
+  "GET /admin/image": [adminImage, "status", "admin"],
+  "POST /admin/report-done": [adminDone, "status", "admin"],
 };
 const PATHS = new Set(Object.keys(ROUTES).map((r) => r.split(" ")[1]));
 
@@ -429,7 +549,10 @@ export async function handle(request, env, nowMs = Date.now()) {
   // CORS stays closed: no Access-Control headers, and a browser request (it carries Origin) is refused.
   if (request.headers.get("origin")) return fail(403, "app_only");
   if (await limited(env, request, route[1])) return fail(429, "rate_limited");
-  try { return await route[0](env, request, Math.floor(nowMs / 1000)); } catch { return fail(500, "server_error"); }
+  try {
+    if (route[2] === "admin" && !(await isAdmin(env, request))) return fail(env.ADMIN_KEY ? 401 : 404, env.ADMIN_KEY ? "unauthorized" : "not_found");
+    return await route[0](env, request, Math.floor(nowMs / 1000));
+  } catch { return fail(500, "server_error"); }
 }
 
 export default {

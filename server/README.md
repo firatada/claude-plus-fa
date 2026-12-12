@@ -1,12 +1,12 @@
 # claude-plus-api
 
-The small server behind claude-plus-fa's sign-up. A Cloudflare Worker with a D1 database, on Cloudflare's free plan. It is not part of the release zip and is never installed on a user's PC.
+The small server behind claude-plus-fa's sign-up and Field Agents' "Report a Bug". A Cloudflare Worker with a D1 database, on Cloudflare's free plan. It is not part of the release zip and is never installed on a user's PC.
 
 Live address: https://claude-plus-api.firatada-com.workers.dev (workers.dev, no custom domain yet).
 
 ## Endpoints
 
-JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required. CORS is closed: no `Access-Control-*` header is sent and a request carrying an `Origin` header is refused, so only the app can call it. Per IP, Cloudflare's rate limit allows 5 calls a minute on `/signup`, `/verify`, `/resend`, `/change-email`, `/consent`, `/delete`, `/attest`, and 30 on `/status`; over it the answer is 429. The limit is Cloudflare's own and approximate (counted per location, so a burst over many connections can pass a few extra calls).
+JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required (except `/report`, below). CORS is closed: no `Access-Control-*` header is sent and a request carrying an `Origin` header is refused, so only the app can call it. Per IP, Cloudflare's rate limit allows 5 calls a minute on `/signup`, `/verify`, `/resend`, `/change-email`, `/consent`, `/delete`, `/attest`, 30 on `/status` and the admin routes, 2 on `/report`; over it the answer is 429. The limit is Cloudflare's own and approximate (counted per location, so a burst over many connections can pass a few extra calls).
 
 | Call | Does |
 |---|---|
@@ -20,8 +20,19 @@ JSON in, JSON out, bodies up to 2 KB, `Content-Type: application/json` required.
 | `POST /consent` | `{account_token, marketing_consent}`: a change, withdrawal included, becomes a new consent record. 403 while unverified. |
 | `POST /delete` | `{account_token}`: deletes the e-mail and the account's records (see `MARKETING_RECORD_KEEP_YEARS`). An unverified token on an account that is not only its own deletes just itself. |
 | `POST /attest` | `{account_token}`: a fresh `{attestation}` for a verified account; 403 `unverified`, 401 once it is gone, 503 without the signing key. |
+| `POST /report` | A bug report from Field Agents, anyone may send one (below); `{ok, id}`. 400 malformed, 413 over `REPORT_MAX_BYTES`, 503 `reports_day_limit` or `reports_full`. |
+| `GET /admin/reports` | Admin: up to 20 waiting reports, oldest first, `{reports:[{id, created_at, bytes}]}`. |
+| `GET /admin/report?id=` | Admin: one report's head (its words, e-mail, version, Windows, scale, log, actions, the pictures' list). |
+| `GET /admin/image?id=&i=` | Admin: picture `i` of that report, `image/png`. |
+| `POST /admin/report-done` | Admin: `{id}` deletes the report and its pictures (the inbox has stored them). |
 
 `signup` takes `{email, terms_version, notice_version, marketing_consent, locale}`; unknown fields are refused.
+
+## Bug reports
+
+`POST /report` takes `Content-Type: application/octet-stream`: 4 bytes (big-endian) giving the head's length, the head as UTF-8 JSON, then each picture's PNG bytes one after another, as the head lists them. Raw bytes, not base64, so the Worker decodes nothing large within its 10 ms of CPU. The head: `text` ("What happened?", 1 to `REPORT_TEXT_MAX` characters), `email` (optional), `version`, `windows`, `scale`, `log` (the tail of panel.log, already masked by the app), `actions` (the last actions, at most `REPORT_ACTIONS_MAX` lines), `images` (at most 3: `{name: panel|reply|strip, masked, bytes}`, each name once, each a PNG of at most `REPORT_IMAGE_MAX_BYTES`). Unknown keys, sizes that do not add up and anything that is not a PNG are refused. A browser cannot send one (CORS closed, `Origin` refused). A picture is one D1 BLOB through a bound parameter: measured live with a 1 MB PNG on 2026-12-12 (stored, read back byte for byte, deleted).
+
+The admin routes need `Authorization: Bearer <ADMIN_KEY>`, the Worker secret; without the secret they answer 404, with a wrong key 401. The maintainer's copy of the key lives in `~/.claude/claude-plus-admin.key` (outside every repo, never printed); the Field Agents inbox (`agent-panel-bugs.py`) reads it. New key: write a new one to that file and pipe it to `npx -y wrangler@4 secret put ADMIN_KEY` from a program (never typed into a chat or a log).
 
 ## Attestation
 
@@ -37,6 +48,7 @@ New pair, in `server/` (stores the private key, prints the public one): `node -e
 - `verify_tokens`: SHA-256 of each link's token, the app token it verifies, expiry, used time.
 - `mail_requests`: who asked for a new link and when, for the limits; kept a day.
 - `mail_days`: how many mails went out each day, for the cap.
+- `reports`: each bug report's head (as sent) and size, until the maintainer's inbox fetches it (then deleted) or `REPORT_KEEP_DAYS` pass; `report_images` its pictures; `report_days` how many reports came each day, for the cap. No IP and no account is linked to a report.
 
 Tokens are random and only their hashes are kept. The Worker logs nothing and keeps no IP; the IP goes only to Cloudflare's rate limiter and, as for every Worker, Cloudflare's own logs.
 
@@ -50,11 +62,17 @@ Tokens are random and only their hashes are kept. The Worker logs nothing and ke
 | `MAILS_PER_DAY` | 90 | mails a UTC day, all users (Resend's free plan allows about 100) |
 | `QUEUE_KEEP_DAYS` | 3 | a mail held back by the cap waits this long, then is dropped |
 | `UNVERIFIED_ACCOUNT_DAYS` | 7 | an account never verified is deleted with its data |
+| `REPORT_MAX_BYTES` | 4,000,000 | one bug report, pictures included |
+| `REPORT_IMAGE_MAX_BYTES`, `REPORT_IMAGES_MAX` | 1,200,000, 3 | one picture; pictures a report |
+| `REPORT_TEXT_MAX`, `REPORT_LOG_MAX`, `REPORT_ACTIONS_MAX` | 4000, 24000, 60 | characters of the words and the log; action lines |
+| `REPORTS_PER_DAY` | 50 | reports a UTC day, all users |
+| `REPORT_STORE_MAX_BYTES` | 200,000,000 | all waiting reports at once (D1 Free allows 500 MB a database) |
+| `REPORT_KEEP_DAYS` | 30 | a report nobody fetched is deleted after this |
 | `MARKETING_RECORD_KEEP_YEARS` | 5 | after `/delete`, marketing consent records stay this long, with no e-mail and no id, only the purpose, value, text version, time and delete time; the other records go at once |
 
 ## The daily run
 
-A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens never proved, expired links, old request and day counts and expired marketing records; then it sends the queued mails, oldest first, as many as the day's cap allows, in one call to Resend's batch address. It uses a fixed number of queries however many rows there are. The cap counts per UTC day, so a queued mail goes out at the next 03:17.
+A cron trigger (03:17 UTC) deletes accounts unverified for 7 days, app tokens never proved, expired links, old request and day counts, expired marketing records and bug reports older than `REPORT_KEEP_DAYS`; then it sends the queued mails, oldest first, as many as the day's cap allows, in one call to Resend's batch address. It uses a fixed number of queries however many rows there are. The cap counts per UTC day, so a queued mail goes out at the next 03:17.
 
 ## E-mail
 
@@ -79,4 +97,4 @@ A schema change is a new file in `migrations/`, never an edit of an applied one.
 
 ## Tests
 
-`python -I tools/test-server.py` (or `npm test` in `server/`): Node's test runner on an in-memory stand-in for D1; no real database, no network, no mail. Needs Node 22 or newer.
+`python -I tools/test-server.py` (or `npm test` in `server/`): `test/worker.test.js` (sign-up) and `test/reports.test.js` (bug reports), Node's test runner on an in-memory stand-in for D1; no real database, no network, no mail. Needs Node 22 or newer.
