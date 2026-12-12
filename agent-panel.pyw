@@ -5865,7 +5865,8 @@ class Api:
         return self._p.show_folder(sid)
 
     def hide(self):
-        self._p.events.put("toggle")
+        """The panel's own hide button: always hides (it is clicked on a panel the user sees, even partly covered)."""
+        self._p.events.put("hide")
 
     def drag(self, ox, oy):
         self._p.drag(ox, oy)
@@ -6836,6 +6837,9 @@ class Panel:
                     ev = woke.pop() if woke else self.events.get_nowait()
                     if ev == "toggle":
                         self.toggle()
+                    elif ev == "hide":
+                        if self.visible:
+                            self.hide_all()
                     elif ev.startswith("toggle:"):
                         self.toggle(float(ev[7:]))
                     elif ev.startswith("tray:"):
@@ -7247,14 +7251,32 @@ class Panel:
 
     def toggle(self, at=None):
         """The tray icon's left click, its menu's Show or Hide (at: when the click or the menu was) and Ctrl+Alt+C,
-        all alike, and the panel's own hide button: while the panel shows, every window of claude-plus showing goes
-        (hide_all()); hidden, the same ones come back where they were, with the session terminal last in front
-        (show_all()). Whether another window covers the panel does not matter: a click on the tray makes the taskbar
-        the window in front, never the panel."""
-        if self.visible:
+        all alike: while the panel shows in front (band_in_front()), every window of claude-plus showing goes
+        (hide_all()); hidden, or covered by another window, they come (back) to the front where they were, with the
+        session terminal last in front (show_all()), the preview a press on the tray closed included. In front is
+        read from the z-order, never from the window in front: a click on the tray makes the taskbar the window in
+        front, and the menu pystray's own, whatever was in front before."""
+        if self.visible and self.band_in_front():
             self.hide_all(at)
-        else:
-            self.show_all(terminal=True)
+            return
+        if self.visible and self.view_at is None:
+            self.hid_view = kept_view(None, self.view_closed, at)  # Outside closed it at the tray press
+        self.show_all(terminal=True)
+
+    def band_in_front(self):
+        """The panel, and the strip and the Reply window when they show, are not covered: no ordinary window of
+        another program stands over any of them (covered()), the session terminal show_all() puts in front left
+        out, as the panel rides right under it (a terminal over part of the panel is the order show_all() makes,
+        so the next click hides). Topmost windows (the taskbar, a tray menu) never count, so the tray click itself
+        changes nothing here."""
+        term = self.back_terminal()
+        return not any(self.covered(w, term) for w in self.band() if user32.IsWindowVisible(w))
+
+    def back_terminal(self):
+        """The session terminal show_all() brings back: the last in front that still exists and shows an open
+        session, else None."""
+        wins = set(self.wins.values())
+        return last_terminal(self.terminals, lambda h: h in wins and user32.IsWindow(h))
 
     def hide_all(self, at=None):
         """The panel hidden, and with it the screenshot strip, the Reply window, the preview, the open column and the
@@ -7285,8 +7307,7 @@ class Panel:
             self.view_show(view)
         if not terminal:
             return
-        wins = set(self.wins.values())
-        hwnd = last_terminal(self.terminals, lambda h: h in wins and user32.IsWindow(h))
+        hwnd = self.back_terminal()
         if hwnd:
             bring_front(hwnd)
             self.lift(hwnd)
@@ -7854,10 +7875,11 @@ class Panel:
             h = user32.GetWindow(h, 3)
         return None
 
-    def covered(self, hwnd=None):
+    def covered(self, hwnd=None, but=None):
         """A window above the panel (or hwnd: the strip, the Reply window) hides part of what it shows: an ordinary
-        window (not topmost, not the panel's own, shown, not minimised or cloaked) whose visible frame overlaps that
-        window's visible part (on top, the panel's strip and what is open under it: its region's box)."""
+        window (not topmost, not the panel's own, not `but`, shown, not minimised or cloaked) whose visible frame
+        overlaps that window's visible part (on top, the panel's strip and what is open under it: its region's box).
+        A window of no area hides nothing."""
         hwnd = hwnd or self.hwnd
         r = window_rect(hwnd)
         if not r:
@@ -7867,10 +7889,11 @@ class Panel:
             r = (r[0] + g[0], r[1] + g[1], r[0] + g[2], r[1] + g[3])
         h = user32.GetWindow(hwnd, 3)  # GW_HWNDPREV
         while h:
-            if (not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
+            if (h != but and not own(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h)
                     and not user32.GetWindowLongW(h, -20) & 0x8):
                 b = window_box(h)
-                if b and b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3]:
+                if (b and b[0] < b[2] and b[1] < b[3]
+                        and b[0] < r[2] and r[0] < b[2] and b[1] < r[3] and r[1] < b[3]):
                     return True
             h = user32.GetWindow(h, 3)
         return False
