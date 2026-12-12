@@ -383,17 +383,17 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
    popup, filled light blue with dark blue words so it is seen (asked 2026-12-12: at the bottom, above Status, nobody
    noticed it; then a solid blue fill read too dark): the words with What's New at the line's right end, under them
    the decisions as buttons, Update or Try Again solid blue, Later outlined in dark blue; What's New opens the
-   release's notes under the words, short and scrollable. Dark blue on the fill 7.3:1, a mid-blue edge so the box holds
+   release's notes under the words, short and scrollable. Dark blue on the fill 8.5:1, a mid-blue edge so the box holds
    its shape on the grey page. A failure keeps the fill: its words say it failed. */
 #upd { flex: none; margin: 0 var(--edge) 10px; padding: 6px 10px; border-radius: var(--r-ctl); background: var(--upd-fill);
   border: 1px solid var(--upd-edge); font-size: 11px; line-height: 1.45; color: var(--upd-ink); animation: rise .16s var(--ease);
   position: relative; isolation: isolate; --upd-lift: 0 0 transparent; box-shadow: var(--upd-lift);
-  --upd-fill: #bfdbfe; /* light blue, clearly blue on the #f9f9f9 page */
-  --upd-ink: #1e3a8a;  /* the words, What's New and Later: 7.3:1 on the fill, 5.7:1 at the pulse's peak */
+  --upd-fill: #dbeafe; /* light blue, held on the #f9f9f9 page by its blue edge */
+  --upd-ink: #1e3a8a;  /* the words, What's New and Later: 8.5:1 on the fill, 7.3:1 at the pulse's peak */
   --upd-edge: #60a5fa; /* the box's own 1 px edge at rest */
-  --upd-peak: #93c5fd; /* the pulse's peak: a deeper light blue under a 2 px --blue border */ }
+  --upd-peak: #bfdbfe; /* the pulse's peak: a deeper light blue under a 2 px --blue border */ }
 #upd[hidden] { display: none; }
-#upd :focus-visible { outline-color: var(--upd-ink); }  /* 7.3:1 on the fill, round the blue Update button too */
+#upd :focus-visible { outline-color: var(--upd-ink); }  /* 8.5:1 on the fill, round the blue Update button too */
 /* Ready (a newer release, not yet updated or put off with Later) pulses so it is noticed: feedback that something
    waits for the reader (design.md "Motion exists for feedback"), the working card's breath in the accent, never red
    (red blinking is a session asking, red words a failure). A layer under the words fades in and out every 1.8 s,

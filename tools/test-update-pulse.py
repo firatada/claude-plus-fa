@@ -1,11 +1,11 @@
 # The update line under the header pulses while it is Ready, pinned in the real page (agent-panel.html) in headless Edge:
 #   - the line sits right under the header (on top: under the strip's right end), filled light blue --upd-fill
-#     (#bfdbfe) with dark blue words (#1e3a8a), Update / Try Again solid --blue with white words, Later outlined in
+#     (#dbeafe) with dark blue words (#1e3a8a), Update / Try Again solid --blue with white words, Later outlined in
 #     dark blue, What's New a dark blue underlined link, every text 4.5:1 or more against what is under it, in every
 #     state (failed too: no red), the keyboard focus ring dark blue;
 #   - Ready (a newer release, not yet updated or put off with Later): the line carries .beckon and the layer under its
 #     words (#upd::before) runs `beckon`, 1.8 s, ease-in-out, infinite, from opacity 0 to 1 at 50 % and back; the
-#     layer is a deeper light blue (#93c5fd, the dark words on it still 4.5:1) with a 2 px --blue border inside the box, hard-edged (no glow: the page's states
+#     layer is a deeper light blue (#bfdbfe, the dark words on it still 4.5:1) with a 2 px --blue border inside the box, hard-edged (no glow: the page's states
 #     block), never red; the words never dim;
 #   - leaving (no update any more) it fades while its height closes, then is hidden;
 #   - the pointer on the line (pointerenter) stops it, leaving (pointerleave) starts it again;
@@ -154,8 +154,8 @@ def edge_page(dock, reduced=False):
 BLUE = "rgb(27, 77, 245)"
 WHITE = "rgb(255, 255, 255)"
 INK = "rgb(30, 58, 138)"
-FILL = "rgb(191, 219, 254)"
-PEAK = "rgb(147, 197, 253)"
+FILL = "rgb(219, 234, 254)"
+PEAK = "rgb(191, 219, 254)"
 STILL = ("wait", "download", "verify", "save", "install", "done", "failed")
 
 
