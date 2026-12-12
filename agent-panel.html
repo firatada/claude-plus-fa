@@ -1655,7 +1655,7 @@ const UPD_ACTS = {  // [label, what it does (its tooltip), the api call]
   update: u => ["Update", u.current ? `You already have v${u.version}; nothing is downloaded, and this line closes`
     : `Downloads v${u.version} from GitHub and installs it. Field Agents restarts and opens again as you left it`, "update_now"],
   retry: u => ["Try Again", `Downloads v${u.version} again and installs it`, "update_now"],
-  later: () => ["Later", "Hides this for 24 hours", "update_later"],
+  later: u => ["Later", `Hides v${u.version} for 24 hours. A newer version shows at once`, "update_later"],
   check: () => ["Check for Updates", "Asks GitHub now whether a newer version is out", "check_updates"],
   recheck: () => ["Try Again", "Asks GitHub again whether a newer version is out", "check_updates"],
 };

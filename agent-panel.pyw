@@ -917,7 +917,7 @@ def load_reply():
 
 
 # ---------- claude-plus-fa's own update (agent-panel-update.py) ----------
-# GitHub is asked for the latest release at start and once a day, never more than once an hour, nothing about the user
+# GitHub is asked for the latest release at start and once an hour, never more often, nothing about the user
 # sent; a newer one shows one quiet line in the panel (update_view()). Update downloads it, checks it, saves what the
 # user has open (save_restore()) and hands over to the updater, which runs the release's install.py; the new panel
 # restores what was saved. "updates": false in claude-plus.local.json turns the check off.
@@ -6942,7 +6942,7 @@ class Panel:
         self.upd_job, self.upd_failed, self.upd_done, self.updating, self.view_closed = None, None, None, False, None
         self.upd_current = None  # (version, when): Update on a release this copy already is ("Already on v<x>.")
         self.upd_check = None  # Check for Updates (About): {"phase": "checking"} or {"phase": "checkfail", "error"}
-        self.ask_lock = threading.Lock()  # one ask to GitHub at a time (the daily check, Check for Updates)
+        self.ask_lock = threading.Lock()  # one ask to GitHub at a time (the hourly check, Check for Updates)
         self.upd_failed = self.failed_before()
         self.restoring = load_restore()
         if self.restoring:
@@ -8765,7 +8765,7 @@ class Panel:
 
     def watch_releases(self):
         """Its own thread: asks GitHub for the latest release when check_due() says so (at start unless asked within
-        the hour, then once a day; a failed ask counts), and keeps the answer in updates.json. Failures are logged
+        the hour, then once an hour; a failed ask counts), and keeps the answer in updates.json. Failures are logged
         only. Also sweeps an earlier update's leftovers once."""
         mod, first = self.upd_mod, True
         if mod:
@@ -8836,7 +8836,7 @@ class Panel:
             upd_log("sign-up renewal failed:", type(e).__name__)
 
     def ask_github(self):
-        """One ask for the latest release, the daily check's or Check for Updates', one at a time: the answer and the
+        """One ask for the latest release, the hourly check's or Check for Updates', one at a time: the answer and the
         time into updates.json (read again after the ask, so a Later pressed meanwhile stays). None, or what failed
         in words (check_failure()); every ask and failure one line in updates.log."""
         mod = self.upd_mod
@@ -8863,7 +8863,7 @@ class Panel:
         """Check for Updates, in the About section: asks GitHub now, past CHECK_MIN. That limit keeps a panel
         restarted often from asking at every start; a press is the person asking, one ask at a time, each a real
         round trip, far under GitHub's 60 unauthenticated asks an hour (a refusal is said in place). The ask counts
-        as the day's check. The About line says "Checking for updates…" (CHECKING_SHOWN at least), then the
+        as the hour's check. The About line says "Checking for updates…" (CHECKING_SHOWN at least), then the
         answer: a newer release, up to date, or what failed."""
         mod = self.upd_mod
         if not mod or not self.version or not updates_on() or self.upd_job \
@@ -9152,8 +9152,8 @@ class Panel:
             return {"phase": "done", "version": v, "notes": notes if rel and rel.get("version") == v else ""}
         if self.upd_current and now - self.upd_current[1] < mod.CURRENT_SHOWN:
             return {"phase": "current", "version": self.upd_current[0]}
-        if mod.later_on(st, now):
-            return None
+        if mod.later_on(st, now, (self.upd_failed or rel or {}).get("version")):
+            return None  # Later hides the release it was pressed on; a newer one shows at once
         if self.upd_failed:
             return dict(self.upd_failed, phase="failed")
         if rel and updates_on() and mod.offered(rel.get("version"), self.version, st, own_releases()):
@@ -9164,12 +9164,16 @@ class Panel:
         return None
 
     def update_later(self):
-        """Later: the line hides for LATER (a failure's line too, which is then dismissed)."""
+        """Later: the line hides for LATER while it offers the release it was pressed on (later_version); a newer
+        release shows it again at once. A failure's line is dismissed, and its release hidden the same way."""
         mod = self.upd_mod
         if not mod:
             return
         st = mod.load_json(UPD_STATE)
+        rel = st.get("latest") if isinstance(st.get("latest"), dict) else {}
         st["later"] = time.time() + mod.LATER
+        st["later_version"] = mod.plain((self.upd_failed or rel).get("version"))
+        upd_log("later on v%s" % st["later_version"])
         try:
             mod.save_json(UPD_STATE, st)
         except OSError:

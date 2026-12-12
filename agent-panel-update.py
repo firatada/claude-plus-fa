@@ -33,9 +33,9 @@ HOSTS = {"github.com": "/%s/" % REPO, "codeload.github.com": "/%s/" % REPO,
          "release-assets.githubusercontent.com": "/github-production-release-asset",
          "objects.githubusercontent.com": "/github-production-release-asset"}
 AGENT = "claude-plus-fa"           # the User-Agent GitHub asks for: the app's name, nothing about the user
-CHECK_EVERY = 24 * 3600            # a check once a day...
-CHECK_MIN = 3600                   # ...and never more often than once an hour, the check at start included
-LATER = 24 * 3600                  # Later hides the line for a day
+CHECK_EVERY = 3600                 # a check once an hour (1 of GitHub's 60 unauthenticated asks an hour per address)...
+CHECK_MIN = 3600                   # ...and never more often, the check at start included
+LATER = 24 * 3600                  # Later hides the release it was pressed on for a day; a newer one shows at once
 NET_WAIT = 20                      # seconds a request to GitHub may take
 ZIP_MAX = 100 * 1024 * 1024        # a download larger than this is not a release of this repo
 UNZIP_MAX = 400 * 1024 * 1024      # nor is one that unpacks larger
@@ -169,7 +169,7 @@ def release_of(data):
 
 def check_due(now, checked, started):
     """Whether to ask GitHub now: never within CHECK_MIN of the last ask (a failed one counts); the first look since
-    the panel started asks once that has passed; after that once every CHECK_EVERY."""
+    the panel started asks once that has passed; after that once every CHECK_EVERY (an hour)."""
     if checked and now - checked < CHECK_MIN:
         return False
     if not started:
@@ -213,10 +213,12 @@ def offered(latest, installed, state, own=False):
     return bool(own and plain(latest) and (not plain(seen) or newer(latest, seen)))
 
 
-def later_on(state, now):
-    """Whether Later still hides the line."""
+def later_on(state, now, version):
+    """Whether Later still hides the line offering `version`: pressed on that release (updates.json "later_version")
+    within LATER. A newer release, or a "later" an older copy wrote without its version, hides nothing."""
     try:
-        return now < float(state.get("later") or 0)
+        return bool(plain(version)) and plain(state.get("later_version")) == plain(version) \
+            and now < float(state.get("later") or 0)
     except (TypeError, ValueError):
         return False
 

@@ -175,7 +175,7 @@ This file is an index: before changing or answering anything about a topic that 
 - Read's limits and the CLAUDE.md and MEMORY.md ones, from Claude Code's documentation and the installed Claude Code (read as bytes, never run), checked at most once a week and when Claude Code changes; a change is one quiet line in Field Agents until dismissed, compared with the person's own limits doc when `limits_doc` names one (Update writes its table's cells and Last checked line, and commits that file), and the memory.md budget follows the stored values: [`memory/size-limits.md`](./memory/size-limits.md).
 
 ## In-app updates
-- GitHub asked at start and once a day for a newer release (and on Check for Updates in Settings → About, which also shows the state whether or not Later hid the line); one quiet line in the panel; Update downloads, checks and installs it with the real installer, rolls back on failure, and the restarted panel puts back what was open: [`memory/updates.md`](./memory/updates.md).
+- GitHub asked at start and once an hour for a newer release (Later hides only the release it was pressed on, for 24 h) (and on Check for Updates in Settings → About, which also shows the state whether or not Later hid the line); one quiet line in the panel; Update downloads, checks and installs it with the real installer, rolls back on failure, and the restarted panel puts back what was open: [`memory/updates.md`](./memory/updates.md).
 
 ## Screenshots and the paste key
 - The screenshot keeper, the strip and its preview, Copy as Text's OCR, Copy as Image, and the paste key: [`memory/screenshots.md`](./memory/screenshots.md).

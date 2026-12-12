@@ -131,15 +131,17 @@ class Check(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             U.fetch_latest(answer(403))
 
-    def test_at_start_daily_never_twice_an_hour(self):
+    def test_at_start_then_hourly_never_twice_an_hour(self):
         now = 1_000_000
+        self.assertEqual(U.CHECK_EVERY, 3600)
         self.assertTrue(U.check_due(now, None, False))          # first start ever
         self.assertTrue(U.check_due(now, now - 3601, False))     # a start an hour after the last check
         self.assertFalse(U.check_due(now, now - 600, False))     # restarted ten minutes after a check
-        self.assertFalse(U.check_due(now, now - 3601, True))     # running: not before a day
-        self.assertFalse(U.check_due(now, now - 23 * 3600, True))
-        self.assertTrue(U.check_due(now, now - 24 * 3600, True))
+        self.assertFalse(U.check_due(now, now - 3599, True))     # running: not before an hour
+        self.assertTrue(U.check_due(now, now - 3600, True))
         self.assertFalse(U.check_due(now, now - 59, True))
+        # at most 24 asks a day from one panel, besides Check for Updates: far under GitHub's 60 an hour
+        self.assertLessEqual(24 * 3600 / min(U.CHECK_EVERY, U.CHECK_MIN), 24)
 
     def test_a_failed_check_in_words(self):
         say = U.check_failure
@@ -161,14 +163,19 @@ class Check(unittest.TestCase):
         self.assertTrue(U.offered("1.0.2", "1.0.2", {"seen": "1.0.1"}, True))
         self.assertFalse(U.offered(None, "1.0.0", {}, True))
 
-    def test_later_lasts_24_hours(self):
+    def test_later_lasts_24_hours_for_its_release_only(self):
         now = 1_000_000
-        st = {"later": now + U.LATER}
+        st = {"later": now + U.LATER, "later_version": "1.1.0"}
         self.assertEqual(U.LATER, 24 * 3600)
-        self.assertTrue(U.later_on(st, now + 23.9 * 3600))
-        self.assertFalse(U.later_on(st, now + 24 * 3600))
-        self.assertFalse(U.later_on({}, now))
-        self.assertFalse(U.later_on({"later": "x"}, now))
+        self.assertTrue(U.later_on(st, now + 23.9 * 3600, "1.1.0"))
+        self.assertTrue(U.later_on(st, now, "v1.1.0"))
+        self.assertFalse(U.later_on(st, now + 24 * 3600, "1.1.0"))
+        self.assertFalse(U.later_on(st, now, "1.2.0"))  # a newer release shows at once
+        self.assertFalse(U.later_on(st, now, None))
+        self.assertFalse(U.later_on({}, now, "1.1.0"))
+        self.assertFalse(U.later_on({"later": "x", "later_version": "1.1.0"}, now, "1.1.0"))
+        # an older copy's Later, written without its version, hides nothing
+        self.assertFalse(U.later_on({"later": now + U.LATER}, now, "1.1.0"))
 
 
 def make_zip(path, files, top="claude-plus-fa-1.2.0"):
@@ -577,6 +584,33 @@ class PanelSide(unittest.TestCase):
         self.local["updates"] = False
         self.assertIsNone(self.p.update_view(time.time() + 24 * 3600 + 5))
 
+    def newer_out(self, version):
+        """A later ask found `version`: updates.json keeps later, later_version and seen (ask_github())."""
+        st = U.load_json(self.ns["UPD_STATE"])
+        st["latest"] = {"version": version, "notes": "- Newer", "url": ""}
+        U.save_json(self.ns["UPD_STATE"], st)
+
+    def test_later_hides_its_release_only_a_newer_one_shows_at_once(self):
+        self.latest()
+        self.p.update_later()
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["later_version"], "1.1.0")
+        self.assertIsNone(self.p.update_view())
+        self.newer_out("1.2.0")  # out an hour later, inside the 24 h
+        self.assertEqual(self.p.update_view(time.time() + 3600),
+                         {"phase": "ready", "version": "1.2.0", "notes": "- Newer"})
+        self.p.update_later()  # Later on that one hides it in turn
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["later_version"], "1.2.0")
+        self.assertIsNone(self.p.update_view())
+        self.assertTrue(any("later on v1.2.0" in l for l in self.logs))
+
+    def test_an_older_copys_later_without_a_version_hides_nothing(self):
+        # updates.json as v1.11.0 and earlier left it: Later pressed on another release, no later_version
+        self.latest("1.12.0", later=time.time() + 20 * 3600, seen="1.8.0")
+        self.assertEqual(self.p.update_view()["version"], "1.12.0")
+        self.local["show_own_releases"] = True
+        self.p.version = "1.12.0"  # the maintainer's copy, reinstalled from the repo
+        self.assertEqual(self.p.update_view(), {"phase": "ready", "version": "1.12.0", "notes": "- New", "current": True})
+
     def test_about_line_whether_or_not_later(self):
         self.assertEqual(self.p.about_view(), {"phase": "unknown"})  # GitHub never answered: Check for Updates alone
         self.latest()
@@ -644,7 +678,7 @@ class PanelSide(unittest.TestCase):
         self.check({"version": "1.0.0", "notes": "", "url": ""})
         self.assertEqual(self.p.about_view(), {"phase": "uptodate"})
         st = U.load_json(self.ns["UPD_STATE"])
-        self.assertTrue(U.later_on(st, time.time()))  # the ask did not undo Later
+        self.assertTrue(U.later_on(st, time.time(), "1.0.0"))  # the ask did not undo Later
 
     def test_check_for_updates_failure_said_in_place_then_cleared(self):
         self.latest("1.0.0")
@@ -675,6 +709,9 @@ class PanelSide(unittest.TestCase):
         self.p.update_later()  # dismissed for good, the release itself hidden for the day
         self.assertIsNone(self.p.failed_before())
         self.assertIsNone(self.p.update_view())
+        self.assertEqual(U.load_json(self.ns["UPD_STATE"])["later_version"], "1.1.0")
+        self.newer_out("1.1.1")  # a newer release shows at once
+        self.assertEqual(self.p.update_view()["version"], "1.1.1")
 
     def test_done_line_for_a_while(self):
         self.latest()
@@ -743,6 +780,8 @@ class PanelSide(unittest.TestCase):
         self.assertIsNone(self.p.update_view())
         self.assertEqual(self.p.update_view(time.time() + U.LATER + 5)["phase"], "ready")
         self.assertNotIn("seen", U.load_json(self.ns["UPD_STATE"]))
+        self.newer_out("1.0.1")  # the next own release shows at once, Later or not
+        self.assertEqual(self.p.update_view(), {"phase": "ready", "version": "1.0.1", "notes": "- Newer"})
 
     def test_own_releases_installed_older_updates_as_usual(self):
         self.local["show_own_releases"] = True
