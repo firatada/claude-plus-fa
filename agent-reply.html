@@ -830,6 +830,8 @@ function inline(t) {
   return html;
 }
 
+// here, not with copyCode: the block renderer reads it, and tools/test-reply.py runs this section alone
+const CCOPY_TIP = "Copies this code alone";
 function blockHtml(b, key) {
   const k = `data-key="${esc(key)}" data-tip="${paraTip()}"`;
   if (b.kind === "code") {
@@ -3426,7 +3428,6 @@ function copyReply(id) {
 }
 // Copy in a code block's head (asked 2026-12-11): exactly the code's text (no fences, no head, its own breaks and
 // indentation) through the panel's one clipboard writer; the outcome is the button's own word, as Copy This Reply's
-const CCOPY_TIP = "Copies this code alone";
 let codeCopy = null, codeCopyJob = null;  // {sid, key, ok}
 function codeCopySync() {
   for (const b of $("replies").querySelectorAll(".ccopy")) {
