@@ -15,3 +15,4 @@ Owns: the list of `tools/test-*.py` and how they run, the page checks (Playwrigh
 - Window checks: the repo's `agent-panel.pyw` run by a throwaway driver with its mutex and event names renamed (the live panel keeps running), on a temp profile (`USERPROFILE`/`HOME` on `%TEMP%`), the keeper built without `start()`; windows captured by their own handle (`PrintWindow`, `PW_RENDERFULLCONTENT`).
 - Functions are taken out of the `.pyw` by `ast` (importing it trips the one-instance mutex and raises the running panel).
 - Way-out dialog states: `--preview` flags above; screenshots deleted after looking.
+- `tools/tab-title-trial.py` (not `-I`): a real Claude Code hidden in a pseudo console with the panel's `name_tab()` on it: the tab titles from the start, while idle and through the first prompt. `test-new-session.py` covers `name_tab()` and `unwritten()` with a faked console.

@@ -1318,6 +1318,8 @@ RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)  # 
 # instead of closing it at once; a clean exit closes it as before
 KEEP_OPEN = 'ec=$?; [ $ec -ne 0 ] && { echo; echo "Claude Code exited ($ec). Press Enter to close."; read; }'
 PROBE_WAIT = 6         # seconds the hidden look for claude inside a distro may take (claude_in(); 0.3 s measured)
+NEW_TAB_TITLE = "Claude Code"  # the terminal title of a session with no title of its own (name_tab())
+TAB_FAST = 30          # seconds after the start name_tab() looks every 0.2 s, then every 2 s
 QUICK_EXIT = 3         # seconds: a console started from the panel that ends this soon is said so (ended_quickly())
 WSL_UNC = re.compile(r"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$", re.I)  # a folder inside a WSL distro
 WIDTH = 280            # logical pixels
@@ -2772,6 +2774,37 @@ def window_title(hwnd):
 
 
 console_lock = threading.Lock()  # a process has one console: attaching to two at once from two threads mixes them
+
+
+def console_title(pid, title=None):
+    """The title of the console pid is in, what its terminal's tab shows; with `title`, sets it. None (False) when
+    that console cannot be reached."""
+    with console_lock:
+        kernel32.FreeConsole()
+        if not kernel32.AttachConsole(int(pid)):
+            return None if title is None else False
+        try:
+            if title is not None:
+                return bool(kernel32.SetConsoleTitleW(title))
+            buf = ctypes.create_unicode_buffer(1024)
+            kernel32.GetConsoleTitleW(buf, 1024)
+            return buf.value
+        finally:
+            kernel32.FreeConsole()
+
+
+def name_tab(pid, name, going, console=console_title, wait=time.sleep, clock=time.time):
+    """A session "+" started unnamed: its tab shows its card's name, not "Claude Code", while Claude Code has no title
+    for it (memory/new-session.md § The tab's title). Only "Claude Code", alone or after its glyph, is replaced, so a
+    name or a summary Claude Code sets itself always stays; never --name, which would keep the summary out for good.
+    going(): whether the session is still without a transcript and its console runs."""
+    fast = clock() + TAB_FAST
+    while going():
+        now = console(pid) or ""
+        glyph = now[:-len(NEW_TAB_TITLE)]  # "" or the glyph and a space
+        if now.endswith(NEW_TAB_TITLE) and len(glyph) in (0, 2):
+            console(pid, glyph + name)
+        wait(0.2 if clock() < fast else 2)
 
 
 def class_of(hwnd):
@@ -10840,6 +10873,18 @@ class Panel:
                            "pin": True, "seen": False, "failed": None}
         save_fresh(self.fresh)
         self.events.put("refresh")
+        if getattr(proc, "pid", None):
+            threading.Thread(target=name_tab, args=(proc.pid, name, lambda: self.unwritten(sid)), daemon=True).start()
+
+    def unwritten(self, sid):
+        """Whether a session "+" started still runs in its console with no transcript written."""
+        f = self.fresh.get(sid)
+        if not f or f["failed"] or f["proc"] is None or f["proc"].poll() is not None:
+            return False
+        s = self.find(sid)
+        if s and not s.get("placeholder"):
+            return False
+        return bool(f["distro"]) or not os.path.exists(os.path.join(CLAUDE, "projects", slug(f["cwd"]), sid + ".jsonl"))
 
     def merge_fresh(self, live=None):
         """Puts the sessions the "+" menu started into self.sessions: a card of their own (placeholder) until Claude

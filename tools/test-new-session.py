@@ -37,7 +37,7 @@ NAMES = ("RESUME", "NEW", "NEW_MAX", "WSL_UNC", "KEEP_OPEN", "PROBE_WAIT", "QUIC
          "wsl_folder", "claude_in", "new_way", "ended_quickly", "quick_exit_note", "recent_folders", "start_new", "ok",
          "err", "opening", "NEW_FILE", "BAD_CHARS", "RESERVED", "name_problem", "default_parent", "made_folders",
          "remember_made", "make_folder", "slug", "FRESH_RENAME_WAIT", "FRESH_FAILED_KEEP", "FRESH_FILE",
-         "save_fresh", "load_fresh", "NAME_VAR")
+         "save_fresh", "load_fresh", "NAME_VAR", "NEW_TAB_TITLE", "TAB_FAST", "console_title", "name_tab")
 STATE = tempfile.mkdtemp(prefix="claude-plus-test-newstate-")  # the panel's state folder: new-folders.json
 atexit.register(shutil.rmtree, STATE, True)
 
@@ -106,7 +106,7 @@ def panel():
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
                      + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
                      + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
-                     + method("fresh_ready", 3) + method("click", 3, "put_away")
+                     + method("fresh_ready", 3) + method("unwritten", 2) + method("click", 3, "put_away")
                      + method("rename", 3, "fresh_ready"),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
@@ -744,7 +744,8 @@ class Fresh(Base):
         me.find = lambda i: next((x for x in me.sessions if x["id"] == i), None)
         self.live = live if live is not None else {}
         P["running"] = lambda: self.live
-        for name in ("add_fresh", "merge_fresh", "fresh_view", "unpin", "drop_fresh", "fresh_ready"):
+        for name in ("add_fresh", "merge_fresh", "fresh_view", "unpin", "drop_fresh", "fresh_ready",
+                     "unwritten"):
             setattr(me, name, P[name].__get__(me))
         return me
 
@@ -793,6 +794,61 @@ class Fresh(Base):
         v = me.fresh_view(me.sessions[0])
         self.assertTrue(v["pin"])
         self.assertNotIn("noFile", v)
+
+    def test_the_tab_takes_the_cards_name_until_claude_code_has_a_title(self):
+        title, sets, looks, waits, now = ["claude: alpha"], [], [], [], [0.0]
+        # what Claude Code does to the title between two looks (measured: tools/tab-title-trial.py)
+        steps = ["claude: alpha", "Claude Code", "\u2733 Claude Code", None, "\u25d0 Claude Code", "\u25d0 Garden haiku", None, None]
+
+        def console(pid, new=None):
+            self.assertEqual(pid, 55)
+            if new is not None:
+                sets.append(new)
+                title[0] = new
+            return title[0]
+
+        def going():
+            if len(looks) == len(steps):
+                return False
+            title[0] = steps[len(looks)] or title[0]
+            looks.append(title[0])
+            return True
+
+        def wait(s):
+            waits.append(s)
+            now[0] += 10
+
+        P["name_tab"](55, "alpha", going, console=console, wait=wait, clock=lambda: now[0])
+        self.assertEqual(sets, ["alpha", "\u2733 alpha", "\u25d0 alpha"])  # only "Claude Code" is replaced, never a real title
+        self.assertEqual(title[0], "\u25d0 Garden haiku")
+        self.assertEqual(waits, [0.2, 0.2, 0.2, 2, 2, 2, 2, 2])
+        P["name_tab"](55, "alpha", lambda: not looks.clear() and False, console=self.fail)  # nothing to watch
+
+    def test_the_tab_is_watched_only_while_nothing_is_written(self):
+        me = self.panel()
+        got, proc = [], self.Proc()
+        proc.pid = 55
+        real, P["name_tab"] = P["name_tab"], lambda *a: got.append(a)
+        try:
+            sid = P["start_new"](self.dirs["alpha"], launch=lambda s, cmd: proc, fresh=me.add_fresh)["fresh"]
+            end = time.time() + 2
+            while not got and time.time() < end:
+                time.sleep(0.01)
+        finally:
+            P["name_tab"] = real
+        pid, name, going = got[0]
+        self.assertEqual((pid, name), (55, "alpha"))
+        self.assertTrue(going())
+        me.sessions = [{"id": sid}]  # its transcript is listed
+        self.assertFalse(going())
+        me.sessions = []
+        path = os.path.join(STATE, "projects", P["slug"](self.dirs["alpha"]), sid + ".jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+        self.assertFalse(going())  # written, though not listed yet
+        os.remove(path)
+        proc.code = 0
+        self.assertFalse(going())  # its console ended
 
     def test_pin_ends_when_another_session_starts_a_turn(self):
         me = self.panel()

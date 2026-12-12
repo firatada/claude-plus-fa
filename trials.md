@@ -1690,3 +1690,11 @@ Asked: drag the line between two columns so a wrapping cell (a long author name)
 - The maintainer: two "sistem" cards, the active-looking one does not open. The terminal session had gone on in a background one (`--fork-session --resume`); its transcript ends with `{"type":"continued-in",...,"continuedInSessionId"}`. Taken as the signal instead of the fork's command line: it is in the transcript already read (whether a hand-made `--fork-session`, where both can run, writes it was not tried; if both run, both cards show anyway).
 - The click: `reply-tab.log` shows both presses after d7ccc57 choosing the background session's tab (`card`, 09:09:53 and 09:09:57), each followed by `terminal-click` back within 3 s. Whether the Reply window came to the front then is not recorded and was not tried on his windows; it was already at the top left. Added: `reply-front` in `panel.log`, and the card's plain line when it does not come to the front (unit test only).
 - Hidden test instance with a made-up pair (ctx 34 % old, 39 % new): one card, "sistem", 39 %.
+
+## 2026-12-12: the tab said Claude Code, the card the folder's name
+
+The maintainer, 2026-12-12 09:25, with two screenshots: "+" → the folder `test`; the card says *test*, the new Windows Terminal tab *Claude Code*. Shouldn't they have the same name from the start?
+- Cause: a picked folder's session starts without `--name` (only New Folder… passes the typed one). The live process's line was `claude --dangerously-skip-permissions --session-id <id>`, its session file `name` `test-e7` (`derived`); Claude Code 2.1.346 titles the terminal `✳ Claude Code` until it has a title of its own.
+- Rejected `--name <folder>`: kept for good, Claude Code's summary would never reach the tab or the card, and two sessions of one folder would look the same. Rejected `wt --title`: Claude Code writes over it at once, and `--suppressApplicationTitle` freezes the tab.
+- Measured (`tools/tab-title-trial.py`, hidden pseudo console): `SetConsoleTitleW` from outside reaches the tab's title, stays through 45 s idle, and Claude Code's `ai-title` replaces it 0.7 s after the first prompt. With the panel's `name_tab()`: `✳ Claude Code` at 1.48 s, `✳ work` at 1.54 s, then the summary at the first prompt.
+- Not seen on screen: a real Windows Terminal tab and a classic console window (no test windows).
