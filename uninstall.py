@@ -4,7 +4,7 @@
 #   ~/.claude        -> statusline.py, the nine hook scripts, the state folders
 #   Task Scheduler   -> the Google Drive pause's watcher task (a Drive it started is left running)
 #   terminals        -> every session terminal Field Agents took off the taskbar is shown on it again
-#   ~/.local/bin     -> glm.cmd, cp-worker.cmd, cp-worker, cp-opus-lead.cmd, cp-opus-lead
+#   ~/.local/bin     -> glm.cmd, cp-worker.exe, cp-worker.cmd, cp-worker, cp-opus-lead.cmd, cp-opus-lead
 #   ~/.claude/skills -> save-context-fa, opus-lead-fa, each file only while it is still the text claude-plus wrote
 #                       (a copy you changed stays)
 #   Windows Terminal -> copyOnSelect as it was before the install, where the install changed it and it is still
@@ -51,6 +51,7 @@ FILES = [os.path.join(HOOKS, s) for s in SCRIPTS] + [
     os.path.join(HOME, ".local", "bin", "glm.cmd"),
     os.path.join(HOME, ".local", "bin", "cp-worker.cmd"),
     os.path.join(HOME, ".local", "bin", "cp-worker"),
+    os.path.join(HOME, ".local", "bin", "cp-worker.exe"),  # written by install.py worker_exe()
     os.path.join(HOME, ".local", "bin", "cp-opus-lead.cmd"),
     os.path.join(HOME, ".local", "bin", "cp-opus-lead"),
 ]

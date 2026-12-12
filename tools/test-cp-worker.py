@@ -6,9 +6,13 @@
 #   - the hook: the instruction while the mode is on, nothing when it is off, without a key, for a session on a
 #     gateway or an API key, or for Claude Code's own messages;
 #   - the worker with a fake claude: the key only in the child's environment and never printed (masked even when the
-#     fake echoes it), the brief from a file or stdin, one worker per folder resumed on the second call, --new starting
-#     a fresh one, a failure said in one line, no key: one line and a non-zero exit with the fake never started; both
-#     shims (cp-worker.cmd through cmd, cp-worker through Git Bash) on a temp profile;
+#     fake echoes it), the brief from a file or stdin, a fresh worker on every call, --resume continuing the folder's
+#     last worker, --resume <id> that one, the old --new still accepted, the session id printed after the report, a
+#     failure said in one line, no key: one line and a non-zero exit with the fake never started; both shims
+#     (cp-worker.cmd through cmd, cp-worker through Git Bash) on a temp profile;
+#   - a UNC folder (a real \\wsl.localhost\<distro>\tmp folder, skipped when no distro runs; none is started):
+#     cp-worker.exe (install.py's launcher) called from PowerShell there, Git Bash's shim there and an npm-style
+#     claude.cmd all start claude in that folder; the .cmd alone lands in the Windows folder and is refused;
 #   - the panel: credit_view() and the Settings row (on by default, off and on again, saved); the card's flags and
 #     tooltip words in node;
 #   - install and uninstall name the new files and the hook.
@@ -193,7 +197,8 @@ class Hook(unittest.TestCase):
         self.assertEqual(out["hookEventName"], "UserPromptSubmit")
         text = out["additionalContext"]
         self.assertEqual(text, self.m.steer_text({"limit": "five_hour", "resets_at": self.reset}))
-        for words in ("Keep your own turns short", "cp-worker <brief file>", "cp-worker --new",
+        for words in ("Keep your own turns short", "cp-worker <brief file>", "Each call starts a fresh worker",
+                      "cp-worker --resume <brief file>", "cp-worker --resume <session id> <brief file>",
                       "stay in this session", "paid from extra usage"):
             self.assertIn(words, text)
 
@@ -257,10 +262,16 @@ class Worker(unittest.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return [json.loads(l) for l in f]
 
-    def test_first_then_resumed_then_fresh(self):
+    def said(self, out, sid):
+        """The report as cp-worker prints it: the worker's words, then its session id."""
+        return out.endswith("\n\n" + self.m.SESSION_LINE % (sid, sid) + "\n")
+
+    def test_fresh_by_default(self):
         code, out, err = self.worker(brief="read the files ü")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, "REPORT: done read the files ü\n", "only the report")
+        first = self.m.workers()[self.m.folder_key(self.project)]["session"]
+        self.assertTrue(out.startswith("REPORT: done read the files ü\n"), out)
+        self.assertTrue(self.said(out, first), "the session id after the report: " + out)
         c = self.calls()[0]
         self.assertEqual(c["args"][:6], ["-p", "--permission-mode", "bypassPermissions", "--output-format", "json",
                                          "--append-system-prompt"])
@@ -269,25 +280,55 @@ class Worker(unittest.TestCase):
         self.assertEqual(os.path.normcase(c["cwd"]), os.path.normcase(self.project))
         self.assertTrue(c["has_key"] and c["key_ok"], "the key in the child's environment")
         self.assertEqual(c["claude_vars"], [], "the calling session's markers are not passed on")
-        first = self.m.workers()[self.m.folder_key(self.project)]["session"]
-        self.worker(brief="now edit them")
-        c = self.calls()[1]
-        self.assertEqual(c["args"][-2:], ["--resume", first], "the folder's worker resumed")
-        self.worker("--new", brief="start over")
-        c = self.calls()[2]
-        self.assertNotIn("--resume", c["args"])
-        fresh = self.m.workers()[self.m.folder_key(self.project)]["session"]
-        self.assertNotEqual(fresh, first, "--new records the fresh worker")
-        self.worker(brief="go on")
-        self.assertEqual(self.calls()[3]["args"][-2:], ["--resume", fresh])
+        code, out, _ = self.worker(brief="an unrelated brief")
+        self.assertNotIn("--resume", self.calls()[1]["args"], "a second call starts fresh too")
+        second = self.m.workers()[self.m.folder_key(self.project)]["session"]
+        self.assertNotEqual(second, first, "workers.json keeps the folder's last worker")
+        self.assertTrue(self.said(out, second))
 
-    def test_one_worker_per_folder(self):
+    def test_resume_last(self):
+        self.worker(brief="draft it")
+        last = self.m.workers()[self.m.folder_key(self.project)]["session"]
+        code, out, _ = self.worker("--resume", brief="apply the draft")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls()[1]["args"][-2:], ["--resume", last], "the folder's last worker resumed")
+        self.assertTrue(self.said(out, last))
+        path = os.path.join(self.home, "follow-up.md")
+        write(path, "fix what the checks found")
+        self.assertEqual(self.worker("--resume", path, brief="")[0], 0)
+        self.assertEqual(self.calls()[2]["args"][-2:], ["--resume", last])
+        self.assertEqual(self.calls()[2]["brief"], "fix what the checks found", "--resume then the brief file")
+
+    def test_resume_id(self):
+        self.worker(brief="one")
+        one = self.m.workers()[self.m.folder_key(self.project)]["session"]
+        self.worker(brief="two")
+        code, out, _ = self.worker("--resume", one.upper(), brief="follow up on one")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls()[2]["args"][-2:], ["--resume", one], "the session named, not the last")
+        self.assertTrue(self.said(out, one))
+
+    def test_old_new_still_accepted(self):
+        self.worker(brief="first")
+        code, out, err = self.worker("--new", brief="start over")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("--resume", self.calls()[1]["args"], "--new is the default now")
+        self.assertEqual(self.worker("--new", "--resume", brief="x")[0], 2, "the two together make no sense")
+
+    def test_resume_with_no_earlier_worker(self):
         other = os.path.join(self.home, "project two")
         os.makedirs(other)
         self.worker()
-        self.worker(cwd=other)
-        self.assertNotIn("--resume", self.calls()[1]["args"], "another folder starts its own")
-        self.assertEqual(len(self.m.workers()), 2)
+        code, out, err = self.worker("--resume", cwd=other)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no earlier worker in this folder", err)
+        self.assertEqual(len(self.calls()), 1, "nothing started for it")
+
+    def test_windows_folder_refused(self):
+        code, out, err = self.worker(cwd=os.environ.get("SystemRoot") or r"C:\Windows")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("where cmd.exe lands when it is called from a UNC folder", err)
+        self.assertEqual(self.calls(), [])
 
     def test_brief_from_a_file(self):
         path = os.path.join(self.home, "brief.md")
@@ -295,6 +336,7 @@ class Worker(unittest.TestCase):
         code, out, _ = self.worker(path, brief="")
         self.assertEqual(code, 0)
         self.assertEqual(self.calls()[0]["brief"], "the brief in a file")
+        self.assertNotIn("--resume", self.calls()[0]["args"])
 
     def test_key_never_printed_even_when_echoed(self):
         code, out, _ = self.worker(brief="ECHO KEY")
@@ -315,15 +357,19 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.calls(), [], "Claude Code is never started")
 
     def test_failure_is_one_message(self):
-        self.worker()
-        code, out, err = self.worker(brief="FAIL now")
+        code, out, err = self.worker(brief="FAIL fresh")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("the worker failed", err)
-        self.assertIn("--new", err, "a failed resume points at a fresh worker")
+        self.assertNotIn("without --resume", err)
+        self.worker()
+        code, out, err = self.worker("--resume", brief="FAIL now")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("without --resume", err, "a failed resume points at a fresh worker")
 
     def test_empty_brief_and_usage(self):
         self.assertEqual(self.worker(brief="  ")[0], 2)
         self.assertEqual(self.worker("a", "b")[0], 2)
+        self.assertEqual(self.worker("--resume", "--resume")[0], 2)
         self.assertEqual(self.calls(), [])
 
     def test_shims(self):
@@ -332,16 +378,198 @@ class Worker(unittest.TestCase):
         for f in ("cp-worker.py", "glm-fallback.py"):
             shutil.copy2(os.path.join(ROOT, f), hooks)
         code, out, _ = self.worker(brief="through cmd", argv=["cmd", "/c", os.path.join(ROOT, "cp-worker.cmd")])
-        self.assertEqual((code, out), (0, "REPORT: done through cmd\n"))
+        self.assertTrue(code == 0 and out.startswith("REPORT: done through cmd\n\ncp-worker session "), out)
         bash = shutil.which("bash") or r"C:\Program Files\Git\bin\bash.exe"
         if not os.path.exists(bash) or "system32" in bash.lower():
             self.skipTest("no Git Bash")
         msys = "/" + self.home[0].lower() + self.home[2:].replace("\\", "/")
         code, out, _ = self.worker(brief="through bash", argv=[bash, os.path.join(ROOT, "cp-worker").replace("\\", "/")],
                                    HOME=msys)
-        self.assertEqual((code, out), (0, "REPORT: done through bash\n"))
+        self.assertTrue(code == 0 and out.startswith("REPORT: done through bash\n\ncp-worker session "), out)
         with open(os.path.join(ROOT, "cp-worker"), "rb") as f:
             self.assertNotIn(b"\r", f.read(), "the Git Bash shim keeps LF line ends")
+
+
+NPM_SHIM = r"""@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=;%
+)
+
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\@anthropic-ai\claude-code\cli.js" %*
+"""
+FAKE_JS = r"""const fs = require("fs"), crypto = require("crypto");
+const brief = fs.readFileSync(0, "utf8"), args = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({args, cwd: process.cwd(), brief,
+  has_key: "ANTHROPIC_API_KEY" in process.env, key_ok: process.env.ANTHROPIC_API_KEY === process.env.FAKE_EXPECT,
+  claude_vars: []}) + "\n");
+const i = args.indexOf("--resume");
+console.log(JSON.stringify({type: "result", subtype: "success", is_error: false,
+  result: "REPORT: node " + brief.trim().slice(0, 20), session_id: i >= 0 ? args[i + 1] : crypto.randomUUID()}));
+"""
+
+
+def installer():
+    spec = importlib.util.spec_from_file_location("cp_install", os.path.join(ROOT, "install.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class ClaudeArgv(unittest.TestCase):
+    """claude_argv(): how claude is started so cmd.exe never changes the folder."""
+
+    def setUp(self):
+        self.m = load(TMP)
+        self.bin = tempfile.mkdtemp(prefix="claude-plus-test-cpargv-")
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        self.cmd = os.path.join(self.bin, "claude.cmd")
+        write(self.cmd, NPM_SHIM)
+        self.js = os.path.join(self.bin, "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+        write(self.js, "// fake")
+
+    def test_local_folder_and_exe_unchanged(self):
+        self.assertEqual(self.m.claude_argv(self.cmd, r"C:\work"), [self.cmd], "cmd.exe is fine outside UNC")
+        exe = os.path.join(self.bin, "claude.exe")
+        self.assertEqual(self.m.claude_argv(exe, r"\\wsl.localhost\Ubuntu\home"), [exe])
+
+    def test_npm_shim_in_a_unc_folder(self):
+        argv = self.m.claude_argv(self.cmd, r"\\wsl.localhost\Ubuntu\home")
+        self.assertEqual(os.path.normcase(argv[1]), os.path.normcase(self.js), "node with the package's cli.js")
+        self.assertEqual(argv[0], shutil.which("node"), "node from PATH when the shim's folder has none")
+        write(os.path.join(self.bin, "node.exe"), "")
+        self.assertEqual(self.m.claude_argv(self.cmd, "//wsl.localhost/Ubuntu/home")[0],
+                         os.path.join(self.bin, "node.exe"), "the shim's own node.exe first")
+
+    def test_shim_naming_an_exe(self):
+        exe = os.path.join(self.bin, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+        write(exe, "")
+        write(self.cmd, '@ECHO off\r\n"%~dp0\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n')
+        self.assertEqual(os.path.normcase(self.m.claude_argv(self.cmd, r"\\host\share")[0]), os.path.normcase(exe))
+
+    def test_unknown_cmd_refused(self):
+        write(self.cmd, "@echo off\r\nsomething %*\r\n")
+        self.assertIsNone(self.m.claude_argv(self.cmd, r"\\host\share"))
+
+
+def running_distro():
+    """The first WSL distro already running, or None (a test never starts one)."""
+    try:
+        r = subprocess.run(["wsl.exe", "-l", "--running", "-q"], capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    names = [l.strip() for l in r.stdout.decode("utf-16-le", "ignore").replace("\x00", "").splitlines() if l.strip()]
+    return names[0] if r.returncode == 0 and names else None
+
+
+class Unc(unittest.TestCase):
+    """From a real \\\\wsl.localhost folder: claude starts there, never in the Windows folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.distro = running_distro()
+        if not cls.distro:
+            raise unittest.SkipTest("no WSL distro running")
+        r = subprocess.run(["wsl.exe", "-d", cls.distro, "-e", "mktemp", "-d", "/tmp/claude-plus-test-unc-XXXXXX"],
+                           capture_output=True, timeout=60)
+        cls.linux = r.stdout.decode().strip()
+        if r.returncode or not cls.linux.startswith("/tmp/claude-plus-test-unc-"):
+            raise unittest.SkipTest("could not make a folder in " + cls.distro)
+        cls.unc = "\\\\wsl.localhost\\" + cls.distro + cls.linux.replace("/", "\\")
+
+    @classmethod
+    def tearDownClass(cls):
+        subprocess.run(["wsl.exe", "-d", cls.distro, "-e", "rm", "-rf", cls.linux], capture_output=True, timeout=60)
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="claude-plus-test-cpunc-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.bin = os.path.join(self.home, "bin")
+        hooks = os.path.join(self.home, ".claude", "hooks")
+        os.makedirs(hooks)
+        for f in ("cp-worker.py", "glm-fallback.py"):
+            shutil.copy2(os.path.join(ROOT, f), hooks)
+        os.makedirs(self.bin)
+        for f in ("cp-worker.cmd", "cp-worker"):  # the shims beside cp-worker.exe, as install puts them
+            shutil.copy2(os.path.join(ROOT, f), self.bin)
+        self.inst = installer()
+        self.claude = os.path.join(self.home, "claude-bin")
+        self.assertTrue(self.inst.launcher_exe(os.path.join(self.claude, "claude.exe"), FAKE),
+                        "a fake claude.exe made like cp-worker.exe")
+        self.log = os.path.join(self.home, "fake.log")
+        write(os.path.join(self.home, ".claude", "claude-plus-api.env"), "ANTHROPIC_API_KEY=%s\n" % KEY)
+        self.brief = os.path.join(self.home, "brief.md")
+        write(self.brief, "work in the wsl folder")
+        self.m = load(self.home)
+
+    def env(self, *dirs, **extra):
+        e = profile_env(self.home, FAKE_LOG=self.log, FAKE_EXPECT=KEY, **extra)
+        e["PATH"] = os.pathsep.join(dirs + (e.get("PATH", ""),))
+        return e
+
+    def calls(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8") as f:
+            return [json.loads(l) for l in f]
+
+    def powershell(self, env):
+        script = "Set-Location -LiteralPath '%s'; cp-worker '%s'; exit $LASTEXITCODE" % (self.unc, self.brief)
+        return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                               "-Command", script], env=env, capture_output=True, timeout=180)
+
+    def assert_in_unc(self, r, words="REPORT: done work in the wsl"):
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out + r.stderr.decode("utf-8", "replace"))
+        self.assertNotIn(KEY, out + r.stderr.decode("utf-8", "replace"))
+        self.assertIn(words, out)
+        self.assertIn("cp-worker session ", out)
+        c = self.calls()[-1]
+        self.assertEqual(os.path.normcase(c["cwd"]), os.path.normcase(self.unc), "claude ran in the UNC folder")
+        self.assertIn(self.m.folder_key(self.unc), self.m.workers(), "workers.json keeps the UNC folder")
+
+    def test_exe_from_powershell(self):
+        self.assertTrue(self.inst.launcher_exe(os.path.join(self.bin, "cp-worker.exe"), self.inst.WORKER_MAIN))
+        self.assert_in_unc(self.powershell(self.env(self.bin, self.claude)))
+
+    def test_git_bash_shim(self):
+        bash = shutil.which("bash") or r"C:\Program Files\Git\bin\bash.exe"
+        if not os.path.exists(bash) or "system32" in bash.lower():
+            self.skipTest("no Git Bash")
+        msys = lambda p: "/" + p[0].lower() + p[2:].replace("\\", "/")
+        cmd = "cd '%s' && cp-worker '%s'" % (self.unc.replace("\\", "/"), msys(self.brief))
+        r = subprocess.run([bash, "-c", cmd], env=self.env(self.bin, self.claude, HOME=msys(self.home)),
+                           capture_output=True, timeout=180)
+        self.assert_in_unc(r)
+
+    def test_npm_claude_cmd(self):
+        npm = os.path.join(self.home, "npm")
+        write(os.path.join(npm, "claude.cmd"), NPM_SHIM)
+        write(os.path.join(npm, "node_modules", "@anthropic-ai", "claude-code", "cli.js"), FAKE_JS)
+        with open(self.brief, encoding="utf-8") as f:
+            brief = f.read()
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "cp-worker.py")], input=brief.encode(),
+                           cwd=self.unc, env=self.env(npm), capture_output=True, timeout=180)
+        self.assert_in_unc(r, "REPORT: node work in the wsl")
+        self.assertEqual(self.calls()[-1]["args"][0], "-p")
+
+    def test_cmd_alone_lands_in_windows_and_is_refused(self):
+        r = self.powershell(self.env(self.bin, self.claude))  # no cp-worker.exe: PowerShell takes cp-worker.cmd
+        err = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 2, err)
+        self.assertIn("UNC paths are not supported", err, "cmd.exe's own words: the cause")
+        self.assertIn("where cmd.exe lands when it is called from a UNC folder", err)
+        self.assertEqual(self.calls(), [], "no worker started in the Windows folder")
 
 
 def pyw(*names):
@@ -442,8 +670,11 @@ class Install(unittest.TestCase):
             self.assertIn('put_hook(settings, "UserPromptSubmit", None, "cp-worker.py", "--hook", timeout=10)', f.read())
         with open(os.path.join(ROOT, "uninstall.py"), encoding="utf-8") as f:
             src = f.read()
-        for words in ('"cp-worker.py")', '"cp-worker.cmd"', '"bin", "cp-worker")', '"glm-return", "cp-worker"'):
+        for words in ('"cp-worker.py",', '"cp-worker.cmd"', '"bin", "cp-worker")', '"glm-return", "cp-worker"',
+                      '"cp-worker.exe")'):
             self.assertIn(words, src)
+        with open(os.path.join(ROOT, "install.py"), encoding="utf-8") as f:
+            self.assertIn("worker_exe()  # cp-worker.exe beside cp-worker.cmd", f.read())
 
 
 if __name__ == "__main__":

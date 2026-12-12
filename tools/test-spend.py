@@ -209,23 +209,23 @@ class WorkerRuns(Home):
         self.project = os.path.join(self.home, "project one")
         os.makedirs(self.project)
 
-    def worker(self, brief):
+    def worker(self, brief, *args):
         env = profile_env(self.home)
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
-        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "cp-worker.py")], input=brief.encode(),
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "cp-worker.py")] + list(args), input=brief.encode(),
                            cwd=self.project, env=env, capture_output=True, timeout=120)
         return r.returncode
 
     def test_runs_recorded_without_key_brief_or_report(self):
         self.assertEqual(self.worker("COST 0.80 1000 200 secret brief words"), 0)
         session = self.m.workers()[self.m.folder_key(self.project)]["session"]
-        # Claude Code writes the run's cost-state into the worker's transcript; the next run resumes from it
+        # Claude Code writes the run's cost-state into the worker's transcript; a --resume of it starts from there
         write(os.path.join(self.m.PROJECTS, "C--project-one", session + ".jsonl"), json.dumps(
             {"type": "cost-state", "sessionId": session, "totalCostUSD": 0.80,
              "modelUsage": {"claude-opus-5-5": {"inputTokens": 1000, "outputTokens": 200,
                                                 "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 10}}}) + "\n")
-        self.assertEqual(self.worker("COST 1.30 1500 260 more"), 0)
-        self.assertEqual(self.worker("COST 1.50 1600 270 FAIL"), 1)
+        self.assertEqual(self.worker("COST 1.30 1500 260 more", "--resume"), 0)
+        self.assertEqual(self.worker("COST 1.50 1600 270 FAIL", "--resume", session), 1)
         rs = self.m.runs()
         self.assertEqual([round(r["cost_usd"], 6) for r in rs], [0.8, 0.5, 0.7])
         self.assertEqual(rs[1]["tokens"], {"input": 500, "output": 60, "cache_read": 0, "cache_write": 0})

@@ -14,7 +14,8 @@ Owns: the table of the repo's files, each with where `install.py` puts it and it
 | `glm-fallback.py` | `~/.claude/hooks` | `StopFailure` hook (matcher `rate_limit`, timeout 3600): the way-out dialog; also `--carry` hook, `--ask-return` dialog, previews, and helpers the panel loads |
 | `statusline.py` | `~/.claude` | `statusLine` command; writes context state, `rate_limits.json` and the work on API credit record |
 | `cp-worker.py` | `~/.claude/hooks` | work on API credit and Opus lead: `UserPromptSubmit` hook (`--hook`, timeout 10), `--opus-lead` behind `cp-opus-lead`, and the worker command ([`memory/limit-fallback.md`](./limit-fallback.md) § Work on API credit) |
-| `cp-worker.cmd`, `cp-worker` | `~/.local/bin` | the worker command `cp-worker` for cmd and PowerShell, and for Git Bash (LF line ends, `.gitattributes`) |
+| `cp-worker.cmd`, `cp-worker` | `~/.local/bin` | the worker command `cp-worker` for cmd and PowerShell when `cp-worker.exe` is missing, and for Git Bash (LF line ends, `.gitattributes`) |
+| (none: written by `install.py` `worker_exe()`) | `~/.local/bin/cp-worker.exe` | the worker command for PowerShell and cmd, keeping a UNC folder (pip's launcher + `#!` python + zip; [`limit-fallback.md`](./limit-fallback.md) § Work on API credit); deleted by uninstall |
 | `cp-opus-lead.cmd`, `cp-opus-lead` | `~/.local/bin` | `cp-opus-lead on\|off`, Opus lead's mark on the calling session, for cmd and PowerShell, and for Git Bash (LF) ([`opus-lead.md`](./opus-lead.md)) |
 | `skills/save-context-fa/`, `skills/opus-lead-fa/` | `~/.claude/skills/<name>/` | the skills behind `/save-context-fa` and `/opus-lead-fa` (LF); a copy the user changed is kept (`put_skills()`: [`opus-lead.md`](./opus-lead.md)) |
 | `prompt-recall.py` | `~/.claude/hooks` | `UserPromptSubmit`: writes the last prompt for the status line |

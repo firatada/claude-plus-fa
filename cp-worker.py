@@ -11,12 +11,14 @@
 #   --hook      UserPromptSubmit hook: while the mode is on, adds STEER to each prompt of that session. Silent
 #               when the setting is off, for a session on a gateway or on an API key (GLM, the API credit's own
 #               run, the worker itself), for Claude Code's own messages, and when no API key is found.
-#   the worker  `cp-worker [--new] [brief file]` (cp-worker.cmd and cp-worker in ~/.local/bin): runs
-#               `claude -p --permission-mode bypassPermissions` in the current folder with the brief (a file, or
-#               stdin) and prints only the worker's final report. ANTHROPIC_API_KEY (glm-fallback.py api_key())
-#               goes into that child's environment only, never printed or logged. One worker per folder: its
-#               session id is kept in ~/.claude/state/cp-worker/workers.json and later calls resume it, so it
-#               keeps its context and its prompt cache; --new starts a fresh one. Each run's cost and tokens go
+#   the worker  `cp-worker [--resume [session id]] [brief file]` (cp-worker.exe, cp-worker.cmd and cp-worker in
+#               ~/.local/bin): runs `claude -p --permission-mode bypassPermissions` in the current folder (a UNC one
+#               too: cp-worker.exe and claude_argv() keep cmd.exe out of the way) with the brief (a file, or stdin)
+#               and prints only the worker's final report and its session id. ANTHROPIC_API_KEY (glm-fallback.py
+#               api_key()) goes into that child's environment only, never printed or logged. Every call starts a
+#               fresh worker; --resume continues the last one of this folder (kept in
+#               ~/.claude/state/cp-worker/workers.json), --resume <session id> that one, for a follow-up of its
+#               own brief (a resumed worker re-reads its whole history at each step). Each run's cost and tokens go
 #               to ~/.claude/state/cp-worker/runs.jsonl (no key, no brief, no report): what Claude Code's result
 #               reports, less what it restored from the worker's earlier runs (a resume carries the session's
 #               cost-state over), so a line is that run alone.
@@ -68,9 +70,12 @@ STEER = (
     "editing, running tests) through the worker, which runs on the API credit: write it a clear brief in a file "
     "(it does not see this conversation, so the brief says everything it needs: the goal, the files, the rules, "
     "what to report) and run `cp-worker <brief file>` with Bash or PowerShell, or pipe the brief to `cp-worker`. "
-    "It prints only the worker's short report; read it and go on from there. The worker keeps its context "
-    "between calls in this folder; `cp-worker --new <brief file>` starts a fresh one. The conversation with the "
-    "user and its decisions stay in this session.")
+    "It prints only the worker's short report, ending with the worker's session id; read it and go on from there. "
+    "Each call starts a fresh worker. Use `cp-worker --resume <brief file>` (the last worker in this folder) or "
+    "`cp-worker --resume <session id> <brief file>` only for a follow-up of that worker's own brief (apply the "
+    "draft it made, fix what its checks found); an unrelated brief never resumes, since a resumed worker re-reads "
+    "its whole earlier history at every step. The conversation with the user and its decisions stay in this "
+    "session.")
 # the worker's standing instruction, added to its system prompt (the same text every call, so its cache holds);
 # no double quote, percent sign or cmd operator, since a claude that is a .cmd passes it through cmd
 WORKER_RULES = (
@@ -90,9 +95,13 @@ LEAD_SUFFIX = ".lead.json"                                               # <sess
 SESSIONS = os.path.join(HOME, ".claude", "sessions")                     # <pid>.json: the session a process holds
 LEAD_USAGE = "usage: cp-opus-lead on|off\nMarks or unmarks the Claude Code session it is run from as Opus lead."
 LEAD_CHUNK = 4 * 1024 * 1024  # bytes read at a time when counting a transcript's turns
-USAGE = ("usage: cp-worker [--new] [brief file]\n"
-         "Runs a Claude Code worker on the API credit in this folder with the brief (the file, or stdin when no file "
-         "or - is given) and prints its report. --new starts a fresh worker instead of resuming this folder's.")
+USAGE = ("usage: cp-worker [--resume [session id]] [brief file]\n"
+         "Runs a fresh Claude Code worker on the API credit in this folder with the brief (the file, or stdin when no "
+         "file or - is given) and prints its report and its session id. --resume continues the last worker of this "
+         "folder, --resume <session id> that one: only for a follow-up of its own brief.")
+SESSION_LINE = "cp-worker session %s (a follow-up of this brief: cp-worker --resume %s <brief file>)"
+SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+DP0_TARGET = re.compile(r'"%~?dp0%?\\?([^"%]+\.(?:js|cjs|mjs|exe))"', re.I)  # an npm shim's program, after %dp0%
 
 
 def read_json(path):
@@ -762,11 +771,77 @@ def spend_view(open_ids, now=None):
             "creditLeft": balance_view(now, rs, lambda r: r["cost_usd"], "api_credit")}
 
 
+def parse_args(args):
+    """(resume, brief file) from the command line, or None for a usage error. resume: None for a fresh worker (the
+    default; --new, the default before 2026-12-12, is still accepted), "last" for --resume alone, else the session
+    id given after it."""
+    resume, rest, i = None, [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--new":
+            pass
+        elif a == "--resume":
+            if resume is not None:
+                return None
+            resume = "last"
+            if i + 1 < len(args) and SESSION_ID.match(args[i + 1]):
+                resume = args[i + 1].lower()
+                i += 1
+        elif a in ("-h", "--help", "/?"):
+            return None
+        else:
+            rest.append(a)
+        i += 1
+    if len(rest) > 1 or ("--new" in args and resume):
+        return None
+    return resume, (rest[0] if rest else None)
+
+
+def unc(folder):
+    return folder.startswith(("\\\\", "//"))
+
+
+def claude_argv(exe, folder):
+    """How to start Claude Code in `folder` without cmd.exe changing it: cmd.exe cannot stand in a UNC folder
+    (\\\\wsl.localhost\\...) and runs in the Windows folder instead, so a claude that is a .cmd (an npm install) is
+    run as the program its shim names (node with the package's .js, or an .exe) there. [exe] in a local folder or for
+    a claude.exe; None when a .cmd's program cannot be found."""
+    if not unc(folder) or not exe.lower().endswith((".cmd", ".bat")):
+        return [exe]
+    try:
+        with open(exe, encoding="utf-8", errors="replace") as f:
+            found = [m for m in DP0_TARGET.findall(f.read()) if os.path.basename(m).lower() != "node.exe"]
+    except OSError:
+        return None
+    if not found:
+        return None
+    target = os.path.join(os.path.dirname(exe), found[-1])
+    if not os.path.isfile(target):
+        return None
+    if target.lower().endswith(".exe"):
+        return [target]
+    node = os.path.join(os.path.dirname(exe), "node.exe")
+    node = node if os.path.isfile(node) else shutil.which("node")
+    return [node, target] if node else None
+
+
+def windows_folder(folder):
+    """True for the Windows folder itself, where cmd.exe runs whatever it is given from a UNC folder."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return folder_key(folder) == folder_key(root)
+
+
 def worker(args):
-    new = "--new" in args
-    rest = [a for a in args if a != "--new"]
-    if any(a in ("-h", "--help", "/?") for a in rest) or len(rest) > 1:
+    parsed = parse_args(args)
+    if parsed is None:
         sys.stderr.write(USAGE + "\n")
+        return 2
+    resume, brief_file = parsed
+    folder = os.getcwd()
+    if windows_folder(folder):
+        say("started in %s, where cmd.exe lands when it is called from a UNC folder (\\\\wsl.localhost\\...). Call "
+            "cp-worker from that folder in PowerShell (cp-worker.exe) or Git Bash; reinstall claude-plus if "
+            "cp-worker.exe is missing." % folder)
         return 2
     fb = fallback()
     key, _ = fb.api_key() if fb else (None, None)
@@ -775,8 +850,8 @@ def worker(args):
             % (fb.api_key_file() if fb else "the API credit's key file"))
         return 3
     try:
-        if rest and rest[0] != "-":
-            with open(rest[0], encoding="utf-8-sig") as f:
+        if brief_file and brief_file != "-":
+            with open(brief_file, encoding="utf-8-sig") as f:
                 brief = f.read()
         else:
             brief = sys.stdin.buffer.read().decode("utf-8-sig")
@@ -790,13 +865,22 @@ def worker(args):
     if not exe:
         say("Claude Code (claude) is not on PATH.")
         return 2
-    folder = os.getcwd()
+    start = claude_argv(exe, folder)
+    if not start:
+        say("%s is a .cmd whose program could not be found, and cmd.exe cannot run in the UNC folder %s; nothing "
+            "was started." % (exe, folder))
+        return 2
     lock = take_lock(folder)
     try:
-        session = None if new else (workers().get(folder_key(folder)) or {}).get("session")
+        session = resume
+        if resume == "last":
+            session = (workers().get(folder_key(folder)) or {}).get("session")
+            if not session:
+                say("no earlier worker in this folder to resume; run it without --resume for a fresh one.")
+                return 2
         base = cost_base(session)  # what the resume will restore, so the run's own cost can be told apart
-        argv = [exe, "-p", "--permission-mode", "bypassPermissions", "--output-format", "json",
-                "--append-system-prompt", WORKER_RULES] + (["--resume", session] if session else [])
+        argv = start + ["-p", "--permission-mode", "bypassPermissions", "--output-format", "json",
+                        "--append-system-prompt", WORKER_RULES] + (["--resume", session] if session else [])
         try:
             r = subprocess.run(argv, input=brief.encode("utf-8"), capture_output=True, cwd=folder,
                                env=fb.api_env(key))
@@ -811,10 +895,11 @@ def worker(args):
         if failed or r.returncode or result is None:
             why = (result or r.stderr.decode("utf-8", "replace") or out or "no output").strip()[-1500:]
             say("the worker failed (exit code %d): %s%s" % (r.returncode, why,
-                "\nRun it again with --new to start a fresh worker." if session else ""), key)
+                "\nRun it again without --resume to start a fresh worker." if session else ""), key)
             return 1
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-        sys.stdout.write(result.replace(key, "sk-…").rstrip() + "\n")
+        sys.stdout.write(result.replace(key, "sk-…").rstrip() + "\n" + ("\n" + SESSION_LINE % (sid, sid) + "\n"
+                                                                         if sid else ""))
         return 0
     finally:
         try:

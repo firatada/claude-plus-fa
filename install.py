@@ -9,7 +9,7 @@
 #                                            Google Drive runs only while Claude Code is idle; off by default)
 #   cp-worker.py     -> ~/.claude/hooks     (UserPromptSubmit: work on API credit while a session is on extra usage,
 #                                            and Opus lead's reminder; also the worker command cp-worker and the
-#                                            command cp-opus-lead, ~/.local/bin/cp-worker(.cmd), cp-opus-lead(.cmd))
+#                                            command cp-opus-lead, ~/.local/bin/cp-worker(.exe, .cmd), cp-opus-lead(.cmd))
 #   skills/          -> ~/.claude/skills    (save-context-fa, opus-lead-fa: /save-context-fa and /opus-lead-fa;
 #                                            a copy you changed is kept, ~/.claude/state/skills.json says which is ours)
 #   memory-budget.py -> ~/.claude/hooks     (PostToolUse: warns when a project's memory.md or memory/*.md passes 50,000
@@ -152,8 +152,58 @@ def put_skills():
     os.replace(SKILLS_RECORD + ".tmp", SKILLS_RECORD)
 
 
+WORKER_EXE = os.path.join(BIN, "cp-worker.exe")
+# what cp-worker.exe runs: the installed cp-worker.py, with the arguments it was given
+WORKER_MAIN = ("import os, runpy, sys\n"
+               "script = os.path.join(os.path.expanduser('~'), '.claude', 'hooks', 'cp-worker.py')\n"
+               "sys.argv = [script] + sys.argv[1:]\n"
+               "runpy.run_path(script, run_name='__main__')\n")
+
+
+def launcher_exe(dest, main_code, python=None):
+    """Writes an .exe that runs `main_code` with this Python in the folder it is started from, the way pip makes its
+    console scripts: pip's own launcher (distlib's t64.exe, t64-arm.exe or t32.exe), a #! line naming python.exe,
+    and a zip holding __main__.py. PowerShell and cmd pick name.exe before name.cmd, and an .exe keeps a UNC folder
+    (\\\\wsl.localhost\\...) as its current folder, where cmd.exe falls back to the Windows folder. True when written."""
+    import io, platform, zipfile
+    try:
+        import pip._vendor.distlib as distlib
+    except ImportError:
+        return False
+    arm = platform.machine().upper() in ("ARM64", "AARCH64")
+    name = "t64-arm.exe" if arm else "t64.exe" if sys.maxsize > 2 ** 32 else "t32.exe"
+    python = python or sys.executable
+    if os.path.basename(python).lower() == "pythonw.exe":  # the worker prints its report: the console Python
+        python = os.path.join(os.path.dirname(python), "python.exe")
+    try:
+        with open(os.path.join(os.path.dirname(distlib.__file__), name), "rb") as f:
+            launcher = f.read()
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("__main__.py", main_code)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest + ".tmp", "wb") as f:
+            f.write(launcher + b'#!"' + python.encode("utf-8") + b'"\r\n' + z.getvalue())
+        os.replace(dest + ".tmp", dest)
+        return True
+    except OSError:
+        return False
+
+
+def worker_exe():
+    """~/.local/bin/cp-worker.exe, so cp-worker called from PowerShell keeps the caller's folder, a UNC one too."""
+    if launcher_exe(WORKER_EXE, WORKER_MAIN):
+        print("wrote   %s" % WORKER_EXE)
+    elif os.path.exists(WORKER_EXE):  # a worker running now holds it; the copy there is the same launcher
+        print("kept    %s (in use)" % WORKER_EXE)
+    else:
+        print("WARNING could not write %s (pip's launcher not found); cp-worker still works through cp-worker.cmd, "
+              "but not from a \\\\wsl.localhost folder in PowerShell (use Git Bash there)" % WORKER_EXE)
+
+
 def copy_files():
     put("early")  # glm.cmd, the hooks, the status line
+    worker_exe()  # cp-worker.exe beside cp-worker.cmd
     put_skills()  # /save-context-fa, /opus-lead-fa
 
 

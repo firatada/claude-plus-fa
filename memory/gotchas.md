@@ -48,7 +48,7 @@ Owns: the platform and tool traps met while building claude-plus-fa, each with w
 - `SendMessageTimeoutW` declared with `LPARAM` takes `ctypes.addressof(struct)`, not `byref`.
 - In tests, find a stand-in window by the handle of the window the test created, never by title. Check `WindowFromPoint`'s root before a real click by position. Bringing a test window forward while the user types sends their keys into it: keep such tests to one short batch.
 - The Recycle Bin retries a file held open for about 1 s before refusing (0x20).
-- `cmd.exe` started in a `//host/share` folder runs in `C:\Windows` ("UNC paths are not supported"); `CreateProcess` accepts the folder, so nothing fails.
+- `cmd.exe` started in a `//host/share` or `\\wsl.localhost\…` folder runs in `C:\Windows` ("UNC paths are not supported"); `CreateProcess` accepts the folder, so nothing fails. That includes every `.cmd` or `.bat` run from PowerShell, Python or Git Bash there (PowerShell starts it through cmd.exe); an `.exe` keeps the folder, and PowerShell and cmd pick `name.exe` before `name.cmd` in one PATH folder (measured 2026-12-12, Windows PowerShell 5.1).
 - The first open of a newly written large file waits on the virus scanner (1.4 s for a 1.2 GB one); time reads only after one open.
 - Top-dock heights follow a measurement against a maximised Chrome at 100 % (`trials.md`); another Chrome or scale: measure again.
 - `ShowWindowAsync(SW_HIDE)` returns before the window is hidden: read in the same moment it is still visible. Anything that checks right after (the panel's record of terminals off the taskbar) must allow a moment (`HIDE_SETTLE`).
