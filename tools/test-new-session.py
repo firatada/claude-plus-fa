@@ -21,7 +21,10 @@
 #     fresh_view(), unpin(), drop_fresh(), fresh_ready()): shown before Claude Code writes anything, the same card once
 #     it runs and once its transcript is listed, pinned on top until another session starts a turn or another card is
 #     clicked, marked as starting until Claude Code shows it, gone when its console ends with nothing written, a
-#     failed start said and taken out, Rename waiting for its prompt.
+#     failed start said and taken out, Rename waiting for its prompt;
+#   - a typed name keeps the card of a session closed with nothing written (held(), open_again()): closed, in its
+#     place by age, back after a panel restart, renamed in place, started again with that name on the one card, gone
+#     with its folder; a picked folder's still leaves.
 # Run: python -I tools/test-new-session.py
 # The .pyw is never imported (its one-instance mutex would raise the running panel): the functions are taken out by
 # ast. subprocess.Popen is a fake that records, so no console is ever opened; folders are made on a temp folder with
@@ -49,6 +52,9 @@ class Popen:
     def __init__(self, args, **kw):
         Popen.starts.append((args, kw))
 
+    def poll(self):
+        return None
+
 
 class TimeoutExpired(Exception):
     pass
@@ -69,6 +75,9 @@ class Proc:
     """A started console: wait() returns its exit code at once (it ended), or times out (it runs on)."""
     def __init__(self, code=None):
         self.code, self.waited = code, []
+
+    def poll(self):
+        return self.code
 
     def wait(self, timeout=None):
         self.waited.append(timeout)
@@ -99,15 +108,16 @@ def panel():
     ns = {"os": os, "re": re, "shlex": shlex, "json": json, "time": time, "threading": threading, "subprocess": sub, "uuid": uuid,
           "clean_env": lambda: {}, "webview": Webview, "running": lambda: {}, "resume_cmd": lambda s: None,
           "trust_folder": lambda folder: None,  # the trust flag is agent-panel-trust.py's (test-trust.py), never the real ~/.claude.json here
+          "away_of": lambda s: None, "save_hidden": lambda hidden: None,
           "short": lambda t, end="": t + end, "STATE_DIR": STATE, "CLAUDE": STATE,
           # Rename's own helpers (test-rename.py has them); the console is faked per test, nothing is typed anywhere
           "clean_name": lambda n: " ".join(str(n or "").split()), "PLACEHOLDER": re.compile(r'^Try "[^"]*"$'),
           "RENAME_WAIT": 0.3, "append_once": lambda path, text: False, "title_lines": lambda sid, name: ""}
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
-                     + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
+                     + method("open", 2, "self.launched") + method("add_fresh", 8) + method("merge_fresh", 2)
                      + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
                      + method("fresh_ready", 3) + method("unwritten", 2) + method("click", 3, "put_away")
-                     + method("rename", 3, "fresh_ready"),
+                     + method("rename", 3, "fresh_ready") + method("held", 2) + method("open_again", 4),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
     ns["panel_open"] = ns.pop("open")  # the panel's method, out of the way of the builtin open() the functions use
@@ -595,7 +605,7 @@ class Make(Base):
     def test_typed_name_to_launch_and_card(self):
         got, cards = [], []
         r = self.make(self.tmp, "Quiet Garden & Notes", launch=lambda s, c: got.append((s, c)),
-                      fresh=lambda sid, name, cwd, distro, proc: cards.append(name))
+                      fresh=lambda sid, name, cwd, distro, proc, typed: cards.append(typed))
         self.assertFalse(r["err"])
         (s, c), = got
         self.assertEqual(s["new_name"], "Quiet Garden & Notes")
@@ -745,7 +755,7 @@ class Fresh(Base):
         self.live = live if live is not None else {}
         P["running"] = lambda: self.live
         for name in ("add_fresh", "merge_fresh", "fresh_view", "unpin", "drop_fresh", "fresh_ready",
-                     "unwritten"):
+                     "unwritten", "held", "open_again"):
             setattr(me, name, P[name].__get__(me))
         return me
 
@@ -900,6 +910,96 @@ class Fresh(Base):
         me.merge_fresh()
         self.assertEqual(me.sessions, [])
 
+    def named(self, me, name="Quiet Garden"):
+        """A New Folder… session that ran and was closed before any prompt: its card, held by the name alone."""
+        proc = self.Proc()
+        sid = P["start_new"](self.dirs["alpha"], launch=lambda s, cmd: proc, fresh=me.add_fresh, title=name)["fresh"]
+        self.live[sid] = {"status": "idle", "pid": 5}
+        me.merge_fresh()
+        del self.live[sid]
+        proc.code = 0
+        me.merge_fresh()
+        me.returns, me.opening, me.cache, me.hidden, me.used = {}, threading.Lock(), {}, set(), 0
+        me.watch_launch = lambda *a: None
+        return sid
+
+    def test_a_typed_name_keeps_the_closed_card(self):
+        me = self.panel()
+        older = {"id": "older", "at": time.time() - 100, "status": None}
+        newer = {"id": "newer", "at": time.time() + 100, "status": None}
+        sid = self.start(me)[0]["fresh"]  # a picked folder: no name, so it leaves
+        self.live[sid] = {"status": "idle", "pid": 4}
+        me.merge_fresh()
+        del self.live[sid]
+        me.merge_fresh()
+        self.assertEqual(me.fresh, {})
+        me.sessions = [newer, older]
+        sid = self.named(me)
+        me.sessions = [newer, older]  # a full scan lists it nowhere: it comes back in its place by age
+        me.merge_fresh()
+        self.assertEqual([s["id"] for s in me.sessions], ["newer", sid, "older"])
+        s = me.sessions[1]
+        self.assertEqual((s["title"], s["status"]), ("Quiet Garden", None))
+        v = me.fresh_view(s)
+        self.assertTrue(v["noFile"])
+        self.assertNotIn("starting", v)
+        self.assertNotIn(sid, me.launched)
+        self.assertEqual(P["click"](me, sid)["t"], "Double-click to open it.")
+
+    def test_a_double_click_starts_it_again_with_its_name_on_one_card(self):
+        me = self.panel()
+        sid = self.named(me)
+        me.hidden.add(sid)
+        Popen.starts.clear()
+        r = P["panel_open"](me, sid)
+        self.assertIsNone(P["panel_open"](me, sid))  # a held Enter starts nothing more
+        self.assertEqual(len(Popen.starts), 1)
+        args, kw = Popen.starts[0]
+        new = r["fresh"]
+        self.assertNotEqual(new, sid)
+        self.assertIn("--session-id " + new, args)
+        self.assertIn('--name "%CLAUDE_PLUS_NAME%"', args)
+        self.assertEqual((kw["env"]["CLAUDE_PLUS_NAME"], kw["cwd"]), ("Quiet Garden", self.dirs["alpha"]))
+        me.merge_fresh()
+        self.assertEqual([(s["id"], s["title"]) for s in me.sessions], [(new, "Quiet Garden")])
+        self.assertEqual((list(me.fresh), me.hidden), ([new], {new}))
+
+    def test_started_again_and_not_coming_up_it_stays(self):
+        said = []
+        me = self.panel()
+        sid = self.named(me)
+        me.window = type("W", (), {"evaluate_js": lambda w, js: said.append(js)})()
+        new = P["panel_open"](me, sid)["fresh"]
+        me.fresh[new]["proc"] = Proc(1)  # in place of the fake console open_session() made
+        me.merge_fresh()
+        P["watch_launch"](me, Proc(1), "alpha", new)
+        for _ in range(100):
+            if said:
+                break
+            time.sleep(0.02)
+        self.assertFalse(me.fresh[new]["failed"])
+        me.fresh[new]["born"] -= P["QUICK_EXIT"] + 2
+        me.merge_fresh()
+        self.assertEqual([s["id"] for s in me.sessions], [new])
+        self.assertTrue(me.held(me.sessions[0]))
+
+    def test_renamed_while_closed_and_gone_with_its_folder_or_its_transcript(self):
+        me = self.panel()
+        sid = self.named(me)
+        r = P["rename"](me, sid, 'The "Old" Mill')
+        self.assertEqual((r["err"], r["title"]), (False, "The 'Old' Mill"))
+        self.assertEqual(me.fresh[sid]["name"], "The 'Old' Mill")
+        me.sessions = [{"id": sid, "at": time.time(), "status": None}]  # its transcript is listed
+        me.fresh[sid]["pin"] = True
+        me.merge_fresh()
+        me.sessions = []  # and deleted: the name must not bring the card back
+        me.merge_fresh()
+        self.assertEqual((me.sessions, me.fresh), ([], {}))
+        self.named(me)
+        shutil.rmtree(self.dirs["alpha"])
+        me.merge_fresh()
+        self.assertEqual((me.sessions, me.fresh), ([], {}))
+
     def test_failed_start_said_then_taken_out(self):
         me = self.panel()
         sid = self.start(me)[0]["fresh"]
@@ -1008,6 +1108,16 @@ class FreshAfterRestart(Fresh):
         self.assertEqual(P["load_fresh"](self.live), {})  # a is not running any more
         self.live[a] = {"status": "idle", "pid": 5}
         self.assertEqual(list(P["load_fresh"](self.live)), [a])
+
+    def test_a_typed_name_is_brought_back_closed(self):
+        me = self.panel()
+        sid = P["start_new"](self.dirs["alpha"], launch=lambda s, cmd: self.Proc(), fresh=me.add_fresh,
+                             title="Quiet Garden")["fresh"]
+        again = self.restarted()  # it closed while no panel ran
+        again.merge_fresh()
+        self.assertEqual([(s["id"], s["title"], s["status"]) for s in again.sessions], [(sid, "Quiet Garden", None)])
+        self.assertTrue(again.held(again.sessions[0]))
+        self.assertEqual(list(P["load_fresh"]({})), [sid])
 
     def test_file_follows_the_cards(self):
         me = self.panel()

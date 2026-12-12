@@ -2212,7 +2212,8 @@ function say(card, text, err, wait, avoid, show) {
   // a success leaves by itself; an error stays until the next click or Esc
   if (!err && !wait) sayJob = setTimeout(sayGone, 5000);
 }
-const reply = card => r => r && (r.opening ? think(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
+// r.fresh: a held name's card was opened again, and the new session's card says the rest (announced, as "+" does)
+const reply = card => r => r && (r.fresh ? announce(r.t) : r.opening ? think(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
 // the longest a bubble waits for its session to show open: agent-panel.pyw LAUNCH_WAIT, after which a launch counts
 // as over there too
 const THINK_WAIT = 8000;

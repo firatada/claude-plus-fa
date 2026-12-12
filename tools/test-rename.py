@@ -65,6 +65,9 @@ class Fake:
     def push(self):
         self.pushed += 1
 
+    def held(self, s):  # a closed card kept by its typed name (test-new-session.py): none here, all these run
+        return None
+
 
 class Console:
     """console_rows, console_type and session_name as rename() calls them: a screen, what was typed, the name the
