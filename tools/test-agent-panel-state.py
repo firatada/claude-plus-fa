@@ -330,6 +330,7 @@ class HeadlessShown(unittest.TestCase):
             about_view = lambda self: None  # the About line's update state: tools/test-updates.py
             paste_view = lambda self: None  # the paste bubble: tools/test-paste-bubble.py
             sizes_view = lambda self: None  # the size limits line: tools/test-limits.py
+            bugs_view = lambda self: None  # the bug inbox: tools/test-report.py
             fresh_view = lambda self, s: {}  # a new session's card: tools/test-new-session.py
         self.p = P()
         self.p.sessions, self.p.kept = self.sessions, {}

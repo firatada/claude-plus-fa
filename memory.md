@@ -186,6 +186,9 @@ This file is an index: before changing or answering anything about a topic that 
 ## Sign-up server
 - Behind `"signup_screen"` (off by default): the sign-up form and its gate in Field Agents, e-mail verification before use ("Check your e-mail"), Settings → Account, and the Cloudflare Worker in `server/`: [`memory/signup.md`](./memory/signup.md).
 
+## Report a Bug and the bug inbox
+- The foot's bug button: a form showing everything a report sends (what happened, an optional e-mail, version and PC, masked pictures of the claude-plus windows open, the log and the last actions, masked), sent to `server/` only on Send; on the maintainer's PC (`"bug_inbox"`) new reports are pulled and a restricted Claude session proposes a fix on a branch of its own, waiting for him: [`memory/report.md`](./memory/report.md).
+
 ## Tests
 - Every unit test, page check and window check, what each covers and how it runs: [`memory/tests.md`](./memory/tests.md).
 

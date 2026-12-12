@@ -80,6 +80,10 @@ We save every screenshot you take at once in `screenshots` on your desktop. Past
 
 While Field Agents runs, `Ctrl+V` or `Alt+V` pastes a copied picture into the prompt at once, where the cursor is.
 
+### Report a Bug
+
+Something went wrong? Press the bug button at the bottom of Field Agents, say what happened and, if you like, leave an e-mail for questions. The form shows everything that will be sent before you press **Send**: the version, your Windows, the add-on's own log and your last clicks, and a picture of each claude-plus window, with your session names, replies and screenshots covered by grey boxes. Nothing leaves your PC until you press **Send**. No account is needed.
+
 ### Google Drive pause (off unless you turn it on)
 
 We start Google Drive for desktop after 30 minutes with Claude Code idle and quit it at your next prompt, so its syncing never slows your work. Turn it on in Field Agents' **Settings** (the gear right of **Status**).

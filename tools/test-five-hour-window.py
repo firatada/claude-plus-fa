@@ -115,6 +115,7 @@ class StateSendsIt(unittest.TestCase):
             paste_view = lambda self: None
             about_view = lambda self: None
             sizes_view = lambda self: None
+            bugs_view = lambda self: None
         return P().state()["limits"]
 
     def test_flag(self):

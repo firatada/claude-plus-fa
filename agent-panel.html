@@ -792,8 +792,8 @@ body.top #usage { flex: none; margin: 0; padding: 0; border: 0; display: flex; g
 body.top .u { grid-template-columns: auto 28px auto; gap: 6px; height: var(--tab); }
 body.top .u span:last-child { min-width: 0; }
 /* a message about the whole panel, and one about a card, float under the strip */
-body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px) + var(--spendh, 0px)); right: 16px; max-width: 420px; margin: 0; }
-body.top #spend { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px)); right: 16px; width: 360px; margin: 0; --spend-lift: var(--shadow-pop); }
+body.top #note { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px) + var(--bugsh, 0px) + var(--spendh, 0px)); right: 16px; max-width: 420px; margin: 0; }
+body.top #spend { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px) + var(--bugsh, 0px)); right: 16px; width: 360px; margin: 0; --spend-lift: var(--shadow-pop); }
 body.top #sizes { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px)); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top #upd { position: fixed; top: calc(var(--strip) + 6px); right: 16px; width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
 body.top .say { position: fixed; }
@@ -896,15 +896,24 @@ body.top #drop.open {
   </section>
   <!--/about-->
 </section>
+<!--report-->
 <!--signup-->
 <div id="bottom">
   <div id="sizes" hidden></div>
+  <div id="bugs" hidden></div>
   <div id="upd" hidden></div>
   <div id="note"></div>
   <div id="spend" role="region" aria-label="Spending on extra usage" hidden></div>
   <div id="foot">
     <button id="footer" type="button" data-tip></button>
     <button id="status" type="button" data-tip><span class="sdot" id="sdot"></span>Status</button>
+    <button id="bug" type="button" aria-label="Report a Bug" aria-expanded="false" aria-controls="report" data-tip
+      data-full="Report a Bug: tell the maintainer what went wrong. You see everything before it is sent.">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.9 1.9M16 2l-1.9 1.9"/>
+        <path d="M9 7.1V6a3 3 0 0 1 6 0v1.1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6z"/>
+        <path d="M12 20v-9M6.5 13H2M22 13h-4.5M6 9.5L3 7.5M18 9.5l3-2M6 17l-3 2M18 17l3 2"/></svg>
+    </button>
     <button id="gear" type="button" aria-label="Settings" aria-expanded="false" aria-controls="prefs" data-tip
       data-full="Settings">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -1011,7 +1020,7 @@ function tick(now) {
 // reported, at its laid-out place and corner radius, whenever it changes
 let regionKey = "", bridged = false;
 function syncRegion() {
-  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, .pbub:not([hidden]), #upd:not([hidden]), #sizes:not([hidden]), #spend:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs, body.signup #signup")].map(e => {
+  const rs = [...document.querySelectorAll(".pop, .tip, .xbox, .say, .pbub:not([hidden]), #upd:not([hidden]), #sizes:not([hidden]), #bugs:not([hidden]), #spend:not([hidden]), #note:not(:empty), #drop.open, body.prefs #prefs, body.report #report, body.signup #signup")].map(e => {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     const t = e.classList.contains("pbub") ? 6 : 0;  // the bubble's tail stands above its box
     return [e.offsetLeft, e.offsetTop - t, e.offsetWidth, e.offsetHeight + t, r].map(Math.round);
@@ -2993,7 +3002,7 @@ $("drop").addEventListener("scroll", () => { tipHide(); peekHide(); sayGone(); c
 // on top it also closes the list under the strip, as a dropdown does
 addEventListener("blur", () => {
   tipHide(); if (!picking) closeMenu(); hovering = false;
-  if (onTop()) { showHidden = false; closePrefs(false); }
+  if (onTop()) { showHidden = false; closePrefs(false); if (window.reportView) reportView.close(false); }
   lastKey = null; render();
 });
 // Tab closes the menu and gives the keyboard back to its card; inside the confirm it stays on the two buttons
@@ -3060,6 +3069,7 @@ const prefsOpen = () => document.body.classList.contains("prefs");
 let pmsgJob = null;
 function openPrefs() {
   tipHide(); peekHide(); closeMenu(); sayGone();
+  if (window.reportView) reportView.close(false);
   showHidden = false;
   document.body.classList.add("prefs");
   $("gear").setAttribute("aria-expanded", "true");

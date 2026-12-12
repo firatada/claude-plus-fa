@@ -436,6 +436,67 @@ def signup_press(act):
         return {"err": "server"}
 
 
+# Report a Bug (agent-panel-report.py, every install, no sign-up): the bug button in the foot, its form
+# (agent-report.html, put into the panel's page at its "report" mark) and the page script every claude-plus window
+# carries (agent-acts.js: the last actions, and where a page draws what may be the user's data, for the masked pictures)
+REPORT_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-report.py")
+REPORT_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-report.html")
+ACTS_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-acts.js")
+
+
+def load_report():
+    """agent-panel-report.py as a module; None when it is missing or does not load (the bug button then says so)."""
+    if not os.path.exists(REPORT_PY):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_report", REPORT_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        append_log(PANEL_LOG, "report could not load: %s" % type(e).__name__)
+        return None
+
+
+BUGS_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-panel-bugs.py")
+
+
+def load_bugs():
+    """agent-panel-bugs.py (the bug inbox), only where claude-plus.local.json holds "bug_inbox" (the maintainer's PC);
+    None everywhere else, and then nothing of it runs."""
+    if not local("bug_inbox") or not os.path.exists(BUGS_PY):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("agent_panel_bugs", BUGS_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        append_log(PANEL_LOG, "bug inbox could not load: %s" % type(e).__name__)
+        return None
+
+
+def with_acts(html):
+    """A page with agent-acts.js put in before its last </body> (the panel and the strip; the Reply window, a file
+    page, loads it itself)."""
+    try:
+        with open(ACTS_JS, encoding="utf-8") as f:
+            js = f.read()
+    except OSError:
+        return html
+    i = html.rfind("</body>")
+    return html if i < 0 else html[:i] + "<script>\n" + js.replace("</", "<\\/") + "\n</script>\n" + html[i:]
+
+
+def report_page(html):
+    """The panel's page with the report form at its <!--report--> mark (the page as it was when the file is missing)."""
+    try:
+        with open(REPORT_HTML, encoding="utf-8") as f:
+            return html.replace("<!--report-->", f.read(), 1)
+    except OSError:
+        return html
+
+
 def account_rows():
     """Settings > Account: [] with the switch off or no account kept, so the view is then what it always was."""
     mod = signup_py()
@@ -5732,6 +5793,37 @@ class Api:
         the "Check your e-mail" screen's state, when the account waits for its e-mail."""
         return signup_press(lambda mod: mod.signup(email, terms, marketing))
 
+    def act(self, kind, what):
+        """agent-acts.js: one action in the panel (a press, a key, an error shown) for Report a Bug's ring."""
+        self._p.report_act("panel", kind, what)
+
+    def report_open(self):
+        """The bug button: the report prepared (pictures taken now, masked), what the form shows; or {err, t}."""
+        self._p.used = time.time()
+        return self._p.report_open()
+
+    def report_image(self, key, show):
+        """Show Text / Cover Text on one picture: {"src"} of the picture as it will now be sent."""
+        return self._p.report_image(key, bool(show))
+
+    def report_keep(self, key, on):
+        """Remove / Add Back on one picture."""
+        return self._p.report_keep(key, bool(on))
+
+    def report_send(self, text, email):
+        """Send: {"ok", "id"} or {"err", "t"} (with "fields" for a field the server or the check refused)."""
+        return self._p.report_send(text, email)
+
+    def report_close(self):
+        self._p.report = None
+
+    def bugs_open(self, rid):
+        """Open on a bug inbox line: its summary.md."""
+        return self._p.bugs_open(int(rid))
+
+    def bugs_dismiss(self, rid):
+        self._p.bugs_dismiss(int(rid))
+
     def signup_resend(self):
         """Resend E-mail on that screen (resend())."""
         return signup_press(lambda mod: mod.resend())
@@ -5957,6 +6049,9 @@ class StripApi:
     def __init__(self, panel):
         self._p = panel
 
+    def act(self, kind, what):
+        self._p.report_act("strip", kind, what)
+
     def ready(self):
         self._p.strip_up()
 
@@ -6007,6 +6102,9 @@ class ReplyApi:
 
     def __init__(self, panel):
         self._p = panel
+
+    def act(self, kind, what):
+        self._p.report_act("reply", kind, what)
 
     def ready(self):
         self._p.reply_up()
@@ -6608,6 +6706,11 @@ class Panel:
         self.peeks = {}  # what peek() read so far, by transcript: last prompts, first prompts, background commands
         # claude-plus-fa's own update (agent-panel-update.py): the module and this copy's version (About shows it)
         self.upd_mod = load_updates()
+        # Report a Bug: the module, the last actions the pages send (in memory only), the report being prepared
+        self.report_mod = load_report()
+        self.acts = self.report_mod.Actions() if self.report_mod else None
+        self.report, self.report_lock = None, threading.Lock()
+        self.bugs_mod = load_bugs()
         self.lim_mod = load_limits()  # Claude Code's size limits (agent-panel-limits.py); the line's state in its file
         self.lim_lock = threading.Lock()  # one check or dismiss at a time on limits.json
         self.version = self.upd_mod.installed_version(os.path.dirname(os.path.abspath(__file__))) if self.upd_mod else None
@@ -6618,6 +6721,7 @@ class Panel:
                 html = f.read()
         html = html.replace("/*MASCOT*/", mascot_js(tuple(k + x for k in HEROES for x in ("", "@2x"))) + " window.DOCK = %s; window.VERSION = %s;" % (json.dumps(self.opts["dock"]), json.dumps(self.version)), 1)
         html, self.signup_due = signup_page(html)
+        html = with_acts(report_page(html))
         # the gate (check_gate()): whether the page holds the form (only a switch on at start puts it there), and
         # whether it stands in the cards' place now, which also keeps the Reply window away
         self.signup_form, self.gated = 'id="signup"' in html, self.signup_due
@@ -6639,6 +6743,7 @@ class Panel:
         self.strip_on, self.strip_seen, self.strip_shown = strip_wanted(), -1, False
         with open(SHOTS_HTML, encoding="utf-8") as f:
             shtml = f.read()
+        shtml = with_acts(shtml)
         # min_size 0 x 0 also because pywebview's default 200 x 100 would hold the strip taller than it is drawn.
         # shadow=False: no DWM frame (it would square the corners round the rounded region); its Halo edges it
         self.strip = webview.create_window(SHOTS_TITLE, html=shtml, js_api=StripApi(self), width=360, height=82,
@@ -6815,6 +6920,8 @@ class Panel:
         self.show_at_start()
         threading.Thread(target=self.follow_front, daemon=True).start()
         threading.Thread(target=self.watch_releases, daemon=True).start()
+        if self.bugs_mod:
+            threading.Thread(target=self.watch_bugs, daemon=True).start()
         threading.Thread(target=self.watch_limits, daemon=True).start()
         threading.Thread(target=self.follow_links, daemon=True).start()
         threading.Thread(target=self.watch_clicks, daemon=True).start()
@@ -8646,6 +8753,135 @@ class Panel:
             return mod.doc_view(mod.notice_view(st), st, limits_doc())
         except Exception:
             return None
+
+    # ----- Report a Bug (agent-panel-report.py; the form is agent-report.html) -----
+    def report_act(self, where, kind, what):
+        """One action from a page (agent-acts.js) into the ring of the last ones; nothing is written anywhere."""
+        if self.acts:
+            try:
+                self.acts.add(where, kind, what)
+            except Exception:
+                pass
+
+    def report_names(self):
+        """What scrub() masks besides paths and keys: every listed session's title and name and its folder's name."""
+        out = set()
+        for s in list(self.sessions or []) + list((self.fresh or {}).values()):
+            for v in (s.get("title"), s.get("name"), s.get("new_name"), os.path.basename((s.get("cwd") or "").rstrip("\\/"))):
+                if isinstance(v, str) and v.strip():
+                    out.add(v.strip())
+        return out
+
+    def report_scale(self):
+        """"125 % display, 100 % text, docked on the right": the panel's display scale, Windows' Text size (PAGE_EXTRA)
+        and the dock."""
+        try:
+            dpi = user32.GetDpiForWindow(self.hwnd) if self.hwnd else 96
+        except Exception:
+            dpi = 96
+        return "%d %% display, %d %% text, docked %s" % (round((dpi or 96) / 96.0 * 100), round(PAGE_EXTRA * 100),
+                                                        "at the top" if self.opts.get("dock") == "top" else "on the right")
+
+    def report_open(self):
+        """Report a Bug pressed: a picture of each claude-plus window open now (the panel, the Reply window, the
+        screenshot strip), each masked by what its page reports (agent-acts.js __cpMask()); the version, the PC, the
+        log's tail and the last actions, masked. Kept until sent or closed; returns what the form shows."""
+        mod = self.report_mod
+        if not mod:
+            return {"err": True, "t": "Report a Bug is missing from this copy. Install claude-plus-fa again."}
+        with self.report_lock:
+            names, shots = self.report_names(), []
+            for key, win, title in (("panel", self.window, TITLE), ("reply", self.reply, REPLY_TITLE),
+                                    ("strip", self.strip, SHOTS_TITLE)):
+                hwnd = own_window(title)  # visible ones only: a window not open now is not in the report
+                if not win or not hwnd:
+                    continue
+                try:
+                    info = json.loads(win.evaluate_js("window.__cpMask ? JSON.stringify(window.__cpMask()) : 'null'") or "null")
+                except Exception:
+                    info = None  # its page said nothing: the whole picture is covered
+                try:
+                    img = mod.capture(hwnd)
+                    if img is not None:
+                        shots.append((key, img, info, mod.client_box(hwnd)))
+                except Exception as e:
+                    append_log(PANEL_LOG, "report picture of %s failed: %s" % (key, type(e).__name__))
+            try:
+                self.report = mod.Report(self.version or "?", mod.windows_version() + "; " + mod.runtime(),
+                                         self.report_scale(), mod.log_tail(PANEL_LOG, names),
+                                         self.acts.lines(names) if self.acts else [], shots)
+            except Exception as e:
+                append_log(PANEL_LOG, "report could not be prepared: %s" % type(e).__name__)
+                return {"err": True, "t": "The report could not be prepared. Try again."}
+            return self.report.view()
+
+    def report_image(self, key, show):
+        r = self.report
+        i = r and r.image(key)
+        if not i:
+            return None
+        i["show"] = show
+        return {"src": r.data_url(i)}
+
+    def report_keep(self, key, on):
+        r = self.report
+        i = r and r.image(key)
+        if i:
+            i["on"] = on
+        return bool(i)
+
+    # ----- the bug inbox (agent-panel-bugs.py; the maintainer's PC only) -----
+    def watch_bugs(self):
+        """At the start (a minute in) and every PULL_EVERY: new reports fetched, a fix session for each the day allows."""
+        mod = self.bugs_mod
+        time.sleep(60)
+        while True:
+            if mod.enabled():
+                try:
+                    mod.cycle(log=lambda m: append_log(PANEL_LOG, m))
+                except Exception as e:
+                    append_log(PANEL_LOG, "bug inbox failed: %s" % type(e).__name__)
+                self.push()
+            time.sleep(mod.PULL_EVERY)
+
+    def bugs_view(self):
+        """The bug inbox's lines (agent-report.html drawBugs()), or None."""
+        mod = self.bugs_mod
+        if not mod:
+            return None
+        try:
+            return mod.view() or None
+        except Exception:
+            return None
+
+    def bugs_open(self, rid):
+        mod = self.bugs_mod
+        path = mod and mod.summary_path(rid)
+        if not path:
+            return err("Its summary is not written yet.")
+        try:
+            os.startfile(path)
+            return ok("Opened the summary of bug report %d." % int(rid))
+        except OSError:
+            return err("Could not open its summary.")
+
+    def bugs_dismiss(self, rid):
+        if self.bugs_mod:
+            self.bugs_mod.dismiss(rid)
+        self.push()
+
+    def report_send(self, text, email):
+        r, mod = self.report, self.report_mod
+        if not r or not mod:
+            return {"err": "gone", "t": "This report is no longer prepared. Press Back, then Report a Bug again."}
+        out = mod.send(r, text, email)
+        if out.get("ok"):
+            append_log(PANEL_LOG, "report sent: %s" % out.get("id"))
+            self.report = None
+            return out
+        if out.get("err") != "invalid" or "fields" not in out:
+            out["t"] = mod.ERRORS.get(out.get("err"), mod.ERRORS["server"])
+        return out
 
     def sizes_dismiss(self):
         """Dismiss: the line goes; the values found stay, and the budget keeps following them."""
@@ -10833,7 +11069,8 @@ class Panel:
                "scanned": self.scanned, "error": self.error or self.update_note, "dbl": user32.GetDoubleClickTime(),
                "claude": self.claude_status, "strip": self.strip_on if self.keeping() else None,
                "reply": self.reply_on if self.keeping() and self.reply_mod else None,
-               "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view()}
+               "update": self.update_view(now), "about": self.about_view(), "sizes": self.sizes_view(),
+               "bugs": self.bugs_view()}
         out["spend"] = spend_of(credit, now)  # the spending section above Status, or None
         out["paste"] = self.paste_view()  # the mascot's "Pasted. Press Enter" bubble, or None
         out["models"] = models  # its lines on which model did the work in Opus lead sessions, or None

@@ -729,7 +729,11 @@ class Texts(Base):
                 self.assertTrue(t[lang][k][0].startswith("## "), (lang, k))
                 self.assertTrue(any(l.startswith("### ") for l in t[lang][k]), (lang, k))
         self.assertIn("[contact e-mail]", "".join(t["en"]["privacy_text"]))  # the draft's open facts stay visible
-        self.assertNotRegex(json.dumps(t, ensure_ascii=False), r"(?i)usage counter|install id|sayac|sayaç|kurulum kimli|Windows version")
+        # no counter data in the sign-up's words; only the bug report's own row names the Windows version it carries
+        rest = {lang: {k: ([l for l in v if "Report a Bug" not in l] if isinstance(v, list) else v)
+                       for k, v in t[lang].items()} for lang in ("en", "tr")}
+        self.assertNotRegex(json.dumps(rest, ensure_ascii=False), r"(?i)usage counter|install id|sayac|sayaç|kurulum kimli|Windows version")
+        self.assertNotRegex(json.dumps({k: v for k, v in t.items() if k not in ("en", "tr")}, ensure_ascii=False), r"(?i)Windows version")
         self.assertEqual(t["en"]["email_note"], "Your e-mail is only for updates and staying in touch. Field Agents never sends your sessions or files. {link}")
         self.assertEqual(t["tr"]["email_note"], "E-postanız yalnızca güncellemeler ve iletişim içindir. Field Agents session veya dosyalarınızı asla göndermez. {link}")
 

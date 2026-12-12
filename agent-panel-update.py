@@ -90,6 +90,12 @@ MANIFEST = (
     ("agent-panel-signup.py", ".claude/agent-panel-signup.py", "panel"),
     ("agent-panel-signup-texts.json", ".claude/agent-panel-signup-texts.json", "panel"),
     ("agent-signup.html", ".claude/agent-signup.html", "panel"),
+    # Report a Bug: the form, the report and the page script every claude-plus window carries; the bug inbox (the
+    # maintainer's side) is shipped too but loads only where "bug_inbox" is in claude-plus.local.json
+    ("agent-panel-report.py", ".claude/agent-panel-report.py", "panel"),
+    ("agent-report.html", ".claude/agent-report.html", "panel"),
+    ("agent-acts.js", ".claude/agent-acts.js", "panel"),
+    ("agent-panel-bugs.py", ".claude/agent-panel-bugs.py", "panel"),
     ("paste_warning.py", ".claude/paste_warning.py", "panel"),
     ("copy_on_select.py", ".claude/copy_on_select.py", "panel"),  # paste_warning.py's reader of the settings file
     ("VERSION", ".claude/claude-plus-fa.version", "panel"),  # VERSION_FILE: written out, the list is read as data

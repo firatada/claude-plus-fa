@@ -68,6 +68,8 @@ MEASURE = r"""<script>
 def edge_page(dock):
     with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
         page = f.read()
+    with open(os.path.join(ROOT, "agent-report.html"), encoding="utf-8") as f:  # as the panel puts it in (report_page()):
+        page = page.replace("<!--report-->", f.read(), 1)  # the foot's bug button is styled there
     at = page.index("<script>")
     page = page[:at] + STUB.replace("<script>", "<script>window.DOCK = %s;" % json.dumps(dock)) + page[at:]
     at = page.rindex("</body>")
