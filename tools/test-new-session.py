@@ -106,7 +106,7 @@ def panel():
     mod = ast.Module(body=keep + method("pick_folder", 2) + method("pick_parent", 3, "kind") + method("watch_launch", 4)
                      + method("open", 2, "self.launched") + method("add_fresh", 6) + method("merge_fresh", 2)
                      + method("fresh_view", 2) + method("unpin", 2) + method("drop_fresh", 2)
-                     + method("fresh_ready", 3) + method("click", 2, "put_away")
+                     + method("fresh_ready", 3) + method("click", 3, "put_away")
                      + method("rename", 3, "fresh_ready"),
                      type_ignores=[])
     exec(compile(mod, "agent-panel.pyw", "exec"), ns)
@@ -879,7 +879,7 @@ class Fresh(Base):
         me.merge_fresh()
         s = me.sessions[0]
         P["console_rows"] = lambda pid: ["x"]
-        P["prompt_text"] = lambda rows: ""
+        P["screen_prompt_text"] = lambda rows: ""
         self.assertIn("has not shown its prompt", me.fresh_ready(s, wait=0.3) or "")
         later = threading.Timer(0.4, lambda: self.live.update({sid: {"status": "idle", "pid": 9}}))
         later.start()
@@ -911,7 +911,7 @@ class FreshAfterRestart(Fresh):
     def screen(self, me, rows):
         typed = []
         P["console_rows"] = lambda pid: rows
-        P["prompt_text"] = lambda r: r[1].lstrip("❯  ") if r and len(r) > 1 else None
+        P["screen_prompt_text"] = lambda r: r[1].lstrip("❯  ") if r and len(r) > 1 else None
         P["console_type"] = lambda pid, text: typed.append((pid, text)) or self.live[pid_sid[pid]].update(
             name=text[len("/rename "):]) or True
         P["session_name"] = lambda pid: self.live[pid_sid[pid]].get("name")

@@ -27,11 +27,15 @@ def panel():
     ns = {"ctypes": ctypes, "wt": wt, "json": json, "os": os, "re": re, "time": time, "threading": threading,
           "console_lock": threading.Lock(), "CLAUDE": tempfile.gettempdir()}
     exec(compile(src[a:b], "agent-panel.pyw", "exec"), ns)
+    # as the running panel has them: a later def of the same name anywhere in the file replaces the block's own
+    last = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    own = [last[n.name] for n in ast.parse(src[a:b]).body if isinstance(n, ast.FunctionDef)]
+    exec(compile(ast.Module(body=own, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("ok", "err", "short") or
-            isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "LAUNCH_WAIT" for t in n.targets)]
+            isinstance(n, ast.Assign) and any(getattr(t, "id", None) in ("LAUNCH_WAIT", "FRESH_RENAME_WAIT") for t in n.targets)]
     got = [f for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Panel" for f in c.body
-           if isinstance(f, ast.FunctionDef) and f.name == "rename"]
-    assert len(got) == 1, "Panel.rename() not found once"
+           if isinstance(f, ast.FunctionDef) and f.name in ("rename", "fresh_ready")]
+    assert len(got) == 2, "Panel.rename() and fresh_ready() not found once each"
     exec(compile(ast.Module(body=keep + got, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     return ns
 
@@ -125,20 +129,20 @@ class Lines(unittest.TestCase):
 
 class Screen(unittest.TestCase):
     def test_empty(self):
-        self.assertEqual(P["prompt_text"](EMPTY), "")
+        self.assertEqual(P["screen_prompt_text"](EMPTY), "")
 
     def test_typed(self):
-        self.assertEqual(P["prompt_text"](TYPED), "half a thought")
-        self.assertEqual(P["prompt_text"](WRAPPED), "first line of it and its second line")
+        self.assertEqual(P["screen_prompt_text"](TYPED), "half a thought")
+        self.assertEqual(P["screen_prompt_text"](WRAPPED), "first line of it and its second line")
 
     def test_placeholder_reads_as_text(self):
-        self.assertEqual(P["prompt_text"](FRESH), 'Try "fix lint errors"')
-        self.assertTrue(P["PLACEHOLDER"].match(P["prompt_text"](FRESH)))
+        self.assertEqual(P["screen_prompt_text"](FRESH), 'Try "fix lint errors"')
+        self.assertTrue(P["PLACEHOLDER"].match(P["screen_prompt_text"](FRESH)))
 
     def test_no_prompt_box(self):
-        self.assertIsNone(P["prompt_text"](MENU))
-        self.assertIsNone(P["prompt_text"](NO_CLOSE))
-        self.assertIsNone(P["prompt_text"]([]))
+        self.assertIsNone(P["screen_prompt_text"](MENU))
+        self.assertIsNone(P["screen_prompt_text"](NO_CLOSE))
+        self.assertIsNone(P["screen_prompt_text"]([]))
 
 
 class Append(Base):
@@ -252,6 +256,30 @@ class RenameOpen(Base):
         r = self.run_with(c)
         self.assertIn("did not take", r["t"])
         self.assertEqual(self.s["title"], "Old")
+
+
+class RenameNewCard(Base):
+    def test_named_once_its_prompt_shows(self):
+        """A card the "+" menu started (a placeholder, no transcript yet): fresh_ready() reads its screen first."""
+        self.me.fresh = {SID: {"failed": None, "proc": None}}
+        self.me.fresh_ready = lambda s: P["fresh_ready"](self.me, s, wait=1)
+        self.me.cache = {}
+        self.s.update(placeholder=True, distro=None, folder="alpha")
+        c = Console(FRESH)
+        c.install()
+        self.live()
+        r = P["rename"](self.me, SID, "Fresh Name")
+        self.assertFalse(r["err"], r)
+        self.assertEqual(c.typed, [(4242, "/rename Fresh Name")])
+        self.assertEqual(self.s["title"], "Fresh Name")
+
+
+class Definitions(unittest.TestCase):
+    def test_no_top_level_function_defined_twice(self):
+        with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
+            names = [n.name for n in ast.parse(f.read()).body
+                     if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+        self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [])
 
 
 class Names(unittest.TestCase):

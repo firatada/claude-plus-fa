@@ -2,7 +2,7 @@
 --session-id, no prompt sent) and Field Agents renames it from its card before its first prompt:
 
   - when Claude Code writes its session file, and whether it writes a transcript before any prompt;
-  - what the panel's screen reader sees in its empty prompt (console_rows(), prompt_text()): Claude Code's 'Try "…"'
+  - what the panel's screen reader sees in its empty prompt (console_rows(), screen_prompt_text()): Claude Code's 'Try "…"'
     hint, which the panel counts as empty only while the session has no prompt yet (PLACEHOLDER);
   - /rename typed into its console input (console_type()): whether the name takes (session_name()), how long it
     takes, whether a transcript is written then and what it holds.

@@ -3637,7 +3637,7 @@ PROMPT_ROW = re.compile(r"^\s*[❯>]")
 PLACEHOLDER = re.compile(r'^Try "[^"]*"$')
 
 
-def prompt_text(rows):
+def screen_prompt_text(rows):
     """What is typed in Claude Code's prompt as the screen shows it: the input sits between two rules (the top one
     may carry the session's name), its first row led by '❯'. The last such box on screen is the live one. '' for an
     empty prompt; None when no prompt box shows (a menu, a question or a dialog has its place)."""
@@ -10923,7 +10923,7 @@ class Panel:
             run = running().get(s["id"])
             if run and run.get("status") == "idle" and not run.get("waiting"):
                 rows = console_rows(run["pid"])
-                if rows and prompt_text(rows) is not None:
+                if rows and screen_prompt_text(rows) is not None:
                     return None
             f = self.fresh.get(s["id"])
             if not f or f["failed"] or (f["proc"] is not None and f["proc"].poll() is not None and not run):
@@ -11170,7 +11170,7 @@ class Panel:
                 if live.get("status") != "idle":
                     return err("Claude is working in it. Rename it once the turn ends.")
                 rows = console_rows(live["pid"])
-                typed = prompt_text(rows) if rows else None
+                typed = screen_prompt_text(rows) if rows else None
                 if rows is None:
                     return err("Its terminal could not be read, so nothing was typed. Type /rename %s there." % name)
                 if typed is None:
