@@ -596,7 +596,7 @@ def history_panel():
     panel = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
     names = ("latest_of", "history_of", "older_of", "reply_exchange", "seen", "live_of")
     keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t},
+    ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t}, "bg_only": pyw("bg_only")["bg_only"],
           "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")["prompt_text"]}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "agent-panel.pyw", "exec"), ns)
     import queue
@@ -893,6 +893,113 @@ class Cancelled(Base):
             v = p.latest_of(x["s"], x["t"])
             d.expire("s1", x["t"].prompt["at"], ar.shown_ids(v["reps"], []) | v["listed"])
             self.assertEqual(set(d.get("s1")), {"m1#0"}, more)
+
+
+def turn_end(sec=0):
+    """Claude Code's line once a turn has ended (2.1.261 to 2.1.346, interactive sessions)."""
+    n[0] += 1
+    return {"type": "system", "subtype": "turn_duration", "uuid": "d%d" % n[0], "timestamp": ts(sec), "durationMs": 1000}
+
+
+class BackgroundOnly(Base):
+    """The session's turn has ended while a background agent it started runs (asked 2026-12-13): Claude Code keeps
+    "busy" in the session file meanwhile (measured on 2.1.346), its input box is free, and the Reply window is as at
+    rest; a turn of its own (a prompt, a background task's notification, a wake-up) locks it again. When unsure, locked."""
+
+    chain, exchange = Rewind.chain, Rewind.exchange
+    AGENT = [{"kind": "agent", "what": "", "since": 1}]
+
+    def setUp(self):
+        super().setUp()
+        self.last = None
+
+    def tab(self, bg=AGENT, status="busy", **s):
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        return {"s": {"id": "s1", "path": self.path, "status": status, "bg": bg, **s}, "t": t}
+
+    def state(self, p, x):
+        """(live_of, the page's live, its Still working over finished replies) as push_reply() derives them."""
+        x["t"].read()
+        v = p.latest_of(x["s"], x["t"])
+        live = p.live_of(x["s"], x["t"])
+        return live, v["live"], live and bool(v["pending"]) and not v["live"]
+
+    def test_turn_mark(self):
+        meta = dict(user("<system-reminder>wake up</system-reminder>"), isMeta=True)
+        cases = [(turn_end(), True), (interrupt(), True), (interrupt(tool=True), True), (user("go"), False),
+                 (tool_result(), False), (meta, False), (part("m", text("x"), "end_turn"), False),
+                 (user("<task-notification>\n<task-id>b1</task-id></task-notification>"), False),
+                 (user("<command-name>/usage</command-name>\n<command-message>usage</command-message>"), None),
+                 (user("<local-command-stdout>ok</local-command-stdout>"), None),
+                 (dict(user("<local-command-caveat>Caveat</local-command-caveat>"), isMeta=True), None),
+                 ({"type": "attachment", "attachment": {"type": "queued_command", "prompt": "x"}}, False),
+                 ({"type": "attachment", "attachment": {"type": "hook_additional_context"}}, None),
+                 ({"type": "system", "subtype": "stop_hook_summary"}, None), ({"type": "last-prompt"}, None),
+                 (dict(turn_end(), isSidechain=True), None), (dict(part("m", text("x"), "end_turn"), isSidechain=True), None)]
+        for o, want in cases:
+            self.assertEqual(ar.turn_mark(o), want, o)
+
+    def test_transcript_follows_the_turn(self):
+        t = ar.Transcript(self.path, typed)
+        self.add(user("go", 1))
+        t.read()
+        self.assertFalse(t.ended)
+        self.add(part("m1", TOOL, "tool_use", 2), tool_result(3), part("m2", text("Started."), "end_turn", 4))
+        t.read()
+        self.assertFalse(t.ended)
+        self.add(turn_end(5))
+        t.read()
+        self.assertTrue(t.ended)
+        self.add(user("<local-command-stdout>ok</local-command-stdout>", 6))
+        t.read()
+        self.assertTrue(t.ended)  # a local command starts no turn
+        self.add(user("<task-notification>\n<task-id>a1</task-id></task-notification>", 7))
+        t.read()
+        self.assertFalse(t.ended)
+        t2 = ar.Transcript(self.path, typed)  # a first read finds the same
+        t2.read()
+        self.assertFalse(t2.ended)
+        self.assertIsNone(ar.Transcript(self.path, typed).ended)  # nothing read yet: unknown
+
+    def test_busy_with_an_agent_after_the_turn_ended_is_at_rest(self):
+        p = history_panel()
+        self.chain(user("start an agent", 1), part("t1", TOOL, "tool_use", 2), tool_result(2),
+                   part("m1", text("Started it in the background."), "end_turn", 3))
+        x = self.tab()
+        self.assertEqual(self.state(p, x), (True, True, False))  # the turn has not ended yet: locked, live
+        self.chain(turn_end(4))
+        self.assertEqual(self.state(p, x), (False, False, False))  # ended, the agent runs: at rest
+        v = p.latest_of(x["s"], x["t"])
+        self.assertEqual(([r["id"] for r in v["reps"]], v["pending"]), (["m1"], None))
+        self.chain(user("a prompt typed meanwhile", 10))  # the user's own turn: locked
+        self.assertEqual(self.state(p, x), (True, False, True))
+        self.chain(part("m2", text("Answered."), "end_turn", 11), turn_end(12))
+        self.assertEqual(self.state(p, x), (False, False, False))
+        self.chain(user("<task-notification>\n<task-id>a1</task-id> done</task-notification>", 20))
+        self.assertEqual(self.state(p, x)[0], True)  # the agent's end starts a turn by itself: busy again
+        self.chain(part("m3", text("The agent finished."), "end_turn", 21), turn_end(22))
+        self.assertEqual(self.state(p, x)[0], False)
+
+    def test_unsure_stays_locked(self):
+        p = history_panel()
+        self.chain(user("go", 1), part("m1", text("Done."), "end_turn", 2), turn_end(3))
+        self.assertTrue(self.state(p, self.tab(bg=[]))[0])  # busy with no background work seen
+        self.assertTrue(self.state(p, self.tab(waiting="question"))[0] is False)  # asking: never live, as before
+        self.assertFalse(ar.Transcript(self.path, typed).ended)  # unread: unknown
+        self.assertTrue(p.live_of({"status": "busy", "bg": self.AGENT}, ar.Transcript(self.path, typed)))
+        self.assertTrue(p.live_of({"status": "busy", "bg": self.AGENT}))  # no transcript at all
+        self.assertTrue(self.state(p, self.tab(bg=[], agents=[{"name": "Codex"}]))[0] is False)  # an outside agent counts
+        self.chain(user("taken back into the input box", 10))  # no line after it: may still be starting, locked
+        self.assertTrue(self.state(p, self.tab())[0])
+        self.chain(interrupt(11))  # stopped: the turn is over
+        self.assertFalse(self.state(p, self.tab())[0])
+
+    def test_idle_and_shell_unchanged(self):
+        p = history_panel()
+        self.chain(user("go", 1), part("m1", text("Done."), "end_turn", 2))
+        for status in ("idle", "shell"):  # a background command alone leaves the session "shell" (measured): at rest
+            self.assertFalse(self.state(p, self.tab(status=status))[0])
 
 
 class HistoryPanel(Base):

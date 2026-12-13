@@ -108,6 +108,38 @@ def interrupt_line(o):
     return t.lstrip().startswith(INTERRUPT)
 
 
+# Where a turn ends (asked 2026-12-13: with a background agent running the Reply view stayed Still working while the
+# terminal took prompts). Claude Code 2.1.346 keeps "busy" in the session file for as long as a background agent runs,
+# across the turns that end meanwhile; only the transcript tells the turn's end. Measured read-only over 450 transcripts
+# of this PC's last 20 days (2.1.261 to 2.1.346): every interactive turn that ends writes a main-thread system line
+# TURN_END (9,472 of them); one the user stops writes INTERRUPT instead (63 of 64 times the next line is a new prompt);
+# a local command (/usage, /rename) after the end writes user lines starting with LOCAL that start no turn; any other
+# main-thread user or assistant line is a turn running (also a meta line: a wake-up or a Stop hook's feedback resumes a
+# turn through one). A headless run (sdk-cli) writes no TURN_END; it is never a tab.
+TURN_END = "turn_duration"
+LOCAL = ("<local-command-", "<command-name>", "<command-message>", "<command-args>")
+
+
+def turn_mark(o):
+    """What a transcript line says of the session's turn: True it has ended, False it runs, None nothing."""
+    t = o.get("type")
+    if o.get("isSidechain") or t not in ("user", "assistant", "system", "attachment"):
+        return None
+    if t == "system":
+        return True if o.get("subtype") == TURN_END else None
+    if t == "attachment":
+        return False if (o.get("attachment") or {}).get("type") == "queued_command" else None
+    if t == "user":
+        if interrupt_line(o):
+            return True
+        c = (o.get("message") or {}).get("content")
+        lead = (c if isinstance(c, str) else "".join(b.get("text") or "" for b in c or []
+                                                      if isinstance(b, dict) and b.get("type") == "text")).lstrip()
+        if lead.startswith(LOCAL):
+            return None
+    return False
+
+
 def ignored(e, replies, busy):
     """Whether an exchange (History's {..., "asst", "cut"}) is left out of the reply window altogether (asked
     2026-12-13): a prompt cancelled with no reply. Measured read-only over 8,992 prompts of this PC's transcripts
@@ -150,6 +182,7 @@ class Transcript:
     def __init__(self, path, typed):
         self.path, self.typed = path, typed
         self.pos, self.prompt, self.msgs, self.seen = None, None, {}, set()
+        self.ended = None  # the turn has ended (turn_mark()) by the last line read; None: nothing read says
         self.at = 0  # when it was last read (due())
 
     def read(self):
@@ -158,13 +191,13 @@ class Transcript:
         self.at = time.time()
         size = os.path.getsize(self.path)
         if self.pos is not None and size < self.pos:
-            self.pos, self.prompt, self.msgs, self.seen = None, None, {}, set()
+            self.pos, self.prompt, self.msgs, self.seen, self.ended = None, None, {}, set(), None
         if self.pos == size:
             return False
         if self.pos is None:
             for n in (TAIL, MORE):
                 start = max(0, size - n)
-                self.prompt, self.msgs, self.seen = None, {}, set()
+                self.prompt, self.msgs, self.seen, self.ended = None, {}, set(), None
                 end = self.feed(start, size, whole=start == 0)
                 if self.prompt or start == 0:
                     break
@@ -185,7 +218,8 @@ class Transcript:
         if not whole and lines:
             lines = lines[1:]  # a tail starts inside a line
         for line in lines:
-            if b'"assistant"' not in line and b'"user"' not in line and b'"queued_command"' not in line:
+            if (b'"assistant"' not in line and b'"user"' not in line and b'"queued_command"' not in line
+                    and b'"turn_duration"' not in line):
                 continue
             try:
                 o = json.loads(line)
@@ -201,6 +235,9 @@ class Transcript:
             return
         if uid:
             self.seen.add(uid)
+        mark = turn_mark(o)
+        if mark is not None:
+            self.ended = mark
         t = self.typed(o)
         if t:
             self.prompt, self.msgs = {"at": stamp(o.get("timestamp")), "text": t}, {}

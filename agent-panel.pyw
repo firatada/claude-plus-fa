@@ -5433,6 +5433,16 @@ def five_hour(lim, now, window="five_hour", shown="%H:%M"):
     return None
 
 
+def bg_only(s, t):
+    """Whether a session Claude Code reports busy is free for a prompt (asked 2026-12-13): its own turn has ended in
+    its transcript (t: agent-reply.py's Transcript, t.ended) while background work it started still runs (child runs,
+    subagents, an outside agent). Claude Code 2.1.346 keeps "busy" in the session file for as long as a background
+    agent runs, across the turns that end meanwhile (measured), while its input box takes prompts. Anything less sure
+    (the transcript not read, no turn end after the last line of a turn, no background work seen) stays busy."""
+    return bool(s.get("status") == "busy" and not s.get("waiting") and t is not None and t.ended
+                and (s.get("bg") or s.get("agents")))
+
+
 def working(s):
     """Whether a session counts as working, the card's own test (agent-panel.html groupOf() == "busy"): open, not
     asking, and either Claude is mid-turn or background work (child runs, subagents, an outside agent) runs.
@@ -10032,9 +10042,10 @@ class Panel:
         self.push_reply()
 
     @staticmethod
-    def live_of(s):
-        """Whether the session's turn is still running (the card's red-to-green dot "work"): its replies are live."""
-        return s["status"] == "busy" and not s.get("waiting")
+    def live_of(s, t=None):
+        """Whether the session's own turn is still running (t: its Transcript): its replies are live. Busy and not
+        waiting, unless only background work holds that busy (bg_only(): the Reply window is then as at rest)."""
+        return s["status"] == "busy" and not s.get("waiting") and not bg_only(s, t)
 
     def arranged(self, ids):
         """The tabs' order for the open sessions ids (newest first): "reply_tab_order" as the file holds it now (what
@@ -10097,12 +10108,14 @@ class Panel:
                 v = self.latest_of(s, x["t"])
                 reps, pt = v["reps"], hm(v["pending"] or v["at"])
                 when = hm(reps[-1]["at"]) if reps else None
-                if self.live_of(s) and (v["pending"] or not v["back"]):
+                if self.live_of(s, x["t"]) and (v["pending"] or not v["back"]):
                     line = "working on your prompt of %s" % pt if pt else "working"
                 elif reps and not v["pending"]:
                     line = "last reply %s" % (when or "") + (", after your prompt of %s" % pt if pt else "")
                 else:
                     line = "no reply since your prompt of %s" % pt if pt else "no reply yet"
+                if bg_only(s, x["t"]):  # the turn has ended, the input box is free: a quiet word, nothing locked
+                    line += " · background work running"
                 meta = {"where": where_of(s), "line": line}
         return {"tabs": tabs, "meta": meta, "open": self.reply_open, "hist": self.hist_open}
 
@@ -10134,14 +10147,14 @@ class Panel:
         pt = t.prompt and t.prompt.get("at") and time.strftime("%H:%M", time.localtime(t.prompt["at"]))
         if reps:
             note = ""
-        elif s["status"] == "busy":
+        elif s["status"] == "busy" and not bg_only(s, t):
             note = "Claude is working on your prompt%s. Its text shows here as it is written." % (" of " + pt if pt else "")
         else:
             note = "No reply since your prompt%s yet." % (" of " + pt if pt else "")
         # working: the turn runs while Latest still shows the last replies there are (a newer prompt has no reply text
         # yet): the page shows its Still working mark over them, which it answers as at rest (asked 2026-12-13)
         state = {"sid": s["id"], "name": name, "replies": reps, "live": live, "selections": sels, "note": note,
-                 "working": self.live_of(s) and bool(v["pending"]) and not live,
+                 "working": self.live_of(s, t) and bool(v["pending"]) and not live,
                  "answers": self.drafts.get(s["id"]) if self.drafts else {}, "pins": self.pins_of(s["id"]),
                  "quick": quick_answers(), "history": {"rows": v["rows"], "more": v["more"]},
                  "older": self.older_of(s["id"]), "prompt": v["prompt"] if reps else None}
@@ -10178,7 +10191,7 @@ class Panel:
         "listed": the reply ids of the rows below Latest (their answers stay as a pinned reply's do), "prompt":
         {when, text} of Latest's prompt for the box at the page's end}. A prompt cancelled with no reply is no row and
         is named nowhere; with no reply at all yet, Latest is the newest prompt, as before."""
-        mod, live = self.reply_mod, self.live_of(s)
+        mod, live = self.reply_mod, self.live_of(s, t)
         now = t.replies(live)
         v = {"reps": now, "live": live, "at": (t.prompt or {}).get("at"), "pending": None, "back": False,
              "rows": [], "more": False, "listed": set(), "prompt": None}
@@ -10189,7 +10202,7 @@ class Panel:
         with self.hlock:
             if not h.x:
                 return v
-            i, pend, kept = mod.latest_view(h.x, now, s["status"] == "busy", h.replies)
+            i, pend, kept = mod.latest_view(h.x, now, s["status"] == "busy" and not bg_only(s, t), h.replies)
             reps = lambda j: now if j == 0 else h.replies(j)
             if i:
                 v.update(reps=reps(i), live=False, at=h.x[i]["at"], back=True,
