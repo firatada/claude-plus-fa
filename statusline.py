@@ -44,17 +44,55 @@ def record(sid, pct):
         pass  # the bar matters more than the record
 
 
-def record_limits(limits):
-    """The latest 5-hour and weekly figures, for the Agent Panel. Written whole, then swapped in,
-    so a reader never sees half a file."""
+SAME_WINDOW = 3600  # two resets_at closer than this are one window (a new 5-hour window starts 5 h later at least)
+
+
+def newer(a, b):
+    """Whether window figure a ({used_percentage, resets_at}) is newer than b: a later window, or in the same window a
+    higher figure (usage only grows within a window). Anything unreadable counts as not newer."""
+    try:
+        ra, rb = float(a["resets_at"]), float(b["resets_at"])
+        if abs(ra - rb) >= SAME_WINDOW:
+            return ra > rb
+        return float(a["used_percentage"]) > float(b["used_percentage"])
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
+def merged_limits(limits, old):
+    """What rate_limits.json should hold after this session's figures: every session's status line writes it, and a
+    session idle for days still refreshes with the figures of its last reply (seen 2026-12-14: the tray showed a
+    week at 82 % while it was at 96 %). So a window this session has older than the file keeps the file's figure, and
+    a session older in every window it shares with the file writes nothing (None), not even its window list."""
+    if not isinstance(old, dict):
+        return dict(limits)
+    shared = [k for k, v in limits.items() if isinstance(v, dict) and isinstance(old.get(k), dict)]
+    stale = [k for k in shared if newer(old[k], limits[k])]
+    if shared and len(stale) == len(shared):
+        return None
+    return dict(limits, **{k: old[k] for k in stale})
+
+
+def record_limits(limits, sid=None):
+    """The latest 5-hour and weekly figures, for the Agent Panel; the newest figure wins over a stale one from an idle
+    session (merged_limits()). `sid` says which session wrote it. Written whole, then swapped in, so a reader never
+    sees half a file."""
     if not limits:
         return
     state = os.path.join(os.path.expanduser("~"), ".claude", "state", "context")
     path = os.path.join(state, "rate_limits.json")
     try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = None
+    new = merged_limits(limits, old)
+    if new is None:
+        return
+    try:
         os.makedirs(state, exist_ok=True)
         with open(path + ".tmp", "w") as f:
-            json.dump(dict(limits, at=time.time()), f)
+            json.dump(dict(new, at=time.time(), sid=sid), f)
         os.replace(path + ".tmp", path)
     except OSError:
         pass
@@ -197,7 +235,7 @@ parts = [(data.get("model") or {}).get("display_name") or "Claude"]
 parts.append(bar("ctx", ctx))
 
 limits = data.get("rate_limits") or {}
-record_limits(limits)
+record_limits(limits, data.get("session_id"))
 record_credit(data.get("session_id"), limits, (data.get("cost") or {}).get("total_cost_usd"))
 if "five_hour" in limits:
     h = limits["five_hour"]
