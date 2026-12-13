@@ -3811,6 +3811,7 @@ except ImportError:
 @unittest.skipUnless(EDGE and sync_playwright, "Microsoft Edge or playwright is not installed")
 class PywebviewMousePage(unittest.TestCase):
     o = None
+    IGNORE = None  # Playwright's own launch flags to leave out
     R = "Run this first.\n\n```powershell\nGet-ChildItem -Recurse\nSort-Object Length\n```\n\nThen tell me."
 
     @classmethod
@@ -3821,7 +3822,7 @@ class PywebviewMousePage(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(page_html("", pywebview=True))
             with sync_playwright() as pw:
-                b = pw.chromium.launch(executable_path=EDGE, headless=True)
+                b = pw.chromium.launch(executable_path=EDGE, headless=True, ignore_default_args=cls.IGNORE)
                 try:
                     cls.o = cls.drive(b.new_page(viewport={"width": 800, "height": 600}), "file:///" + path.replace("\\", "/"))
                 finally:
@@ -9248,6 +9249,173 @@ class TableRowsText(unittest.TestCase):
         self.assertEqual(out, "> | a | b |\n> |---|---|\n> | 2 | y |\n> | 3 | z |\n\n"
                               'My answer to row "2" of the table: own\n\n'
                               'My answer to the 2 rows from "2" to "3" of the table, as a whole: all')
+
+
+# The sideways bar kept in sight (asked 2026-12-13), with a real mouse (Playwright, headless Edge, pywebview's style):
+# a code block or a table wider than the replies whose bottom is below the visible area gets its sideways bar at the
+# visible area's bottom edge, as wide as the block, driving it and driven by it; it goes once the block's own bar is in
+# sight, for lines that fit, when the window is folded and over an answer box; a vertical wheel on it scrolls the replies.
+STICKY_CODE = "\n".join("line %02d " % i + "x" * 260 + " end" for i in range(60))
+STICKY_TABLE = ("| " + " | ".join("column %d" % c for c in range(40)) + " |\n|" + "---|" * 40 + "\n" +
+                "\n".join("| " + " | ".join("r%02d c%d" % (i, c) for c in range(40)) + " |" for i in range(30)))
+STICKY_REPLY = "Run this.\n\n```text\n" + STICKY_CODE + "\n```\n\nThen this table.\n\n" + STICKY_TABLE + "\n\nDone."
+
+
+class StickyBarPage(unittest.TestCase):
+    o = None
+    IGNORE = ["--hide-scrollbars"]  # headless hides them; the real window has them
+
+    @classmethod
+    def setUpClass(cls):
+        PywebviewMousePage.setUpClass.__func__(cls)  # the same page and browser, this class's drive()
+    SHOT = os.environ.get("STICKY_SHOT")  # pictures to look at: <name>-code.png, -table.png, -end.png
+
+    @classmethod
+    def drive(cls, pg, url):
+        pg.goto(url)
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        show = """([sid, id, r]) => reply.show({sid, name: "x", replies: [{id, when: "10:00", text: r}], answers: {},
+          selections: [], note: "", pins: []})"""
+        seen = """sel => { const h = document.getElementById("hbar"), b = document.getElementById("body"), t = document.querySelector(sel);
+          const r = b.getBoundingClientRect(), q = h.getBoundingClientRect(), e = t && t.getBoundingClientRect();
+          return {shown: !h.hidden, bot: Math.round(q.bottom), view: Math.round(r.top + b.clientTop + b.clientHeight),
+            left: Math.round(q.left), width: Math.round(q.width), tleft: t ? Math.round(e.left + t.clientLeft) : null,
+            twidth: t ? t.clientWidth : null, hx: h.scrollLeft, tx: t ? t.scrollLeft : null, top: b.scrollTop,
+            boxes: document.querySelectorAll("#replies .ansrow").length, area: document.getElementById("area").hidden,
+            sel: getSelection().toString(), wrap: t ? getComputedStyle(t).whiteSpace : null}; }"""
+        o = {"errors": errors}
+
+        def shot(name):
+            if cls.SHOT:
+                pg.screenshot(path="%s-%s.png" % (cls.SHOT, name))
+
+        def thumb():  # the middle of #hbar's thumb, near its left end
+            q = pg.locator("#hbar").bounding_box()
+            return q["x"] + 20, q["y"] + q["height"] / 2
+
+        pg.evaluate(show, ["s1", "m1", STICKY_REPLY])
+        pg.wait_for_timeout(120)
+        o["code"] = pg.evaluate(seen, "#replies .code pre")
+        shot("code")
+        x, y = thumb()
+        pg.mouse.move(x, y)
+        pg.mouse.down()
+        pg.mouse.move(x + 150, y, steps=8)
+        pg.mouse.up()
+        pg.wait_for_timeout(80)
+        o["dragged"] = pg.evaluate(seen, "#replies .code pre")
+        q = pg.locator("#replies .code pre").bounding_box()
+        pg.mouse.move(q["x"] + 200, q["y"] + 100)
+        pg.mouse.wheel(120, 0)  # a touchpad's sideways swipe on the code itself
+        pg.wait_for_timeout(120)
+        o["swiped"] = pg.evaluate(seen, "#replies .code pre")
+        pg.mouse.move(*thumb())
+        pg.mouse.wheel(0, 200)  # an up-and-down wheel on the bar scrolls the replies
+        pg.wait_for_timeout(120)
+        o["wheeled"] = pg.evaluate(seen, "#replies .code pre")
+        pg.evaluate("""() => { const b = document.getElementById("body"), p = document.querySelector("#replies .code pre");
+          b.scrollTop += p.getBoundingClientRect().bottom - (b.getBoundingClientRect().top + b.clientHeight) + 30; }""")
+        pg.wait_for_timeout(120)
+        o["end"] = pg.evaluate(seen, "#replies .code pre")  # the code's own bar in sight: #hbar gone
+        shot("end")
+        pg.evaluate("""() => { const b = document.getElementById("body"), t = document.querySelector("#replies div.table");
+          b.scrollTop += t.getBoundingClientRect().top - b.getBoundingClientRect().top - 40; }""")
+        pg.wait_for_timeout(120)
+        o["table"] = pg.evaluate(seen, "#replies div.table")
+        shot("table")
+        x, y = thumb()
+        pg.mouse.move(x, y)
+        pg.mouse.down()
+        pg.mouse.move(x + 120, y, steps=8)
+        pg.mouse.up()
+        pg.wait_for_timeout(80)
+        o["tdragged"] = pg.evaluate(seen, "#replies div.table")
+        pg.set_viewport_size({"width": 640, "height": 600})
+        pg.wait_for_timeout(150)
+        o["narrow"] = pg.evaluate(seen, "#replies div.table")
+        pg.set_viewport_size({"width": 800, "height": 600})
+        pg.wait_for_timeout(150)
+        # a row's answer box under the bar: the bar stays away while it is there
+        at = pg.evaluate("""() => { const b = document.getElementById("body"), v = b.getBoundingClientRect().top + b.clientHeight;
+          const t = b.getBoundingClientRect().top;
+          const rows = [...document.querySelectorAll("#replies tbody tr.row")].filter(r => { const q = r.getBoundingClientRect(); return q.top > t && q.bottom < v - 40; });
+          const q = rows[0].getBoundingClientRect(), d = document.querySelector("#replies div.table").getBoundingClientRect();
+          return [d.left + 30, q.top + q.height / 2]; }""")  # the table is scrolled sideways: a cell in sight
+        pg.mouse.click(*at)
+        pg.wait_for_timeout(120)
+        pg.evaluate("""() => { const b = document.getElementById("body"), a = document.querySelector("#replies .ans");
+          b.scrollTop += a.getBoundingClientRect().bottom - (b.getBoundingClientRect().top + b.clientHeight) + 3; }""")
+        pg.wait_for_timeout(120)
+        o["overbox"] = pg.evaluate(seen, "#replies div.table")
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(120)
+        pg.evaluate("() => document.getElementById('body').scrollTop = 0")
+        pg.evaluate(show, ["s1", "m1", STICKY_REPLY + "\n\nMore text came."])  # a live update of the same reply
+        pg.wait_for_timeout(120)
+        o["redrawn"] = pg.evaluate(seen, "#replies .code pre")
+        pg.evaluate("() => { document.body.classList.add('folded'); dispatchEvent(new Event('resize')); }")
+        pg.wait_for_timeout(120)
+        o["folded"] = pg.evaluate(seen, "#replies .code pre")
+        pg.evaluate("() => { document.body.classList.remove('folded'); dispatchEvent(new Event('resize')); }")
+        pg.evaluate(show, ["s2", "m2", "Short.\n\n```text\n" + "\n".join("ok %d" % i for i in range(60)) + "\n```"])
+        pg.wait_for_timeout(120)
+        o["fits"] = pg.evaluate(seen, "#replies .code pre")
+        return o
+
+    def at_bottom(self, k):
+        s = self.o[k]
+        self.assertTrue(s["shown"], (k, s))
+        self.assertLessEqual(abs(s["bot"] - s["view"]), 1, (k, s))  # on the visible area's bottom edge
+        self.assertLessEqual(abs(s["left"] - s["tleft"]), 1, (k, s))  # as wide as the block, over it
+        self.assertLessEqual(abs(s["width"] - s["twidth"]), 1, (k, s))
+
+    def test_no_error(self):
+        self.assertEqual(self.o["errors"], [])
+
+    def test_a_long_wide_code_block_has_its_bar_at_the_bottom_of_the_visible_area(self):
+        self.at_bottom("code")
+        self.assertEqual(self.o["code"]["wrap"], "pre")  # lines are never wrapped
+
+    def test_dragging_the_bar_scrolls_the_code_and_nothing_else(self):
+        s = self.o["dragged"]
+        self.assertGreater(s["tx"], 100, s)
+        self.assertEqual(s["hx"], s["tx"])
+        self.assertEqual((s["boxes"], s["area"], s["sel"], s["top"]), (0, True, "", 0))
+
+    def test_a_sideways_swipe_on_the_code_moves_the_bar_too(self):
+        a, b = self.o["dragged"], self.o["swiped"]
+        self.assertGreater(b["tx"], a["tx"], b)
+        self.assertEqual(b["hx"], b["tx"])
+
+    def test_an_up_and_down_wheel_on_the_bar_scrolls_the_replies(self):
+        self.assertGreater(self.o["wheeled"]["top"], 0)
+        self.at_bottom("wheeled")
+
+    def test_the_bar_goes_once_the_blocks_own_bar_is_in_sight(self):
+        self.assertFalse(self.o["end"]["shown"], self.o["end"])
+
+    def test_a_wide_table_gets_the_same_bar(self):
+        self.at_bottom("table")
+        s = self.o["tdragged"]
+        self.assertGreater(s["tx"], 80, s)
+        self.assertEqual(s["hx"], s["tx"])
+        self.assertEqual((s["area"], s["sel"]), (True, ""))
+
+    def test_a_narrower_window_narrows_the_bar(self):
+        self.at_bottom("narrow")
+        self.assertLess(self.o["narrow"]["width"], self.o["table"]["width"])
+
+    def test_the_bar_never_covers_an_answer_box(self):
+        self.assertEqual(self.o["overbox"]["boxes"], 1)
+        self.assertFalse(self.o["overbox"]["shown"], self.o["overbox"])
+
+    def test_a_redraw_keeps_it(self):
+        self.at_bottom("redrawn")
+
+    def test_folded_or_fitting_shows_none(self):
+        self.assertFalse(self.o["folded"]["shown"])
+        self.assertFalse(self.o["fits"]["shown"], self.o["fits"])
 
 
 if __name__ == "__main__":

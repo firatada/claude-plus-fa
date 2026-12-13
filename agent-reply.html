@@ -446,6 +446,12 @@ code { font: 400 12.5px "Cascadia Mono", Consolas, monospace; background: var(--
 .code pre { display: none; margin: 0; padding: 0 12px 10px 34px; font: 400 12px/18px "Cascadia Mono", Consolas, monospace;
   white-space: pre; overflow-x: auto; color: var(--text); }
 .code.open pre { display: block; animation: drop .18s var(--snap); }
+/* a code block, table or pre line wider than the replies whose bottom is below the visible area: its sideways scroll
+   bar stands at the visible area's bottom edge (#hbar, hbarSync()), so it is reached without scrolling down first;
+   once the block's own bar comes into view it takes over in its own place (asked 2026-12-13). Lines never wrap */
+#hbar { position: fixed; z-index: 7; overflow-x: scroll; overflow-y: hidden; box-shadow: 0 -1px 0 var(--line); }
+#hbar[hidden] { display: none; }
+#hbar > div { height: 1px; }
 /* a passage selected in the terminal, listed for the ":N" reply: marked where it stands */
 mark { background: var(--hit); color: inherit; border-radius: 3px; box-shadow: 0 0 0 2px var(--hit); }
 .qb { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; margin-right: 4px; border-radius: 4px;
@@ -684,6 +690,7 @@ td > .rpin.apin { top: 0; right: 0; border-radius: 0 0 0 var(--r-small); }
 <div id="mid"><nav id="hist" aria-label="History"><div class="hhead"><span class="hlabel">History</span><button type="button" id="histw" tabindex="-1" aria-expanded="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3L5 7l4 4"/></svg></button></div><div class="hrows" id="hrows"></div></nav><div id="main">
 <div id="ask" role="alert" hidden></div>
 <div id="body"><div id="prompt" hidden></div><div id="empty" hidden></div><div id="replies"></div><div id="working" role="status" hidden><span class="wt">Still working…</span><span class="spin" aria-hidden="true"></span></div><div id="area" hidden></div><span id="areaNote" role="status" hidden>Copied</span></div>
+<div id="hbar" hidden aria-hidden="true"><div></div></div>
 <div id="miss" hidden></div>
 <div id="foot"><div class="fline"><span id="count"></span><span id="say" role="status"></span></div>
   <div class="frow"><div class="ansrow whole" id="whole" hidden></div>
@@ -4220,6 +4227,72 @@ function place() {
   if (want && b.clientHeight) b.scrollTop = want.end ? b.scrollHeight : want.top;
 }
 function seek(w) { want = w; place(); }
+// The sideways bar kept in sight (asked 2026-12-13): of the blocks that scroll sideways (an open code block, a table, a
+// pre line) the one whose own bar is below #body's visible bottom while its top is above it gets #hbar, a bar of the
+// same look stuck to that bottom edge, as wide as the block and driving it (and driven by it: a wheel, a touchpad or
+// Shift+wheel on the code moves both). Nothing when the lines fit, when the block's own bar is in sight, when the
+// window is folded, or when an answer box would be under it. A vertical wheel on it scrolls the replies.
+let hbarOf = null, hbarFrame = 0;
+function hbarPick(bottom, boxes) {  // pure: the visible bottom, boxes [{top, bottom, bar, wide}] in screen px: the index or -1
+  return boxes.findIndex(b => b.wide && b.bar > 0 && b.bottom > bottom + 0.5 && b.top < bottom - b.bar);
+}
+function hbarSync() {
+  hbarFrame = 0;
+  const bar = $("hbar"), b = $("body"), r = b.getBoundingClientRect();
+  const view = {top: r.top + b.clientTop, bottom: r.top + b.clientTop + b.clientHeight, left: r.left + b.clientLeft,
+    right: r.left + b.clientLeft + b.clientWidth};
+  const els = b.clientHeight ? [...b.querySelectorAll(".code.open pre, div.table, .para.pre")] : [];
+  const boxes = els.map(el => {
+    const q = el.getBoundingClientRect(), bw = parseFloat(getComputedStyle(el).borderBottomWidth) || 0;
+    const h = el.offsetHeight - el.clientHeight - el.clientTop - bw;  // its own sideways bar's height
+    return {top: q.top, bottom: q.bottom - bw, bar: h, wide: el.scrollWidth > el.clientWidth + 1, el, q};
+  });
+  const it = boxes[hbarPick(view.bottom, boxes)];
+  if (it) {
+    const left = Math.max(it.q.left + it.el.clientLeft, view.left), right = Math.min(it.q.left + it.el.clientLeft + it.el.clientWidth, view.right);
+    const top = view.bottom - it.bar;
+    // an answer box under the bar: the bar stays away, so it never covers what is being answered
+    const under = [...b.querySelectorAll(".ans")].some(a => { const z = a.getBoundingClientRect(); return z.height && z.bottom > top && z.top < view.bottom && z.right > left && z.left < right; });
+    if (!under && right > left) {
+      const st = getComputedStyle(it.el);  // the block's own bar's look: a code block's is the full one, a table's thin
+      Object.assign(bar.style, {left: left + "px", top: top + "px", width: (right - left) + "px", height: it.bar + "px",
+        background: hbarGround(it.el), scrollbarWidth: st.scrollbarWidth, scrollbarColor: st.scrollbarColor});
+      bar.firstChild.style.width = (it.el.scrollWidth - (it.el.clientWidth - (right - left))) + "px";
+      const fresh = bar.hidden || hbarOf !== it.el;  // only then from the block: while dragged, the bar leads
+      bar.hidden = false;
+      hbarOf = it.el;
+      if (fresh) bar.scrollLeft = it.el.scrollLeft;
+      return;
+    }
+  }
+  bar.hidden = true;
+  hbarOf = null;
+}
+function hbarGround(el) {  // the block's own ground (a code block's grey, else the page's), so no cut line shows through
+  for (; el && el !== document.body; el = el.parentElement) {
+    const c = getComputedStyle(el).backgroundColor, m = c.match(/[\d.]+/g);
+    if (m && (m.length < 4 || +m[3] === 1)) return c;
+  }
+  return "var(--panel)";
+}
+function hbarSoon() { if (!hbarFrame) hbarFrame = requestAnimationFrame(hbarSync); }
+document.addEventListener("scroll", e => {
+  const bar = $("hbar");
+  if (e.target === bar) { if (hbarOf && hbarOf.scrollLeft !== bar.scrollLeft) hbarOf.scrollLeft = bar.scrollLeft; return; }
+  if (e.target === hbarOf && bar.scrollLeft !== hbarOf.scrollLeft) bar.scrollLeft = hbarOf.scrollLeft;
+  hbarSoon();
+}, {capture: true, passive: true});
+$("hbar").addEventListener("wheel", e => {  // the bar stands outside #body: an up-and-down wheel on it scrolls the replies
+  if (e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;  // sideways: the bar scrolls itself, and the block with it
+  e.preventDefault();
+  const b = $("body"), k = e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? b.clientHeight : 1;
+  b.scrollTop += e.deltaY * k;
+}, {passive: false});
+addEventListener("resize", hbarSoon);
+addEventListener("pointermove", e => { if (e.buttons) hbarSoon(); }, {passive: true});  // a column dragged wider
+for (const type of ["pointerup", "animationend", "focusin", "focusout", "input"]) addEventListener(type, hbarSoon, {capture: true, passive: true});
+new ResizeObserver(hbarSoon).observe($("replies"));
+new ResizeObserver(hbarSoon).observe($("body"));
 const placer = new ResizeObserver(place);  // after layout, before paint: nothing is seen to jump
 for (const id of ["body", "replies", "prompt"]) placer.observe($(id));
 for (const type of ["wheel", "pointerdown", "keydown"]) addEventListener(type, () => { want = null; }, {capture: true, passive: true});
