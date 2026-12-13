@@ -1857,6 +1857,9 @@ const AP = (o) => areaPress(Object.assign({button: 0, ctl: false, scrollbar: fal
 out.areaPress = [AP({}), AP({detail: 0}), AP({ctl: true}), AP({scrollbar: true}), AP({button: 2}), AP({detail: 2}), AP({detail: 3}), AP({code: true})];
 const CR = {top: 100, bottom: 200};  // a code block's rectangle: the pointer above, inside (edges too), below
 out.codeLeft = [codeLeft(CR, 99), codeLeft(CR, 100), codeLeft(CR, 150), codeLeft(CR, 200), codeLeft(CR, 201)];
+// a code line's columns: the indent, a space between words, the last character, the room past it, a blank line
+out.codeInk = [codeInk("  ab cd  ", 0), codeInk("  ab cd  ", 2), codeInk("  ab cd  ", 4), codeInk("  ab cd  ", 6),
+  codeInk("  ab cd  ", 7), codeInk("  ab cd  ", 20), codeInk("", 0), codeInk("   ", 1)];
 const AB = {w: 800, h: 1000}, p0 = {x: 50, y: 60};
 out.areaRect = {draw: areaRect(p0, {x: 170, y: 140}, AB), drawBack: areaRect(p0, {x: 20, y: 20}, AB),
   clamp: areaRect({x: 100, y: 100}, {x: 2000, y: 2000}, AB), out: areaRect({x: 100, y: 100}, {x: -40, y: -9}, AB)};
@@ -2716,6 +2719,11 @@ class AreaRules(unittest.TestCase):
     def test_a_drag_from_code_text_draws_the_area_once_it_leaves_the_block(self):
         # asked 2026-12-13: the selection stays inside the code block; past its top or bottom the area takes over
         self.assertEqual(self.md["codeLeft"], [True, False, False, False, True])
+
+    def test_only_a_code_lines_characters_are_its_text(self):
+        # asked 2026-12-13: a press on the indent or the room right of a line draws the area; from the first to the
+        # last character (spaces between words too) it selects
+        self.assertEqual(self.md["codeInk"], [False, True, True, True, False, False, False, False])
 
     def test_the_rectangle_while_it_is_drawn(self):
         r = self.md["areaRect"]
@@ -3928,7 +3936,9 @@ addEventListener("error", e => errs.push(e.message));
   ev(pre, "pointerup", pq.left + 40, pq.top + 8); ev(pre, "mouseup", pq.left + 40, pq.top + 8); ev(pre, "click", pq.left + 40, pq.top + 8);
   await later(20);
   o.codeClick = [rows().slice(rows0), area.hidden];
-  o.codeCursor = getComputedStyle(pre).cursor;
+  // the pointer over its characters is the I-beam, over its indent the arrow (a press there draws the area)
+  const hover = (x, y) => { pre.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, clientX: x, clientY: y, buttons: 0})); return getComputedStyle(pre).cursor; };
+  o.codeCursor = [hover(pq.left + 40, pq.top + 8), hover(pq.left + 10, pq.top + 8)];
   // part of the code selected, scrolled sideways: Ctrl+C's copy is that text alone, as plain text
   pre.scrollLeft = 200;
   const tn = pre.firstChild, rg = document.createRange();
@@ -3987,7 +3997,7 @@ class AreaAnywherePage(unittest.TestCase):
         self.assertGreater(self.o["bar"], 0)  # the long line gives it a scroll bar
         self.assertEqual((self.o["barDraws"], self.o["codeNative"], self.o["codeDraws"]), (False, True, False))
         self.assertEqual(self.o["codeClick"], [["m1#4"], True])  # a drag opens no box; a click in place opens its own
-        self.assertEqual(self.o["codeCursor"], "text")
+        self.assertEqual(self.o["codeCursor"], ["text", "default"])
 
     def test_ctrl_c_copies_the_selected_code_as_plain_text_in_a_scrolled_line(self):
         handled, plain, markup, want, left = self.o["codeCopy"]
@@ -4035,7 +4045,8 @@ class PywebviewSelectPage(unittest.TestCase):
         self.assertTrue(self.o["styled"])
 
     def test_only_the_code_blocks_text_is_selectable(self):
-        self.assertEqual(self.o["plain"], ["none", "none", "none", "none", "text", "text"])
+        # the cursor: the arrow until the pointer is over the code's characters (codeOnText())
+        self.assertEqual(self.o["plain"], ["none", "none", "none", "none", "text", "default"])
 
     def test_the_code_is_not_selectable_while_the_area_or_a_grip_is_dragged(self):
         self.assertEqual((self.o["areaing"], self.o["sizing"], self.o["after"]), ("none", "none", "text"))
@@ -4091,7 +4102,7 @@ class PywebviewMousePage(unittest.TestCase):
           area: document.getElementById("area").hidden, framed: document.querySelectorAll(".agroup").length,
           open: document.querySelector("#replies .para.code").classList.contains("open")})"""
         q = pg.locator("#replies .para.code pre").bounding_box()
-        x, y = q["x"] + 30, q["y"] + 8  # on "Get-ChildItem", the first line
+        x, y = q["x"] + 44, q["y"] + 8  # on "Get-ChildItem", the first line (its indent, x + 30, draws the area)
         o = {}
         pg.mouse.move(x, y)
         pg.mouse.down()
@@ -4119,7 +4130,42 @@ class PywebviewMousePage(unittest.TestCase):
         pg.mouse.click(h["x"] + 40, h["y"] + h["height"] / 2)
         pg.wait_for_timeout(50)
         o["fold"] = pg.evaluate(seen)
+        # asked 2026-12-13: a press off the code's characters draws the area at once, also inside the block: the room
+        # right of a line, its indent, the gap between two lines, the head row; the pointer says which
+        pg.mouse.click(h["x"] + 40, h["y"] + h["height"] / 2)  # open again
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(50)
+        q = pg.locator("#replies .para.code pre").bounding_box()
+        mid = """() => ({drawing: document.body.classList.contains("drawing"), sel: getSelection().toString(),
+          cursor: getComputedStyle(document.querySelector("#replies .para.code pre")).cursor})"""
+        o["room"] = {}
+        for name, (px, py), (qx, qy) in (("right", (q["x"] + q["width"] - 30, q["y"] + 8), (q["x"] + q["width"] - 160, q["y"] + 26)),
+                                         ("indent", (q["x"] + 12, q["y"] + 26), (q["x"] + 12, q["y"] + 4)),
+                                         ("gap", (q["x"] + 60, q["y"] + 18), (q["x"] + 200, q["y"] + 18)),
+                                         ("head", (h["x"] + 200, h["y"] + h["height"] / 2), (h["x"] + 200, q["y"] + 26)),
+                                         ("text", (x, y), (x + 100, y))):
+            pg.mouse.move(px, py)
+            pg.wait_for_timeout(30)
+            hover = pg.evaluate(mid)["cursor"]
+            pg.mouse.down()
+            pg.mouse.move(qx, qy, steps=8)
+            m = pg.evaluate(mid)
+            pg.mouse.up()
+            pg.wait_for_timeout(50)
+            o["room"][name] = [hover, m["drawing"], bool(m["sel"].strip()), pg.evaluate(seen)["open"]]
+            pg.keyboard.press("Escape")
+            pg.evaluate("() => getSelection().removeAllRanges()")
+            pg.wait_for_timeout(50)
         return o
+
+    def test_a_press_off_the_codes_characters_draws_the_area_at_once_inside_the_block(self):
+        r = self.o["room"]
+        # [the pointer before the press, drawing mid-drag, text selected, the block still open]
+        self.assertEqual(r["right"], ["default", True, False, True])
+        self.assertEqual(r["indent"], ["default", True, False, True])
+        self.assertEqual(r["gap"], ["default", True, False, True])
+        self.assertEqual(r["head"][1:], [True, False, True])  # the head keeps the hand: a click there folds
+        self.assertEqual(r["text"], ["text", False, True, True])
 
     def test_a_drag_on_the_code_selects_part_of_it_with_no_box_and_no_area(self):
         d = self.o["drag"]
@@ -4173,38 +4219,38 @@ addEventListener("error", e => errs.push(e.message));
   const o = {tip: code.dataset.tip, key: code.dataset.key};
   let q = pre.getBoundingClientRect();
   // a click in place on its code: its box under it, caret in it; a second click closes it while empty
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   const ae = document.activeElement;
   o.opened = [rows(), ae.closest(".ansrow") && ae.closest(".ansrow").previousElementSibling === code, code.dataset.tip === undefined];
   ae.blur();
   await later(20);
   o.leftEmpty = rows();
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   o.secondCloses = rows();
   document.activeElement.blur();
   // a real press moves the keyboard out of the box before the click: the press on its own block must not close the
   // box (the click would open it again), the click closes it; left by blur alone (a click outside) it goes at once
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   const open1 = rows();
-  ev(pre, "pointerdown", q.left + 30, q.top + 8); ev(pre, "mousedown", q.left + 30, q.top + 8);
+  ev(pre, "pointerdown", q.left + 44, q.top + 8); ev(pre, "mousedown", q.left + 44, q.top + 8);
   document.activeElement.blur();
   await later(20);
   const duringPress = rows();
-  ev(pre, "pointerup", q.left + 30, q.top + 8); ev(pre, "mouseup", q.left + 30, q.top + 8); ev(pre, "click", q.left + 30, q.top + 8);
+  ev(pre, "pointerup", q.left + 44, q.top + 8); ev(pre, "mouseup", q.left + 44, q.top + 8); ev(pre, "click", q.left + 44, q.top + 8);
   await later(30);
   o.realSecond = [open1, duringPress, rows()];
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   document.activeElement.blur();  // a click outside: the box has lost the keyboard
   await later(20);
   o.outside = rows();
   // another block: its press takes the keyboard from this empty box, which goes; the click opens the other's
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   const a0 = document.querySelector('#replies .para[data-key="m1#0"]'), a0q = a0.getBoundingClientRect();
   ev(a0, "pointerdown", a0q.left + 30, a0q.top + 8); ev(a0, "mousedown", a0q.left + 30, a0q.top + 8);
@@ -4216,7 +4262,7 @@ addEventListener("error", e => errs.push(e.message));
   document.activeElement.blur();
   await later(20);
   // an answer with text stays when left
-  click(pre, q.left + 30, q.top + 8);
+  click(pre, q.left + 44, q.top + 8);
   await later(20);
   typeIn(document.activeElement, "keep");
   document.activeElement.blur();
@@ -4228,13 +4274,13 @@ addEventListener("error", e => errs.push(e.message));
   await later(20);
   o.emptied = rows();
   // a drag on its code: nothing opens, no area
-  click(pre, q.left + 30, q.top + 8, q.left + 160, q.top + 26);
+  click(pre, q.left + 44, q.top + 8, q.left + 160, q.top + 26);
   await later(20);
   o.drag = [rows(), document.getElementById("area").hidden];
   // part of its code selected (as a native drag leaves it), then the click that ends it: nothing opens
   const rg = document.createRange(); rg.setStart(pre.firstChild, 4); rg.setEnd(pre.firstChild, 12);
   getSelection().removeAllRanges(); getSelection().addRange(rg);
-  ev(pre, "click", q.left + 30, q.top + 8);
+  ev(pre, "click", q.left + 44, q.top + 8);
   await later(20);
   o.selected = rows();
   getSelection().removeAllRanges();
@@ -4411,10 +4457,10 @@ addEventListener("error", e => errs.push(e.message));
     ev(el, "pointerup", x1, y1); ev(el, "mouseup", x1, y1); ev(el, "click", x1, y1);
   };
   const rows = () => [...document.querySelectorAll("#replies .ansrow")].map(r => r.dataset.for);
-  press(pre, q.left + 30, q.top + 9, q.left + 200, q.top + 9);
+  press(pre, q.left + 44, q.top + 9, q.left + 200, q.top + 9);
   await later(20);
   o.drag = [rows(), document.getElementById("area").hidden];
-  press(pre, q.left + 30, q.top + 9);
+  press(pre, q.left + 44, q.top + 9);
   await later(20);
   o.click = rows();
   document.activeElement.blur();
@@ -9503,6 +9549,7 @@ class ColumnsPage(PywebviewMousePage):
     test_a_double_click_selects_a_word_and_a_triple_click_a_line = None
     test_a_click_in_place_opens_the_code_blocks_answer_box = None
     test_the_head_only_folds = None
+    test_a_press_off_the_codes_characters_draws_the_area_at_once_inside_the_block = None
 
 
 class TableRowsText(unittest.TestCase):

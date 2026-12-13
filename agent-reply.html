@@ -406,7 +406,8 @@ body.live .quick { visibility: hidden; }  /* its room stays: nothing moves when 
 body.live #replies .para:hover { background: none; }
 #replies .para:hover { background: rgba(27, 77, 245, .04); }  /* with its tooltip, the hint that a click answers it */
 #replies { cursor: default; }  /* a drag on text draws the area, it does not select: no I-beam */
-.ans, #replies .code pre { cursor: text; }  /* a drag in a box or on a code block's text selects it, as in any editor */
+.ans, #replies .code pre.ink { cursor: text; }  /* a drag in a box or on a code block's characters selects them, as in any editor */
+#replies .code pre { cursor: default; }  /* its room right of a line, its indent, padding and line gaps draw the area (codeOnText()) */
 /* pywebview's text_select=False puts user-select: none on body, which the code would inherit: its text is given back
    (a drag, a double or triple click select in it), except while the area or a resize grip is being dragged */
 body:not(.areaing):not(.sizing) #replies .code pre { -webkit-user-select: text; user-select: text; }
@@ -994,6 +995,29 @@ function areaPress(c) {
 // (r: the block's rectangle, y: the pointer); from there it draws the area from the press (asked 2026-12-13: a drag
 // from the code down over its answer must take both; a selection cannot pass the code block's edge anyway)
 function codeLeft(r, y) { return y < r.top || y > r.bottom; }
+// whether column col of a code line is on its characters: from its first to its last one that is not white space (the
+// indent and the room right of the line are not, a space between two words is) (pure, node-tested)
+function codeInk(line, col) { const a = line.search(/\S/); return a >= 0 && col >= a && col < line.trimEnd().length; }
+// whether a press at (x, y) on a code block's <pre> is on the code's characters; the room right of a line, its indent,
+// the padding and the gap between two lines are not (asked 2026-12-13: a press there must draw the area at once, as
+// the room round any paragraph does): the character the caret there stands next to must hold the point and be ink
+function codeOnText(pre, x, y) {
+  const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+  if (!r || r.startContainer.nodeType !== 3 || !pre.contains(r.startContainer)) return false;
+  const n = r.startContainer, g = document.createRange();
+  for (const i of [r.startOffset - 1, r.startOffset]) {
+    if (i < 0 || i >= n.length) continue;
+    g.setStart(n, i);
+    g.setEnd(n, i + 1);
+    const q = g.getBoundingClientRect();
+    if (x < q.left || x >= q.right || y < q.top || y >= q.bottom) continue;
+    g.setStart(pre, 0);
+    g.setEnd(n, i);
+    const t = pre.textContent, at = g.toString().length, from = t.lastIndexOf("\n", at - 1) + 1, to = t.indexOf("\n", at);
+    return codeInk(t.slice(from, to < 0 ? t.length : to), at - from);
+  }
+  return false;
+}
 // The rectangle while it is drawn: the press at p {x, y}, the pointer at q, b {w, h} the replies' own size. It spans
 // the two points whichever way the pointer went, kept inside b.
 function areaRect(p, q, b) {
@@ -3957,22 +3981,36 @@ function dropArea(k) {  // an area that became one with another: its answer, dra
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const pre = e.target.closest("#replies .code pre");
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, .colgrip, #prompt"), code: !!pre, live: liveOn()};
+  // only a press on the code's characters selects them; the rest of the block (its room, indent, padding, line gaps,
+  // its head row but its Copy) draws the area at once, and a click there keeps its own action (open the box, fold)
+  const pre = e.target.closest("#replies .code pre"), ink = !!pre && codeOnText(pre, e.clientX, e.clientY);
+  const head = e.target.closest("#replies .code > button:not(.ccopy)");
+  const c = {button: e.button, ctl: !head && !!e.target.closest("button, .ans, .ansrow, .boxtr, .colgrip, #prompt"), code: ink, live: liveOn()};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
   // on a code block's text the native selection starts; the area only once the pointer leaves the block (codeLeft())
-  const code = areaPress(Object.assign({}, c, {code: false})) === "area" && pre ? pre.closest(".code") : null;
+  const code = areaPress(Object.assign({}, c, {code: false})) === "area" && ink ? pre.closest(".code") : null;
   if (areaPress(c) !== "area" && !code) return;
   const was = work;  // before the press leaves an empty box, which closes it: a drag may be growing that very area
-  if (typing() && !code) document.activeElement.blur();  // as a press outside a box always did: the box is left
-  apend = Object.assign({id: e.pointerId, c, was, code, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
+  // as a press outside a box always did: the box is left (on the head the button takes the focus as before, and a box
+  // of its own block stays until the click: pressOn)
+  if (typing() && !code && !head) document.activeElement.blur();
+  apend = Object.assign({id: e.pointerId, c, was, code, head, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
 });
 // a press that may draw the area starts no text selection and clears one left from before (the click still comes, so
 // a paragraph's box or a link opens as before; a double or triple click's later clicks do nothing: clickAction())
 $("body").addEventListener("mousedown", e => {
-  if (!apend || apend.code) return;
+  if (!apend || apend.code || apend.head) return;  // a button selects nothing anyway
   e.preventDefault();
   getSelection().removeAllRanges();
+});
+// the pointer shows what a press will do in a code block: the I-beam on its characters (a drag selects them), the
+// arrow elsewhere in it (a drag draws the area); kept while a button is held, so a selection keeps its I-beam
+let inkPre = null;
+addEventListener("pointermove", e => {
+  if (e.buttons) return;
+  const pre = e.target.closest ? e.target.closest("#replies .code pre") : null, on = !!pre && codeOnText(pre, e.clientX, e.clientY);
+  if (inkPre && (inkPre !== pre || !on)) { inkPre.classList.remove("ink"); inkPre = null; }
+  if (on && !inkPre) { pre.classList.add("ink"); inkPre = pre; }
 });
 addEventListener("pointermove", e => {
   if (apend && e.pointerId === apend.id) {
