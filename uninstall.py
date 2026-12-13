@@ -13,6 +13,8 @@
 #                       (paste_warning.py; its record ~/.claude/state/large-paste.json stays, so a reinstall keeps it)
 #   keybindings.json -> the "ctrl+x ctrl+k": null the install added taken out again, only while it is still there as
 #                       added (install.py kill_key_restore()); where you changed it since, it stays as you set it
+#   Windows Terminal -> the { "id": null, "keys": "ctrl+shift+w" } the install added taken out again, per settings file,
+#                       only while it is still there as added (install.py close_key_restore())
 # Kept on purpose: your z.ai key file and ~/.claude/claude-plus.local.json (yours,
 # not ours), the install backup, and ~/.local/bin on PATH (other tools live there).
 import ctypes, hashlib, json, os, shutil, stat, subprocess, sys, time, winreg
@@ -274,13 +276,16 @@ def terminal_copy():
 
 
 def stop_agents_key():
-    """Claude Code's stop-all-agents shortcut given back where the installer unbound it (install.py)."""
+    """Claude Code's stop-all-agents shortcut, and Windows Terminal's Ctrl+Shift+W, given back where the installer
+    unbound them (install.py)."""
     sys.path.insert(0, HERE)
     try:
         import install
     except ImportError:
         return
     for line in install.kill_key_restore():
+        print(line)
+    for line in install.close_key_restore():
         print(line)
 
 

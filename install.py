@@ -50,6 +50,9 @@
 #   keybindings.json -> "ctrl+x ctrl+k": null in the Chat context, once: Claude Code's shortcut that stops every
 #                       background agent off, Escape untouched (kill_key(); the record in
 #                       ~/.claude/state/stop-agents-key.json keeps a later reinstall or update from undoing your choice)
+#   Windows Terminal -> { "id": null, "keys": "ctrl+shift+w" } in each settings file's "keybindings", once: the key
+#                       that closes a pane, and with it a session's tab, off (close_key(); the record in
+#                       ~/.claude/state/close-tab-key.json keeps a later reinstall or update from undoing your choice)
 import ctypes, hashlib, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -449,6 +452,235 @@ def kill_key_restore(path=KEYBINDINGS, record=KILL_RECORD):
     return [gone]
 
 
+# ----- Windows Terminal's Ctrl+Shift+W, which closes a session's tab, turned off once per settings file -----
+# Ctrl+Shift+W is Windows Terminal's closePane: it closes the pane, the last pane its tab, the last tab the window,
+# with no question, so one slip ends a Claude session's terminal. claude-plus adds { "id": null, "keys":
+# "ctrl+shift+w" } to the root "keybindings" array (Windows Terminal 1.21 on; the key then goes to the program in the
+# tab instead), once per settings file: the record says which files were done, so a user who binds it again keeps it.
+# A binding the user already has for that key, in "keybindings" or "actions", wins and is only recorded. The file is
+# JSON with comments: the entry goes in as text (copy_on_select.py's reader), every other byte stays; a file that
+# cannot be read that way is left as it is and said. uninstall.py calls close_key_restore().
+CLOSE_KEY = "ctrl+shift+w"
+CLOSE_ENTRY = '{ "id": null, "keys": "ctrl+shift+w" }'
+CLOSE_RECORD = os.path.join(CLAUDE_DIR, "state", "close-tab-key.json")
+CLOSE_BACKUP = ".before-claude-plus-close-tab"  # the settings file as it was before this change, next to it
+
+
+def _cos():
+    sys.path.insert(0, HERE)
+    import copy_on_select
+    return copy_on_select
+
+
+def wt_loads(text):
+    """Windows Terminal's settings text as Python data: comments and trailing commas dropped (ValueError if bad)."""
+    C, parts = _cos(), []
+    toks = list(C.tokens(text))
+    for i, (kind, s, e) in enumerate(toks):
+        if kind == "," and i + 1 < len(toks) and toks[i + 1][0] in "}]":
+            continue
+        parts.append(text[s:e])
+    return json.loads(" ".join(parts))
+
+
+def wt_key(k):
+    """A Windows Terminal keystroke as one spelling: lower case, the modifiers in one order."""
+    parts = [p.strip() for p in str(k).lower().replace(" ", "").split("+")]
+    mods = sorted(set(parts[:-1]), key=lambda m: ("ctrl", "alt", "shift", "win").index(m)
+                  if m in ("ctrl", "alt", "shift", "win") else 9)
+    return "+".join(mods + parts[-1:])
+
+
+def _keys_of(entry):
+    k = entry.get("keys") if isinstance(entry, dict) else None
+    return [wt_key(x) for x in ([k] if isinstance(k, str) else k if isinstance(k, list) else [])
+            if isinstance(x, str)]
+
+
+def close_key_users(data):
+    """Why the settings file already decides Ctrl+Shift+W, or None: an entry with that key in "keybindings" or
+    "actions" (the older place), whatever it does."""
+    for where in ("keybindings", "actions"):
+        arr = data.get(where)
+        for entry in arr if isinstance(arr, list) else []:
+            if CLOSE_KEY in _keys_of(entry):
+                return "already set by you (%s in \"%s\")" % (json.dumps(entry, ensure_ascii=False), where)
+    return None
+
+
+def close_key_is_ours(entry):
+    return (isinstance(entry, dict) and set(entry) == {"id", "keys"} and entry["id"] is None
+            and _keys_of(entry) == [CLOSE_KEY])
+
+
+def _array_items(text, vs, ve):
+    """The top-level items of the array text[vs:ve] as (start, end, end of the comma after it or None)."""
+    out, depth, start, end = [], 0, None, None
+    for kind, s, e in _cos().tokens(text[vs:ve]):
+        s, e = s + vs, e + vs
+        if depth == 0:  # the array's own bracket
+            depth = 1
+            continue
+        if depth == 1:
+            if kind == ",":
+                if start is not None:
+                    out.append((start, end, e))
+                start = None
+                continue
+            if kind == "]":
+                break
+            if start is None:
+                start = s
+        depth += 1 if kind in "{[" else -1 if kind in "}]" else 0
+        end = e
+    if start is not None:
+        out.append((start, end, None))
+    return out
+
+
+def close_key_add(text):
+    """The text with CLOSE_ENTRY as the first item of the root "keybindings" array (the member added when missing)."""
+    C = _cos()
+    kb = [m for m in C.members(text)[0] if m["key"] == "keybindings"]
+    if not kb:
+        return C.set_member(text, "keybindings", "[ %s ]" % CLOSE_ENTRY)
+    m = kb[-1]
+    if text[m["vs"]] != "[":
+        raise ValueError('"keybindings" is not a list')
+    nl = "\r\n" if "\r\n" in text else "\n"
+    line = text[text.rfind("\n", 0, m["start"]) + 1:m["start"]]
+    outer = line if line.strip() == "" else ""
+    items = _array_items(text, m["vs"], m["ve"])
+    at = m["vs"] + 1
+    if not items:  # [] or [ ] : the entry on its own line
+        return text[:at] + nl + outer + "    " + CLOSE_ENTRY + nl + outer + text[m["ve"] - 1:]
+    first = items[0][0]
+    if "\n" not in text[at:first]:  # the items on the bracket's line: the entry goes in on that line too
+        return text[:at] + CLOSE_ENTRY + ", " + text[at:]
+    iline = text[text.rfind("\n", 0, first) + 1:first]
+    indent = iline if iline.strip() == "" else outer + "    "
+    return text[:at] + nl + indent + CLOSE_ENTRY + "," + text[at:]
+
+
+def close_key_remove(text, created):
+    """The text with the first entry close_key_is_ours() matches taken out of "keybindings" (the member too when
+    claude-plus added it and nothing else is left), or None when there is no such entry."""
+    C = _cos()
+    kb = [m for m in C.members(text)[0] if m["key"] == "keybindings"]
+    if not kb or text[kb[-1]["vs"]] != "[":
+        return None
+    m = kb[-1]
+    items = _array_items(text, m["vs"], m["ve"])
+    for i, (s, e, comma) in enumerate(items):
+        try:
+            hit = close_key_is_ours(wt_loads(text[s:e]))
+        except ValueError:
+            hit = False
+        if not hit:
+            continue
+        if len(items) == 1:
+            new = text[:m["vs"]] + "[]" + text[m["ve"]:]
+            return C.put_back(new, None, "keybindings") if created else new
+        if comma is not None:
+            start, end = s, comma
+            line = text.rfind("\n", 0, start)
+            rest = text.find("\n", end)
+            if text[line + 1:start].strip() == "" and text[end:rest if rest >= 0 else len(text)].strip() == "":
+                start = line - (1 if line > 0 and text[line - 1] == "\r" else 0)
+            elif text[end:end + 1] == " ":
+                end += 1
+            return text[:start] + text[end:]
+        return text[:items[i - 1][1]] + text[e:]  # the last item: the comma before it goes with it
+    return None
+
+
+def _close_record(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def close_key(paths=None, state=CLOSE_RECORD):
+    """Windows Terminal's Ctrl+Shift+W unbound in every settings file not done before. Returns the lines to print."""
+    C = _cos()
+    record, lines = _close_record(state), []
+    for path in C.files() if paths is None else paths:
+        key = os.path.normcase(os.path.abspath(path))
+        if key in record:
+            lines.append("ok      tab-closing key (Ctrl+Shift+W): left as you have it in %s (set up once already)" % path)
+            continue
+        note = {"path": path, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        try:
+            text = C.read(path)
+            data = wt_loads(text)
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+            if not isinstance(data.get("keybindings", []), list):
+                raise ValueError('"keybindings" is not a list')
+            mine = close_key_users(data)
+            if mine:
+                note.update(added=False, why=mine)
+                line = "ok      tab-closing key (Ctrl+Shift+W): %s in %s" % (mine, path)
+            else:
+                created = "keybindings" not in data
+                new = close_key_add(text)
+                after = wt_loads(new)
+                kept = close_key_remove(new, created)
+                if (not any(close_key_is_ours(e) for e in after.get("keybindings", []))
+                        or {k: v for k, v in after.items() if k != "keybindings"}
+                        != {k: v for k, v in data.items() if k != "keybindings"}
+                        or [e for e in after["keybindings"] if not close_key_is_ours(e)] != data.get("keybindings", [])
+                        or kept is None or wt_loads(kept) != data):
+                    raise ValueError("the edit did not take cleanly")
+                if not os.path.exists(path + CLOSE_BACKUP):
+                    shutil.copy2(path, path + CLOSE_BACKUP)
+                C.write(path, new)
+                note.update(added=True, created=created)
+                line = ("ok      tab-closing key (Ctrl+Shift+W) turned off in %s (once; bind it again there and it "
+                        "stays)" % path)
+        except (OSError, ValueError, UnicodeError) as e:
+            lines.append("SKIPPED tab-closing key (Ctrl+Shift+W) in %s: %s; left as it is" % (path, e))
+            continue
+        record[key] = note
+        C.save(record, state)
+        lines.append(line)
+    return lines
+
+
+def close_key_restore(state=CLOSE_RECORD):
+    """uninstall.py: the entry close_key() added taken out again where it is still there as added (the "keybindings"
+    member too when it made it and nothing else is left); that file's record dropped. Changed by the user since: left,
+    record kept, so a reinstall does not add it again. Returns the lines to print."""
+    C = _cos()
+    record, lines = _close_record(state), []
+    for key, r in list(record.items()):
+        if not isinstance(r, dict) or not r.get("added"):
+            continue
+        path = r.get("path") or key
+        try:
+            text = C.read(path)
+            new = close_key_remove(text, r.get("created"))
+            if new is None:
+                lines.append("kept    tab-closing key (Ctrl+Shift+W) as you set it in %s" % path)
+                continue
+            wt_loads(new)
+            C.write(path, new)
+        except FileNotFoundError:
+            del record[key]
+            continue
+        except (OSError, ValueError, UnicodeError) as e:
+            lines.append("SKIPPED tab-closing key (Ctrl+Shift+W) in %s: %s" % (path, e))
+            continue
+        del record[key]
+        lines.append("restored tab-closing key (Ctrl+Shift+W) in %s" % path)
+    if record or os.path.exists(state):
+        C.save(record, state)
+    return lines
+
+
 def ensure_key():
     if os.path.exists(KEY_FILE) and PLACEHOLDER not in open(KEY_FILE, encoding="utf-8").read():
         print("ok      z.ai key present in %s" % KEY_FILE)
@@ -622,6 +854,8 @@ def main():
     terminal_copy()
     terminal_paste()
     print(kill_key())
+    for line in close_key():
+        print(line)
     install_panel()
     drive_pause()
     has_key = ensure_key()

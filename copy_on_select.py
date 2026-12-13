@@ -134,11 +134,12 @@ def turn_on(text):
     return set_member(text, KEY, "true")
 
 
-def put_back(text, before):
+def put_back(text, before, key=KEY):
     """The text with the member's earlier value written back (before: the value as it was written), or with the
-    member taken out when there was none (the line turn_on() added goes whole, its comma with it)."""
+    member taken out when there was none (the line turn_on() added goes whole, its comma with it). install.py uses
+    it for the "keybindings" member it added for Windows Terminal's Ctrl+Shift+W."""
     ms, open_, close = members(text)
-    last = [i for i, m in enumerate(ms) if m["key"] == KEY]
+    last = [i for i, m in enumerate(ms) if m["key"] == key]
     if not last:
         return text
     i = last[-1]

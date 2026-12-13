@@ -131,6 +131,7 @@ When a new version is out, we say so in a blue line at the top of Field Agents. 
 - Claude started a server or a script and a console window landed in your taskbar? We ask Claude to start those hidden: a command that would open one is stopped with how to redo it, twice a session at most. In a session that skips permission prompts (those Field Agents opens too) and in `claude -p` runs we only remind Claude, and that command still runs. Documents, links and browsers open as before, and a window a script opens by itself is not caught. Turn it off in Settings: **Keep Claude's Local Commands From Opening Windows**.
 - Windows Terminal stops every paste over 5 KiB to ask first, which would hold up **Send to Session**'s long answers, so we turn that warning off once when you install. Want it back? Turn on **Warn before a Long Paste in Windows Terminal** in Field Agents' Settings, or in Windows Terminal itself: we never turn it off again.
 - Claude Code's **Ctrl+X Ctrl+K**, which stops all background agents, is turned off once when you install or update; **Escape** still stops Claude. To get it back, remove its line from `~/.claude/keybindings.json`.
+- Windows Terminal's **Ctrl+Shift+W**, which closes a session's tab without asking, is turned off once when you install or update; the tab's × still closes it. To get it back, remove the `"ctrl+shift+w"` line from Windows Terminal's `settings.json` (**Ctrl+Shift+,** opens it).
 - Windows only. We do not show Codex sessions in the reply window.
 
 ## License
