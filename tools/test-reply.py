@@ -1909,6 +1909,16 @@ const RC = "Intro.\n\n## Plan\n\n1. one\n2. two\n   more\n\nAfter.";
 out.areaClip = {area: areaClip("m1#1-3", RC, {"m1#1-3": {text: "Onaylıyorum"}, "m1#3": {text: "own"}, "m1#0": {text: "outside"}, "m1#1-2": {text: "x"}}),
   bare: areaClip("m1#1-3", RC, {"m1#1-3": {text: "  "}}), para: areaClip("m1#4", RC, {"m1#4": {text: "ok"}}),
   one: areaClip("m1#2-2", RC, {"m1#2-2": {text: "yes"}}), gone: areaClip("m1#7-9", RC, {}), none: areaClip("x", RC, {})};
+// an area over a table whose rows hold answers (asked 2026-12-13: the copy brought only the area's answer): every
+// row's answer and rows answered as a whole inside it, then the table's own, then the area's; a one-block box on the
+// table too; two replies' blocks with the answers inside each; what a copy leaves out is named (lost)
+const RT = "Pick one:\n\n| Option | Risk |\n|---|---|\n| First | a |\n| No gaps | b |\n| All | c |\n\nWhich?";
+const AT = {"m1#1.1": {text: "r1"}, "m1#1.2": {text: "r2"}, "m1#1.2-3": {text: "r23"}, "m1#1": {text: "own"}, "m1#0-1": {text: "all"}, "m1#2": {text: "out"}};
+out.areaRows = {area: areaClip("m1#0-1", RT, AT), table: areaClip("m1#1", RT, {"m1#1.3": {text: "r3"}, "m1#1": {text: "own"}}),
+  picks: picksClip([{id: "m0", text: "Before.\n\nMore."}, {id: "m1", text: RT}], [[0, [1]], [1, [0, 1]]], {"m0#1": {text: "m"}, "m1#1.1": {text: "r1"}, "m1#0": {text: "p"}}),
+  within: [within("m1#1.2", "m1#0-1"), within("m1#1.2-3", "m1#1"), within("m1#2", "m1#0-1"), within("m1#1.2", "m1#1.1-2"),
+    within("m1#1.3", "m1#1.1-2"), within("m2#1.1", "m1#0-1"), within("m1#whole", "m1#0-1"), within("m1#0-0", "m1#0-1")],
+  leftOut: leftOut(["m1#0-1"], [{key: "m1#0-1"}], AT)};
 // the page's copy of the answers after the store expired some: kept when stored, or while its reply is shown
 out.kept = Object.keys(keptAnswers({"pin#0": {}, "pin#1-3": {}, "cur#2": {}, "old#0": {}, "gone#0": {}},
   {"pin#0": {}, "pin#1-3": {}}, new Set(["cur"]))).sort();
@@ -2785,12 +2795,40 @@ class AreaRules(unittest.TestCase):
         self.assertEqual(c["area"], {"text": md, "answers": [
             {"key": "m1#1-2", "passage": "## Plan\n\n1. one", "text": "x", "files": [], "line": 2},
             {"key": "m1#3", "passage": "2. two\n   more", "text": "own", "files": [], "line": 4},
-            {"key": "m1#1-3", "passage": md, "text": "Onaylıyorum", "files": [], "line": 4}]})
-        self.assertEqual(c["bare"], {"text": md, "answers": []})
-        self.assertEqual(c["para"], {"text": "After.", "answers": [{"key": "m1#4", "passage": "After.", "text": "ok", "files": [], "line": 0}]})
-        self.assertEqual(c["one"], {"text": "1. one", "answers": [{"key": "m1#2-2", "passage": "1. one", "text": "yes", "files": [], "line": 0}]})
+            {"key": "m1#1-3", "passage": md, "text": "Onaylıyorum", "files": [], "line": 4}], "lost": []})
+        self.assertEqual(c["bare"], {"text": md, "answers": [], "lost": []})
+        self.assertEqual(c["para"], {"text": "After.", "answers": [{"key": "m1#4", "passage": "After.", "text": "ok", "files": [], "line": 0}], "lost": []})
+        self.assertEqual(c["one"], {"text": "1. one", "answers": [{"key": "m1#2-2", "passage": "1. one", "text": "yes", "files": [], "line": 0}], "lost": []})
         self.assertIsNone(c["gone"])
         self.assertIsNone(c["none"])
+
+    def test_an_area_over_a_table_takes_its_rows_answers(self):
+        # asked 2026-12-13: an area over a table with typed row answers copied only the area's own answer
+        c = self.md["areaRows"]
+        table = "| Option | Risk |\n|---|---|\n| First | a |\n| No gaps | b |\n| All | c |"
+        self.assertEqual(c["area"]["text"], "Pick one:\n\n" + table)
+        self.assertEqual([(a["key"], a["text"], a["line"]) for a in c["area"]["answers"]],
+                         [("m1#1.1", "r1", 4), ("m1#1.2", "r2", 5), ("m1#1.2-3", "r23", 6), ("m1#1", "own", 6), ("m1#0-1", "all", 6)])
+        self.assertEqual(c["area"]["lost"], [])
+        self.assertEqual([(a["key"], a["line"]) for a in c["table"]["answers"]], [("m1#1.3", 4), ("m1#1", 4)])
+        # two replies: each run with its answers, lines counted in the joined text
+        self.assertEqual(c["picks"]["text"], "More.\n\nPick one:\n\n" + table)
+        self.assertEqual([(a["key"], a["line"]) for a in c["picks"]["answers"]], [("m0#1", 0), ("m1#0", 2), ("m1#1.1", 6)])
+        self.assertEqual(c["within"], [True, True, False, True, False, False, False, True])
+        self.assertEqual(c["leftOut"], ["m1#1.1", "m1#1.2", "m1#1.2-3", "m1#1"])
+
+    def test_the_area_copy_of_a_table_places_each_row_answer(self):
+        # the page's list through agent-reply.py area_copy(): every answer present, the quoted table whole, row answers
+        # after its last line in row order, then the table's own, then the area's
+        c = self.md["areaRows"]["area"]
+        rows = [(a["line"], a["passage"], a["text"], ar.span_of(a["key"].rpartition("#")[2])) for a in c["answers"]]
+        out = ar.area_copy(c["text"], rows)
+        for w in ("r1", "r2", "r23", "own", "all"):
+            self.assertIn(w, out)
+        self.assertIn("> | All | c |\n\nMy answer to row", out)
+        self.assertLess(out.index(": r1"), out.index(": r2"))
+        self.assertLess(out.index(": r23"), out.index(": own"))
+        self.assertLess(out.index(": own"), out.index(": all"))
 
 
 EDGE = next((p for p in (os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),

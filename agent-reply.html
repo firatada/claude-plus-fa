@@ -1108,7 +1108,12 @@ function areaClip(key, reply, answers) {
   const text = areaMarkdown([reply], [[0, span(a, b)]]), from = bs[a].from, list = [];
   const has = k => filled(answers[k]), files = k => answers[k].files || [];
   for (let n = a; n <= b; n++) {
-    const k = rid + "#" + n;
+    const k = rid + "#" + n, rows = bs[n].kind === "table" ? (bs[n].rowSrc || []).length : 0;
+    if (rows) {  // a table's rows' own answers and its rows answered as a whole, before the table's own (asked
+      // 2026-12-13: an area over a table with typed row answers copied only the area's answer)
+      const all = rowKey(rid + "#" + n, 1, rows), c = rowClip(all, rowRange(all), reply, answers);
+      for (const x of c ? c.answers : []) list.push({...x, line: x.line + bs[n].from - from});
+    }
     if (has(k) && bs[n].src !== undefined) list.push({key: k, passage: bs[n].src, text: answers[k].text || "", files: files(k), line: bs[n].last - from});
     for (const q of g ? Object.keys(answers) : []) {  // a smaller area inside, ending here: after its last block's own
       const h = areaRange(q);
@@ -1117,7 +1122,37 @@ function areaClip(key, reply, answers) {
     }
   }
   if (g && has(key)) list.push({key, passage: text, text: answers[key].text || "", files: files(key), line: bs[b].to - from});
-  return {text, answers: list};
+  return {text, answers: list, lost: leftOut([key], list, answers)};
+}
+// Whether answer k's part lies inside key's (pure, node-tested): a block, area, row or rows of the same reply within
+// key's blocks; inside rows of a table, rows of that table within them
+function within(k, key) {
+  const p = partOf(k), q = partOf(key);
+  if (!p || !q || p.rid !== q.rid) return false;
+  if (q.n !== undefined) return p.n === q.n && p.a >= q.a && p.b <= q.b;
+  return p.n !== undefined ? p.n >= q.a && p.n <= q.b : p.a >= q.a && p.b <= q.b;
+}
+// the answers with text inside keys' parts that list leaves out (pure, node-tested): a copy missing one is never
+// "Copied" (asked 2026-12-13: silent loss of what was typed)
+function leftOut(keys, list, answers) {
+  const got = new Set(list.map(x => x.key));
+  return Object.keys(answers).filter(k => filled(answers[k]) && !got.has(k) && keys.some(K => within(k, K)));
+}
+// The copy of an area over blocks of two replies (no box of its own): each reply's run as areaClip() gives it, every
+// answer inside with it, parted by a blank line as areaMarkdown() parts them; lines counted in the joined text.
+// reps: the replies shown [{id, text}], picks: areaPicks()'s. Pure, node-tested.
+function picksClip(reps, picks, answers) {
+  const texts = [], list = [], lost = [];
+  let at = 0;
+  for (const [r, ns] of picks) {
+    const rep = reps[r], c = rep && ns.length ? areaClip(areaKey(rep.id, Math.min(...ns), Math.max(...ns)), rep.text, answers) : null;
+    if (!c || !c.text.trim()) continue;
+    for (const x of c.answers) list.push({...x, line: x.line + at});
+    lost.push(...c.lost);
+    texts.push(c.text);
+    at += c.text.split("\n").length + 1;
+  }
+  return {text: texts.join("\n\n"), answers: list, lost};
 }
 // The same for a table row ("<id>#<table>.<row>") or rows answered as a whole ("<id>#<table>.<a>-<b>"): the copy is
 // the table's header and separator lines and those rows, so it stays a table; each row's own answer, then the rows'
@@ -1137,7 +1172,7 @@ function rowClip(key, w, reply, answers) {
     }
   }
   if (w.many && has(key)) list.push({key, passage: rows.join("\n"), text: answers[key].text || "", files: files(key), line: 1 + rows.length});
-  return {text: head.concat(rows).join("\n"), answers: list};
+  return {text: head.concat(rows).join("\n"), answers: list, lost: leftOut([key], list, answers)};
 }
 
 // Space in an answer box: hold it to speak, as Claude Code's own hold-to-talk feels. Its rule, read from Claude Code
@@ -3734,8 +3769,9 @@ function areaEnd() {
   const row = areaSync(bs, rw), frame = row && row.closest(".agroup"), key = row ? row.dataset.for : null;
   // rows framed as a whole: their frame is on the rows' cells, so "Copied" sits on its top border as on an area's
   const rf = !frame && row && row.classList.contains("area") && row.closest("table") ? [...row.closest("table").querySelectorAll(`tr[data-rf="${CSS.escape(key)}"]`)] : null;
-  const c = key && clipOf(key);  // one reply: what its box answers comes along (an area taken in has one already)
-  const text = c ? c.text : areaMarkdown(shownReplies().map(r => r.text), areaPicks(bs));
+  // one reply: what its box answers comes along (an area taken in has one already); two: each one's answers inside
+  const c = key ? clipOf(key) : picksClip(shownReplies(), areaPicks(bs), answers);
+  const text = c ? c.text : "";
   // the area being worked on, extended, shrunk or moved: the drag shares a block with it (across two replies, with no
   // box of its own, a touched block of it)
   const same = !!was && !!S && was.sid === S.sid &&
@@ -3743,7 +3779,7 @@ function areaEnd() {
   // exactly its blocks again (not grown, shrunk or moved): "copy this again", written over anything, as a new area
   const again = same && !!key && sameBlocks(was.key, bs, rw);
   work = key && S ? {sid: S.sid, key} : same ? was : null;
-  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els, !same || again);
+  areaCopy(text, c ? c.answers : [], frame ? [frame] : rf && rf.length ? rf : els, key, els, !same || again, c ? c.lost : []);
 }
 function sameBlocks(key, bs, rw) {  // the blocks (or rows) a drag touched are those of key, all of them and no other
   const g = partOf(key);
@@ -3766,18 +3802,19 @@ function areaOver(key) {  // key's area is over (dismissed, or opened anew; null
 // the touched blocks as Claude wrote them, on the clipboard; the keyboard stays where it is. fresh: a new area, written
 // over anything; else only over the panel's own last copy or an empty clipboard. The blocks stay tinted from the
 // release on (areaTint(), no gap after the drag's tint), the tint dropped if the copy fails
-function areaCopy(text, list, els, key, blocks, fresh) {
+function areaCopy(text, list, els, key, blocks, fresh, lost) {
   clearTimeout(clipJob);
   clip = null;
   typedDead = null;
   if (!text) return;
   areaTint(blocks);
   boxNote(null);
-  const src = JSON.stringify({text, answers: list});  // what was copied, and what "Copied" was last said for
+  const src = srcOf({text, answers: list});  // what was copied, and what "Copied" was last said for
   const c = key && S ? {sid: S.sid, key, text: null, src, told: src} : null;
-  const r = Promise.resolve(api().copy_area(text, list, null, false, null, fresh)).catch(() => false).then(out => {
+  const miss = !!(lost && lost.length);  // never written: a copy leaving out an answer is no copy
+  const r = (miss ? Promise.resolve(false) : Promise.resolve(api().copy_area(text, list, null, false, null, fresh))).catch(() => false).then(out => {
     if (out) areaCopied(els);
-    else { areaTint(null); say(out === null ? NOT_OVER : COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
+    else { areaTint(null); say(miss ? NOT_WHOLE : out === null ? NOT_OVER : COPY_FAILED, true); if (c) boxNote(key, true); else areaCopied(els, true); }
     if (c && typeof out === "string") c.text = out;
     // the person's own copy is there: typing in this box must not replace it either
     if (c && out === null && clip === c) { clip = null; typedDead = c.sid + "|" + c.key; }
@@ -3797,8 +3834,11 @@ const CLIP_MS = 300;
 const COPY_FAILED = "Not copied. Try again.";
 const NOT_FOLLOWED = "Not copied: your answer is not on the clipboard (something else was copied). Use Copy.";
 const NOT_OVER = "Not copied: the clipboard still holds what you copied.";  // a release over the person's own copy
+// an answer inside could not be put in the copy (leftOut()): nothing is written, so no paste brings part of the answers
+const NOT_WHOLE = "Not copied: an answer inside could not be included. Use Copy.";
 const NOT_FOLLOWED_TYPED = "Not copied: something else was copied after you started typing. Use Copy, or type in another box.";
 let clip = null, clipJob = null, uncopied = null, ctimer = null, typedDead = null;  // uncopied: the key of the box saying "Not copied"
+const srcOf = p => JSON.stringify({text: p.text, answers: p.answers});  // what a copy holds, to tell a change
 function clipOf(key) {  // areaClip() of key in the reply shown that holds it
   const rid = String(key).slice(0, String(key).lastIndexOf("#"));
   const rr = shownReplies().find(r => r.id === rid);
@@ -3831,9 +3871,10 @@ function copyAgain(key) {
   clipJob = null;
   typedDead = null;
   workOn(key);
-  const src = JSON.stringify(p), c = {sid: S.sid, key, text: null, src, told: src};
+  const src = srcOf(p), c = {sid: S.sid, key, text: null, src, told: src};
   const before = clip ? clip.ready : Promise.resolve();  // a copy on its way goes first
   clip = c;
+  if (p.lost.length) { boxNote(key, true); say(NOT_WHOLE, true); c.ready = before; return; }
   c.ready = before.then(() => api().copy_area(p.text, p.answers, null, false, null, true)).catch(() => false).then(out => {
     if (clip !== c) return;
     if (typeof out === "string") { c.text = out; say(""); boxNote(key); return; }
@@ -3845,9 +3886,10 @@ function copyAgain(key) {
 // leaving: the window is being left, so the copy is quick and its outcome is said on the box.
 function clipPush(c, p, leaving) {
   c.ready = c.ready.then(() => {
-    const src = JSON.stringify(p);
+    const src = srcOf(p);
     if (clip !== c || (c.text === null && !c.typed) || src === (leaving ? c.told : c.src)) return;
     if (c.typed && !p.answers.length) return;  // a click-opened box with no answer: nothing is written
+    if (p.lost.length) { boxNote(c.key, true); say(NOT_WHOLE, true); return; }  // never a copy short of an answer
     const first = c.text === null;  // a typed box's first write: only while nothing was copied since its first key
     return Promise.resolve(api().copy_area(p.text, p.answers, c.text, leaving, first ? c.since : null)).catch(() => false).then(out => {
       if (clip !== c) return;
