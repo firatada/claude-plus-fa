@@ -1475,8 +1475,7 @@ function draw() {
   replyCopySync();
   codeCopySync();
   areaClear();
-  $("empty").hidden = !!reps.length;
-  $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
+  emptySync(reps);
   // a block or row pinned from its own box: that box open wherever the block shows, with or without an answer
   const own = (S.pins || []).filter(p => p.area && ownPart(p.id)).map(p => p.id);
   for (const key of new Set([...opened, ...Object.keys(answers), ...own])) {
@@ -4306,10 +4305,17 @@ function forgetLatest(sid) { for (const k of [...scrolls.keys()]) if (k.startsWi
 // or sends yet. A pin's chip or a History row shows older replies, which work as ever.
 const LIVE_SAY = "Still working, answers open when it finishes";
 function liveOn() { return !!S && !!S.live && !view && !xview; }
+// The turn runs while Latest still shows the last replies there are, finished ones (a newer prompt has no reply text
+// yet; asked 2026-12-13): the same Still working mark, but they answer, pin and send as at rest.
+function workingOn() { return !!S && !!S.working && !view && !xview; }
+function emptySync(reps) {
+  $("empty").hidden = !!reps.length;
+  $("empty").textContent = reps.length ? "" : xview ? "Claude gave no reply to this prompt." : (S.note || "");
+}
 function liveSync() {
   const was = document.body.classList.contains("live"), on = liveOn();
   document.body.classList.toggle("live", on);
-  $("working").hidden = !on;
+  $("working").hidden = !on && !workingOn();
   for (const b of document.querySelectorAll("#replies .rpin, #replies .rsend, #replies .apin, #send")) {
     if (on) b.setAttribute("aria-disabled", "true"); else if (!sendRunning()) b.removeAttribute("aria-disabled");
   }
@@ -4384,6 +4390,7 @@ function apply() {
       .map(r => r.area ? pinRid(r.id) : r.id).concat(...((S.history || {}).rows || []).map(x => x.replies))));
     draw();
   } else {
+    emptySync(shownReplies());
     mark();
     count();
   }
@@ -4438,6 +4445,7 @@ function restoreNow() {
 }
 window.reply = {
   // state: {sid, name, replies: [{id, when, text}], answers: {key: {text, passage}}, selections: [{n, text}], note,
+  // live: the replies are the turn's text so far, working: the turn runs while they are the last finished ones,
   // prompt: {when, text} the replies answer (or null), pins: [{id, label, when, text}] in the order pinned, quick: the quick answers in order, [{label, text, tip}]}
   show(state) {
     // a new reply of the session shown sends a pin's or a History row's view back to Latest at once, a box being

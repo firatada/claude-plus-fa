@@ -9891,8 +9891,9 @@ class Panel:
             if self.drafts and t.prompt and t.prompt.get("at"):
                 try:  # a pinned reply's answers stay while it is pinned, an exchange's while the history lists it;
                     # Latest's go with a newer prompt
-                    shown = self.reply_mod.shown_ids(t.replies(), self.pinned.get(s["id"]) if self.pinned else [])
-                    shown |= self.listed_ids(s, t)
+                    v = self.latest_of(s, t)
+                    shown = self.reply_mod.shown_ids(v["reps"], self.pinned.get(s["id"]) if self.pinned else [])
+                    shown |= v["listed"]
                     shown |= self.left_ids(s)  # a rewind's branch: hidden with it, never deleted
                     self.drafts.expire(s["id"], t.prompt["at"], shown)
                     self.settle_drafts(s, t)  # what a later prompt carried counts as sent
@@ -10082,22 +10083,24 @@ class Panel:
             return None
         tabs, meta = [], None
         by = {x["s"]["id"]: x for x in self.tabs}
+        hm = lambda at: time.strftime("%H:%M", time.localtime(at)) if at else None
         for x in [by[i] for i in self.arranged(list(by)) if i in by]:
             s = x["s"]
-            reps = x["t"].replies(self.live_of(s))
             name = s.get("name") or s.get("title") or "Claude Code"
             dot = "ask" if s.get("waiting") else "open"
-            when = time.strftime("%H:%M", time.localtime(reps[-1]["at"])) if reps and reps[-1]["at"] else ""
             on = s["id"] == self.reply_sid
             tabs.append({"sid": s["id"], "name": name, "dot": dot, "on": on,
                          "full": "%s\n%s" % (name, where_of(s))})
             if on:
-                p = x["t"].prompt
-                pt = time.strftime("%H:%M", time.localtime(p["at"])) if p and p.get("at") else None
-                if s["status"] == "busy" and not s.get("waiting"):
+                # the prompt worked on: a newer one still without a reply's text (pending) or the one Latest answers;
+                # a prompt cancelled with no reply is not named at all (latest_of())
+                v = self.latest_of(s, x["t"])
+                reps, pt = v["reps"], hm(v["pending"] or v["at"])
+                when = hm(reps[-1]["at"]) if reps else None
+                if self.live_of(s) and (v["pending"] or not v["back"]):
                     line = "working on your prompt of %s" % pt if pt else "working"
-                elif reps:
-                    line = "last reply %s" % when + (", after your prompt of %s" % pt if pt else "")
+                elif reps and not v["pending"]:
+                    line = "last reply %s" % (when or "") + (", after your prompt of %s" % pt if pt else "")
                 else:
                     line = "no reply since your prompt of %s" % pt if pt else "no reply yet"
                 meta = {"where": where_of(s), "line": line}
@@ -10120,8 +10123,8 @@ class Panel:
         if not x or not self.reply_ready:
             return
         s, t = x["s"], x["t"]
-        live = self.live_of(s)
-        now = t.replies(live)
+        v = self.latest_of(s, t)
+        live, now = v["live"], v["reps"]
         reps = [{"id": r["id"], "text": r["text"],
                  "when": time.strftime("%H:%M", time.localtime(r["at"])) if r["at"] else ""} for r in now]
         with self.qlock:
@@ -10135,10 +10138,13 @@ class Panel:
             note = "Claude is working on your prompt%s. Its text shows here as it is written." % (" of " + pt if pt else "")
         else:
             note = "No reply since your prompt%s yet." % (" of " + pt if pt else "")
+        # working: the turn runs while Latest still shows the last replies there are (a newer prompt has no reply text
+        # yet): the page shows its Still working mark over them, which it answers as at rest (asked 2026-12-13)
         state = {"sid": s["id"], "name": name, "replies": reps, "live": live, "selections": sels, "note": note,
+                 "working": self.live_of(s) and bool(v["pending"]) and not live,
                  "answers": self.drafts.get(s["id"]) if self.drafts else {}, "pins": self.pins_of(s["id"]),
-                 "quick": quick_answers(), "history": self.history_rows(x), "older": self.older_of(s["id"]),
-                 "prompt": self.latest_prompt(x) if reps else None}
+                 "quick": quick_answers(), "history": {"rows": v["rows"], "more": v["more"]},
+                 "older": self.older_of(s["id"]), "prompt": v["prompt"] if reps else None}
         for r in now:
             self.seen(s["id"], r["id"], r["text"], r["at"])
         for p in (self.pinned.get(s["id"]) if self.pinned else []):  # an area's pin holds its whole reply
@@ -10162,32 +10168,42 @@ class Panel:
             pass
         self.place_reply()
 
-    def history_rows(self, x):
-        """The history list of the session shown (x: its tab): {"rows": [{id, when, text, latest, replies}], "more"},
-        newest first, hist_n rows (PAGE until Show Older); the first is the exchange shown as Latest (its replies the
-        transcript's since the last prompt), each row's replies their message ids (the page's dot for answers not
-        sent). Its History reads on only when the transcript was read this pass (not while the session works), so it
-        and Latest stay one; back a page at a time, never the whole file at once."""
-        mod, s, t = self.reply_mod, x["s"], x["t"]
+    def latest_of(self, s, t):
+        """What the reply window shows for session s (t: its Transcript), one rule for the head, Latest, the history
+        list and the drafts (asked 2026-12-13: a prompt with no reply text never blanks the view; agent-reply.py
+        latest_view()): {"reps": Latest's replies, "live": they are the turn's text so far, "at": the time of the
+        prompt they answer, "pending": the time of a newer prompt still without a reply's text, else None, "back":
+        Latest is an older exchange than the newest prompt, "rows"/"more": the history list (hist_n rows, newest
+        first, Latest first; its History reads on only when the transcript was read, so it and Latest stay one),
+        "listed": the reply ids of the rows below Latest (their answers stay as a pinned reply's do), "prompt":
+        {when, text} of Latest's prompt for the box at the page's end}. A prompt cancelled with no reply is no row and
+        is named nowhere; with no reply at all yet, Latest is the newest prompt, as before."""
+        mod, live = self.reply_mod, self.live_of(s)
+        now = t.replies(live)
+        v = {"reps": now, "live": live, "at": (t.prompt or {}).get("at"), "pending": None, "back": False,
+             "rows": [], "more": False, "listed": set(), "prompt": None}
         h = self.history_of(s, t)
         if h is None:
-            return {"rows": [], "more": False}
+            return v
         n = self.hist_n.get(s["id"], mod.PAGE)
         with self.hlock:
-            rows = []
-            for i, e in enumerate(h.x[:n]):
-                reps = t.replies() if i == 0 else h.replies(i)
-                rows.append({"id": e["id"], "when": mod.when_of(e["at"]), "text": e["text"], "latest": i == 0,
-                             "replies": [r["id"] for r in reps]})
-            return {"rows": rows, "more": len(h.x) > n or not h.done}
-
-    def latest_prompt(self, x):
-        """{when, text} of the prompt the replies under Latest answer (the history's newest exchange, read with
-        history_rows()), for the box at the page's end; None when none is read."""
-        with self.hlock:
-            h = self.hists.get(x["s"]["path"])
-            e = h.x[0] if h and h.x else None
-            return {"when": self.reply_mod.when_of(e["at"]), "text": e.get("full") or e["text"]} if e else None
+            if not h.x:
+                return v
+            i, pend, kept = mod.latest_view(h.x, now, s["status"] == "busy", h.replies)
+            reps = lambda j: now if j == 0 else h.replies(j)
+            if i:
+                v.update(reps=reps(i), live=False, at=h.x[i]["at"], back=True,
+                         pending=h.x[pend]["at"] if pend is not None else None)
+            e = h.x[i]
+            v["prompt"] = {"when": mod.when_of(e["at"]), "text": e.get("full") or e["text"]}
+            for j in kept[:n]:
+                ids = [r["id"] for r in (t.replies() if j == 0 else h.replies(j))]  # live text has no answers yet
+                v["rows"].append({"id": h.x[j]["id"], "when": mod.when_of(h.x[j]["at"]), "text": h.x[j]["text"],
+                                  "latest": j == i, "replies": ids})
+                if j != i:
+                    v["listed"] |= {r["id"] for r in reps(j)}
+            v["more"] = len(kept) > n or not h.done
+        return v
 
     def history_of(self, s, t):
         """The session's History, read on to t.pos (where the transcript was read up to: refresh() does nothing while
@@ -10207,16 +10223,6 @@ class Panel:
             except OSError:
                 pass
             return h
-
-    def listed_ids(self, s, t):
-        """The reply ids of the exchanges the history list holds below Latest (hist_n rows): their answers stay as a
-        pinned reply's do, since the window can show them."""
-        h = self.history_of(s, t)
-        if h is None:
-            return set()
-        with self.hlock:
-            return {r["id"] for i in range(1, min(len(h.x), self.hist_n.get(s["id"], self.reply_mod.PAGE)))
-                    for r in h.replies(i)}
 
     def settle_drafts(self, s, t):
         """The session's answers its own later prompts are proven to hold are marked sent (agent-reply.py settle())."""
@@ -10327,7 +10333,7 @@ class Panel:
             self.pinned.move(sid, old, rid, area)
         else:
             base = self.reply_mod.reply_of(rid) if self.reply_mod.area_of(rid) else rid
-            r = next((r for r in (x["t"].replies() if x else []) if r["id"] == base), None)
+            r = next((r for r in (self.latest_of(x["s"], x["t"])["reps"] if x else []) if r["id"] == base), None)
             at, text = (r["at"], r["text"]) if r else (self.seen_at(sid, base), text)
             res = (self.pinned.swap if mode == "swap" else self.pinned.add)(sid, rid, at, text, None,
                                                                              area if base != rid else None)
@@ -10336,7 +10342,7 @@ class Panel:
                 return {"full": next((p for p in pins if p["id"] == first), None), "pins": pins}
         if self.drafts and x:  # an unpinned reply's answers go with it (unpin, swap), unless it is still under Latest
             after = self.pinned.get(sid)
-            shown = self.reply_mod.shown_ids(x["t"].replies(), after)
+            shown = self.reply_mod.shown_ids(self.latest_of(x["s"], x["t"])["reps"], after)
             for gone in before - {p["id"] for p in after}:
                 try:
                     self.drafts.expire(sid, None, shown, gone)

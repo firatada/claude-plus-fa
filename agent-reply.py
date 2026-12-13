@@ -93,6 +93,48 @@ def reply_part(o):
     return m.get("id") or o.get("uuid"), [t for t in texts if t.strip()], m.get("stop_reason"), stamp(o.get("timestamp"))
 
 
+# Claude Code's line after a turn the user stopped with Esc ("[Request interrupted by user]", "... for tool use]"):
+# a main-thread user line, measured over this PC's transcripts (2026-12-13).
+INTERRUPT = "[Request interrupted by user"
+
+
+def interrupt_line(o):
+    """Whether a transcript line is Claude Code's INTERRUPT line: the user stopped the turn."""
+    if o.get("type") != "user" or o.get("isSidechain"):
+        return False
+    c = (o.get("message") or {}).get("content")
+    t = c if isinstance(c, str) else "".join(b.get("text") or "" for b in c or []
+                                             if isinstance(b, dict) and b.get("type") == "text")
+    return t.lstrip().startswith(INTERRUPT)
+
+
+def ignored(e, replies, busy):
+    """Whether an exchange (History's {..., "asst", "cut"}) is left out of the reply window altogether (asked
+    2026-12-13): a prompt cancelled with no reply. Measured read-only over 8,992 prompts of this PC's transcripts
+    (2026-12-13), Claude Code leaves two kinds: Esc during the turn writes its INTERRUPT line after the prompt ("cut");
+    Esc right after sending takes the prompt back into the input box and writes nothing more after it, no assistant
+    line of any kind, not even its own error message ("asst" False), and the prompt sent next goes back to the same
+    parent, so History already drops it as a rewind's branch (171 of 179 such prompts). busy: this is the newest
+    exchange and the session's turn runs or waits, so its first line may still come."""
+    return not replies and (bool(e.get("cut")) or not e.get("asst") and not busy)
+
+
+def latest_view(x, now, busy, replies):
+    """Which exchanges the reply window shows (asked 2026-12-13: a prompt with no reply text never blanks the view).
+    x: History.x, newest first; now: the newest's replies as Latest takes them (Transcript.replies(live)); busy: the
+    session's turn runs or waits; replies(i): the replies of x[i] (History.replies). Returns (latest, pending, kept):
+    latest the index Latest shows, the newest exchange with replies that is not ignored(); pending the index of a newer
+    prompt still without a reply's text (the head says it is worked on), else None; kept the indexes the history list
+    holds, newest first, from latest on, ignored() ones left out. No reply at all yet: (0, None, every index), as
+    before."""
+    reps = lambda i: now if i == 0 else replies(i)
+    kept = [i for i in range(len(x)) if not ignored(x[i], reps(i), busy and i == 0)]
+    shown = next((i for i in kept if reps(i)), None)
+    if shown is None:
+        return 0, None, list(range(len(x)))
+    return shown, kept[0] if kept[0] < shown else None, [i for i in kept if i >= shown]
+
+
 def counts(m, live):
     """Whether a message (as Transcript keeps it) is a reply shown. The one place that picks them: a message that ended
     its turn; while the turn runs (live) every main-thread message with text, also one that ended in tool_use. A
@@ -211,7 +253,8 @@ def replies_of(msgs):
 
 
 class History:
-    """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs", "off"}], id the prompt line's uuid
+    """One session's exchanges, newest first: x = [{"id", "at", "text", "msgs", "off", "asst", "cut"}], asst: an
+    assistant line of any kind followed the prompt, cut: Claude Code's INTERRUPT line did (ignored()); id the prompt line's uuid
     (its offset when it has none), text the prompt cut at PROMPT_CUT, full the whole prompt as full(o) gives it (the
     box over an older exchange's replies; left out without full), msgs its messages as Transcript keeps them, off the
     prompt line's offset. Read back from `end` (the offset Transcript read up to, so the newest exchange here is the
@@ -231,6 +274,7 @@ class History:
 
     def reset(self):
         self.x, self.pending, self.seen = [], {}, set()
+        self.flags = {"asst": False, "cut": False}  # read back: what the lines after the next prompt read showed
         self.top = self.low = None  # read from low up to top
         self.carry = b""  # the start of the line the last block read back began inside
         self.done = False  # read back to the file's start
@@ -270,8 +314,12 @@ class History:
                 # a rewind writes a typed prompt (a user line); a prompt queued while Claude works is never one
                 out.append(("prompt", e, uid, parent if o.get("type") == "user" else None))
                 continue
+            if interrupt_line(o):
+                out.append(("cut", None, uid, parent))
+                continue
             p = reply_part(o)
-            out.append(("part", p, uid, parent) if p else ("line", None, uid, parent))
+            kind = "part" if p else "asst" if o.get("type") == "assistant" else "line"  # asst: <synthetic>, API error
+            out.append((kind, p, uid, parent))
         return out
 
     def older(self, want, end=None, look=LOOK):
@@ -325,11 +373,16 @@ class History:
             self.passed = []
         if kind == "prompt":
             v["msgs"], self.pending = self.pending, {}
+            v["asst"], v["cut"] = bool(v["msgs"]) or self.flags["asst"], self.flags["cut"]
+            self.flags = {"asst": False, "cut": False}
             self.x.append(v)
             if not replay:
                 self.skip = parent
             return
         if kind == "line":
+            return
+        if kind in ("cut", "asst"):
+            self.flags[kind] = True
             return
         mid, texts, stop, at = v
         m = self.pending.get(mid)
@@ -364,11 +417,15 @@ class History:
                     return True
                 while self.x and back is not None and self.x[0]["off"] > back:  # a rewind: the exchanges it left go
                     self.gone.update(replies_ids(self.x.pop(0)["msgs"]))
-                v["msgs"] = {}
+                v["msgs"], v["asst"], v["cut"] = {}, False, False
                 self.x.insert(0, v)
                 continue
             if kind == "line":
                 continue
+            if kind in ("cut", "asst") or kind == "part":
+                (self.x[0] if self.x else self.flags)["cut" if kind == "cut" else "asst"] = True
+                if kind != "part":
+                    continue
             mid, texts, stop, at = v
             m = (self.x[0]["msgs"] if self.x else self.pending).setdefault(mid, _new_msg())
             m["texts"] += texts

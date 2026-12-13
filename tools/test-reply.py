@@ -594,7 +594,7 @@ def history_panel():
     with open(os.path.join(ROOT, "agent-panel.pyw"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     panel = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Panel")
-    names = ("history_rows", "history_of", "listed_ids", "older_of", "reply_exchange", "seen", "latest_prompt")
+    names = ("latest_of", "history_of", "older_of", "reply_exchange", "seen", "live_of")
     keep = [n for n in panel.body if isinstance(n, ast.FunctionDef) and n.name in names]
     ns = {"SEEN_MAX": 400, "typed_prompt": typed, "err": lambda t: {"err": True, "t": t},
           "prompt_text": pyw("prompt_text", "prompt_words", "PASTED", "PROMPT_FULL", "PASTE_OPEN", "PASTE_SHUT")["prompt_text"]}
@@ -604,6 +604,12 @@ def history_panel():
     p.reply_mod, p.reply_seen, p.hists, p.hist_n, p.reply_x = ar, {}, {}, {}, None
     p.hlock, p.events = threading.Lock(), queue.Queue()
     return p
+
+
+def view(p, x, status="idle"):
+    """What the panel's latest_of() hands for tab x, its session idle (or as status says)."""
+    x["s"].setdefault("status", status)
+    return p.latest_of(x["s"], x["t"])
 
 
 class Rewind(Base):
@@ -765,6 +771,130 @@ class Rewind(Base):
         self.assertEqual(self.rows(h), ["queued words", "prompt 2", "prompt 1"])
 
 
+def interrupt(sec=0, tool=False):
+    """Claude Code's line after a turn the user stopped with Esc."""
+    n[0] += 1
+    t = "[Request interrupted by user%s]" % (" for tool use" if tool else "")
+    return {"type": "user", "uuid": "i%d" % n[0], "timestamp": ts(sec), "message": {"role": "user", "content": [text(t)]}}
+
+
+class Cancelled(Base):
+    """A prompt with no reply text never blanks the reply window (asked 2026-12-13). Measured read-only over 8,992
+    prompts of this PC's transcripts: Esc during the turn leaves Claude Code's INTERRUPT line; Esc right after sending
+    takes the prompt back into the input box and leaves nothing after it, and the next prompt goes back to the same
+    parent (a rewind's branch); a prompt typed and still waiting for its first text is worked on. Latest keeps the last
+    reply there is; a cancelled prompt is ignored altogether; a session with no reply at all is as before."""
+
+    chain, exchange = Rewind.chain, Rewind.exchange
+
+    def setUp(self):
+        super().setUp()
+        self.last = None
+
+    def tab(self, status="idle"):
+        t = ar.Transcript(self.path, typed)
+        t.read()
+        return {"s": {"id": "s1", "path": self.path, "status": status}, "t": t, "read": True}
+
+    def look(self, p, x):
+        x["t"].read()
+        v = p.latest_of(x["s"], x["t"])
+        return ([r["id"] for r in v["reps"]], v["pending"], [r["text"] for r in v["rows"]], v["prompt"]["text"] if v["prompt"] else None)
+
+    def test_history_marks_a_stopped_turn_and_an_assistant_line_read_back_and_on(self):
+        self.exchange(1, 1)
+        self.chain(user("stopped at once", 10), interrupt(11))
+        self.chain(user("stopped mid work", 20), part("t3", TOOL, "tool_use", 21), interrupt(22, tool=True))
+        self.chain(user("api error", 30), part("e4", text("API Error: 500"), "end_turn", 31, model="<synthetic>"))
+        h = ar.History(self.path, typed)
+        h.older(20)
+        flags = lambda: [(e["text"], e["asst"], e["cut"]) for e in h.x]
+        want = [("api error", True, False), ("stopped mid work", True, True), ("stopped at once", False, True),
+                ("prompt 1", True, False)]
+        self.assertEqual(flags(), want)
+        self.chain(user("taken back", 40))  # read on: nothing after it yet
+        h.refresh(os.path.getsize(self.path))
+        self.assertEqual(flags()[0], ("taken back", False, False))
+        self.chain(interrupt(41))
+        h.refresh(os.path.getsize(self.path))
+        self.assertEqual(flags()[0], ("taken back", False, True))
+
+    def test_the_rule(self):
+        e = lambda asst, cut: {"asst": asst, "cut": cut}
+        self.assertTrue(ar.ignored(e(False, True), [], False))  # stopped at once
+        self.assertTrue(ar.ignored(e(True, True), [], False))  # stopped mid work, no reply
+        self.assertFalse(ar.ignored(e(True, True), [{"id": "m"}], False))  # stopped after a reply: kept
+        self.assertTrue(ar.ignored(e(False, False), [], False))  # taken back into the input box
+        self.assertFalse(ar.ignored(e(False, False), [], True))  # just sent: its first line may still come
+        self.assertFalse(ar.ignored(e(True, False), [], False))  # an API error or work with no text: not cancelled
+        x = [{"asst": False, "cut": False}, {"asst": True, "cut": False}, {"asst": True, "cut": True}, {"asst": True, "cut": False}]
+        reps = {1: [], 2: [], 3: [{"id": "m3"}]}
+        self.assertEqual(ar.latest_view(x, [], True, reps.get), (3, 0, [3]))  # working on 0; 1 waits too; 2 ignored
+        self.assertEqual(ar.latest_view(x, [], False, reps.get), (3, 1, [3]))  # 0 taken back, 1 had no reply
+        self.assertEqual(ar.latest_view(x, [{"id": "m0"}], False, reps.get), (0, None, [0, 1, 3]))
+        self.assertEqual(ar.latest_view(x, [], False, {}.get), (0, None, [0, 1, 2, 3]))  # no reply at all: as before
+
+    def test_a_prompt_working_without_text_keeps_the_last_reply_until_its_first_text(self):
+        self.exchange(1, 1)
+        p, x = history_panel(), self.tab("busy")
+        self.chain(user("prompt 2", 10), part("t2", TOOL, "tool_use", 11))
+        self.assertEqual(self.look(p, x), (["m1"], ar.stamp(ts(10)), ["prompt 1"], "prompt 1"))
+        self.chain(part("n2", text("first words"), "tool_use", 12))  # live text: the switch
+        self.assertEqual(self.look(p, x), (["n2"], None, ["prompt 2", "prompt 1"], "prompt 2"))
+
+    def test_a_prompt_stopped_at_once_is_ignored_with_or_without_the_line(self):
+        self.exchange(1, 1)
+        p, x = history_panel(), self.tab()
+        self.chain(user("stopped", 10), interrupt(11))
+        self.assertEqual(self.look(p, x), (["m1"], None, ["prompt 1"], "prompt 1"))
+        x["s"]["status"] = "busy"  # the line already says it was stopped
+        self.assertEqual(self.look(p, x)[:3], (["m1"], None, ["prompt 1"]))
+        self.chain(user("stopped mid work", 20), part("t3", TOOL, "tool_use", 21), interrupt(22, tool=True))
+        x["s"]["status"] = "idle"
+        self.assertEqual(self.look(p, x), (["m1"], None, ["prompt 1"], "prompt 1"))
+
+    def test_a_prompt_taken_back_into_the_input_box_and_sent_again(self):
+        self.exchange(1, 1)
+        p, x = history_panel(), self.tab()
+        back_to = self.last
+        self.chain(user("first try", 10))  # Esc at once: back in the input box, the session idle, nothing after it
+        self.assertEqual(self.look(p, x), (["m1"], None, ["prompt 1"], "prompt 1"))
+        x["s"]["status"] = "busy"  # sent again, edited: a sibling of the first try
+        self.chain(user("second try", 20), parent=back_to)
+        self.assertEqual(self.look(p, x), (["m1"], ar.stamp(ts(20)), ["prompt 1"], "prompt 1"))
+        self.chain(part("m2", text("done"), "end_turn", 21))
+        x["s"]["status"] = "idle"
+        self.assertEqual(self.look(p, x), (["m2"], None, ["second try", "prompt 1"], "second try"))
+
+    def test_an_api_error_is_no_reply_but_not_cancelled(self):
+        self.exchange(1, 1)
+        p, x = history_panel(), self.tab()
+        self.chain(user("api error", 10), part("e2", text("API Error: 500"), "end_turn", 11, model="<synthetic>"))
+        self.assertEqual(self.look(p, x), (["m1"], ar.stamp(ts(10)), ["prompt 1"], "prompt 1"))
+        self.exchange(3, 20)  # it stays in the list once a reply follows it
+        self.assertEqual(self.look(p, x)[2], ["prompt 3", "api error", "prompt 1"])
+
+    def test_no_reply_at_all_yet_is_as_before(self):
+        p = history_panel()
+        self.chain(user("first", 1))
+        x = self.tab("busy")
+        v = p.latest_of(x["s"], x["t"])
+        self.assertEqual((v["reps"], v["pending"], v["back"], [r["text"] for r in v["rows"]]), ([], None, False, ["first"]))
+
+    def test_answers_on_the_shown_last_reply_outlive_the_switch(self):
+        self.exchange(1, 1)
+        p, x = history_panel(), self.tab("busy")
+        d = ar.Drafts(os.path.join(self.dir, "drafts.json"))
+        d.put("s1", "m1#0", "reply 1", "typed while it works")
+        self.chain(user("prompt 2", 10))
+        for more in ([], [part("n2", text("first words"), "tool_use", 11)], [part("m2", text("done"), "end_turn", 12)]):
+            self.chain(*more) if more else None
+            x["t"].read()
+            v = p.latest_of(x["s"], x["t"])
+            d.expire("s1", x["t"].prompt["at"], ar.shown_ids(v["reps"], []) | v["listed"])
+            self.assertEqual(set(d.get("s1")), {"m1#0"}, more)
+
+
 class HistoryPanel(Base):
     """The rows the reply window is handed, Show Older's rows, and an exchange shown in place of Latest."""
 
@@ -776,13 +906,13 @@ class HistoryPanel(Base):
         p = history_panel()
         x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
         p.tabs = [x]
-        h = p.history_rows(x)
+        h = view(p, x)
         self.assertEqual(len(h["rows"]), 10)
         self.assertTrue(h["more"])
         self.assertEqual(h["rows"][0]["latest"], True)
         self.assertEqual([(r["text"], r["replies"]) for r in h["rows"][:2]], [("prompt 13", ["m13"]), ("prompt 12", ["m12"])])
         p.hist_n["s1"] = 20  # Show Older
-        h = p.history_rows(x)
+        h = view(p, x)
         self.assertEqual((len(h["rows"]), h["more"]), (14, False))
         self.assertEqual(h["rows"][-1]["text"], "prompt 0")
         # an older exchange shown in place of Latest: its replies, noted as handed for Send to Session
@@ -804,7 +934,7 @@ class HistoryPanel(Base):
         t.read()
         p = history_panel()
         s = {"id": "s1", "path": self.path}
-        listed = p.listed_ids(s, t)
+        listed = view(p, {"s": s, "t": t})["listed"]
         self.assertEqual(listed, {"m%d" % k for k in range(4, 13)})  # rows 2 to 10; m13 is Latest's
         d = ar.Drafts(os.path.join(self.dir, "drafts.json"))
         d.put("s1", "m10#0", "reply 10", "keep this")
@@ -812,7 +942,7 @@ class HistoryPanel(Base):
         d.expire("s1", time.time() + 60, ar.shown_ids(t.replies(), []) | listed)  # a newer prompt typed
         self.assertEqual(set(d.get("s1")), {"m10#0"})
         p.hist_n["s1"] = 20  # Show Older: the older exchanges are listed too
-        self.assertIn("m2", p.listed_ids(s, t))
+        self.assertIn("m2", view(p, {"s": s, "t": t})["listed"])
 
     def test_while_the_session_works_the_list_waits_for_the_transcript(self):
         self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2))
@@ -821,27 +951,32 @@ class HistoryPanel(Base):
         p = history_panel()
         x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
         p.tabs = [x]
-        p.history_rows(x)
+        view(p, x)
+        x["s"]["status"] = "busy"
         self.add(user("two", 3))  # a prompt typed: the session works, Transcript is not read (read False)
         x["read"] = False
-        self.assertEqual([r["text"] for r in p.history_rows(x)["rows"]], ["one"])
+        self.assertEqual([r["text"] for r in view(p, x)["rows"]], ["one"])
         t.read()
         x["read"] = True
-        self.assertEqual([r["text"] for r in p.history_rows(x)["rows"]], ["two", "one"])
+        # read: "two" has no reply's text yet, so Latest still shows "one" (asked 2026-12-13); its first text makes it Latest
+        self.assertEqual([r["text"] for r in view(p, x)["rows"]], ["one"])
+        self.add(part("m2", text("first words"), "tool_use", 4))
+        t.read()
+        self.assertEqual([r["text"] for r in view(p, x)["rows"]], ["two", "one"])
 
     def test_latests_prompt_is_the_one_its_replies_answer(self):
         self.add(user("one", 1), part("m1", text("r1"), "end_turn", 2))
         t = ar.Transcript(self.path, typed)
         t.read()
         p = history_panel()
-        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
-        p.history_rows(x)
-        self.assertEqual(p.latest_prompt(x), {"when": ar.when_of(ar.stamp(ts(1))), "text": "one"})
+        x = {"s": {"id": "s1", "path": self.path, "status": "busy"}, "t": t, "read": True}
+        self.assertEqual(view(p, x)["prompt"], {"when": ar.when_of(ar.stamp(ts(1))), "text": "one"})
         self.add(user("two", 3))  # not read yet: the finished exchange is still shown, with its own prompt
-        p.history_rows(x)
-        self.assertEqual((t.replies()[0]["id"], p.latest_prompt(x)["text"]), ("m1", "one"))
-        t.read()  # read: no reply to show, so push_reply() hands no prompt (reps empty)
-        self.assertEqual(t.replies(), [])
+        v = view(p, x)
+        self.assertEqual(([r["id"] for r in v["reps"]], v["prompt"]["text"]), (["m1"], "one"))
+        t.read()  # read: "two" has no reply's text yet, so Latest keeps "one" with its own prompt (asked 2026-12-13)
+        v = view(p, x)
+        self.assertEqual(([r["id"] for r in v["reps"]], v["prompt"]["text"], v["pending"]), (["m1"], "one", ar.stamp(ts(3))))
 
 
 
@@ -914,13 +1049,13 @@ class LiveRead(Base):
         t = ar.Transcript(self.path, typed)
         t.read()
         p = history_panel()
-        x = {"s": {"id": "s1", "path": self.path}, "t": t, "read": True}
+        x = {"s": {"id": "s1", "path": self.path, "status": "busy"}, "t": t, "read": True}
         p.tabs = [x]
-        rows = p.history_rows(x)["rows"]
+        rows = view(p, x)["rows"]
         self.assertEqual([(r["text"], r["replies"]) for r in rows], [("two", []), ("one", ["m1"])])
         self.add(part("m3", text("finished"), "end_turn", 5))
         t.read()
-        rows = p.history_rows(x)["rows"]
+        rows = view(p, x)["rows"]
         self.assertEqual([(r["text"], r["replies"]) for r in rows], [("two", ["m3"]), ("one", ["m1"])])
 
 
@@ -3499,6 +3634,7 @@ class AreaPins(unittest.TestCase):
         p = P()
         p.reply_mod, p.reply_seen, p.events, p.reply_key = ar, {}, queue.Queue(), "x"
         p.pinned, p.drafts = ar.Pins(self.file), ar.Drafts(os.path.join(self.dir, "d.json"))
+        p.latest_of = lambda s, t: {"reps": t.replies()}  # what Latest shows (Panel.latest_of(), taken by its own tests)
 
         class T:
             def replies(self):
@@ -5421,6 +5557,81 @@ class LivePage(unittest.TestCase):
 
     def test_a_pin_shown_meanwhile_is_not_live(self):
         self.assertFalse(self.o["pinView"])
+
+
+# A newer prompt with no reply text yet (asked 2026-12-13): Latest still shows the last reply, with Still working over
+# it; that reply answers as at rest; an answer typed there is saved and survives the switch to the new reply's first
+# text; the placeholder's words follow every state (a cancelled prompt left "No reply since…" while the next one ran).
+WORKING_TEST = r"""<pre id="tout"></pre><script>
+const later = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  T.pins = [];
+  T_API.pin = (...a) => { T.pins.push(a); return Promise.resolve(null); };
+  const $$ = q => [...document.querySelectorAll(q)];
+  const head = line => reply.head({tabs: [{sid: "s1", name: "loan", dot: "open", on: true, full: "loan"}],
+    meta: {where: "C:\\x", line}, open: true, hist: true});
+  const old = [{id: "m1", when: "14:17", text: "Here is the plan.\n\nShall I go on?"}];
+  const rows1 = [{id: "u1", when: "14:17", text: "plan it", latest: true, replies: ["m1"]}];
+  const state = extra => Object.assign({sid: "s1", name: "loan", replies: old, live: false, working: true, answers: {},
+    selections: [], note: "", pins: [], quick: [], history: {rows: rows1, more: false}, older: null,
+    prompt: {when: "14:17", text: "plan it"}}, extra);
+  const o = {};
+  head("working on your prompt of 14:18");
+  reply.show(state({}));
+  await later(80);
+  o.working = !document.getElementById("working").hidden;
+  o.live = document.body.classList.contains("live");
+  o.ids = $$("#replies .reply").map(r => r.dataset.id);
+  o.pinAria = $$("#replies .rpin")[0].getAttribute("aria-disabled");
+  $$("#replies .para")[1].click();
+  await later(30);
+  o.boxes = $$("#replies .ansrow").length;
+  const t = $$("#replies .ans")[0];
+  t.focus();
+  document.execCommand("insertText", false, "Yes, go on");
+  await later(400);
+  o.saved = (T.drafts || []).map(d => [d[0], d[1], d[3]]);
+  // the new reply's first text arrives while the box still has the keyboard: held, then drawn once it is left
+  const answers = {"m1#1": {text: "Yes, go on", passage: "Shall I go on?"}};
+  const rows2 = [{id: "u2", when: "14:18", text: "go", latest: true, replies: []}].concat([Object.assign({}, rows1[0], {latest: false})]);
+  head("working on your prompt of 14:18");
+  reply.show(state({replies: [{id: "n2", when: "14:19", text: "Looking at it."}], live: true, working: false, answers,
+    history: {rows: rows2, more: false}, prompt: {when: "14:18", text: "go"}}));
+  await later(40);
+  o.heldIds = $$("#replies .reply").map(r => r.dataset.id);
+  t.blur();
+  await later(80);
+  o.newIds = $$("#replies .reply").map(r => r.dataset.id);
+  o.unsentRow = $$("#hrows .hx").map(b => b.classList.contains("unsent"));
+  o.count = document.getElementById("count").textContent;
+  o.newWorking = !document.getElementById("working").hidden;
+  o.newLive = document.body.classList.contains("live");
+  // no reply at all yet: the placeholder's words follow the state, also when no reply changed
+  reply.show(state({sid: "s2", replies: [], working: false, note: "No reply since your prompt of 14:18 yet.", history: {rows: [], more: false}, prompt: null}));
+  await later(40);
+  reply.show(state({sid: "s2", replies: [], working: false, live: true, note: "Claude is working on your prompt of 14:18. Its text shows here as it is written.", history: {rows: [], more: false}, prompt: null}));
+  await later(40);
+  o.note = document.getElementById("empty").textContent;
+  document.getElementById("tout").textContent = JSON.stringify(o);
+})().catch(e => { document.getElementById("tout").textContent = JSON.stringify({error: String(e && e.stack || e)}); });
+</script>
+"""
+
+
+@unittest.skipUnless(EDGE, "Microsoft Edge is not installed")
+class WorkingPage(unittest.TestCase):
+    def test_the_last_reply_stays_answerable_under_still_working_and_its_answer_survives_the_switch(self):
+        o = page_run(WORKING_TEST, "820,700", budget=6000, flags=("--force-prefers-reduced-motion",))
+        self.assertNotIn("error", o)
+        self.assertEqual((o["working"], o["live"], o["ids"], o["pinAria"]), (True, False, ["m1"], None))
+        self.assertEqual(o["boxes"], 1)
+        self.assertEqual(o["saved"], [["s1", "m1#1", "Yes, go on"]])
+        self.assertEqual(o["heldIds"], ["m1"])  # nothing redrawn under the box being typed in
+        self.assertEqual(o["newIds"], ["n2"])
+        self.assertEqual(o["unsentRow"], [False, True])
+        self.assertIn("1 more in another exchange", o["count"])
+        self.assertEqual((o["newWorking"], o["newLive"]), (True, True))
+        self.assertEqual(o["note"], "Claude is working on your prompt of 14:18. Its text shows here as it is written.")
 
 
 # The History rows after a restart (sentAs empty): each row's breathing, from the drafts the panel hands the page.
