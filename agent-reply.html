@@ -990,6 +990,10 @@ function holdsUpdates(o) { return !!(o.box && o.focused) || !!o.dictating; }
 function areaPress(c) {
   return c.button !== 0 || c.ctl || c.scrollbar || c.code || c.live ? "" : "area";  // live: the turn still runs, nothing to copy or answer yet
 }
+// A drag that started on a code block's text selects that text until the pointer leaves the block above or below it
+// (r: the block's rectangle, y: the pointer); from there it draws the area from the press (asked 2026-12-13: a drag
+// from the code down over its answer must take both; a selection cannot pass the code block's edge anyway)
+function codeLeft(r, y) { return y < r.top || y > r.bottom; }
 // The rectangle while it is drawn: the press at p {x, y}, the pointer at q, b {w, h} the replies' own size. It spans
 // the two points whichever way the pointer went, kept inside b.
 function areaRect(p, q, b) {
@@ -3618,10 +3622,18 @@ function areaBlocks() {  // the blocks the rectangle touches, in reading order: 
   if (!area) return [];
   const out = [];
   $("replies").querySelectorAll(".reply").forEach((rep, r) => {
-    for (const el of rep.querySelectorAll("[data-n]")) {  // a frame (.agroup) may hold some
-      const q = el.getBoundingClientRect(), p = bodyPt(q.left, q.top);
-      if (p.x < area.x + area.w && p.x + q.width > area.x && p.y < area.y + area.h && p.y + q.height > area.y) out.push({el, r, n: +el.dataset.n});
+    const hit = el => { const q = el.getBoundingClientRect(), p = bodyPt(q.left, q.top); return p.x < area.x + area.w && p.x + q.width > area.x && p.y < area.y + area.h && p.y + q.height > area.y; };
+    const got = new Set();
+    for (const el of rep.querySelectorAll("[data-n]")) if (hit(el)) got.add(el);  // a frame (.agroup) may hold some
+    // a box under a block touched counts as its block (asked 2026-12-13: a rectangle over a code block's answer box,
+    // started in the gap above it, copied nothing); a table row's box lies inside its table
+    for (const row of rep.querySelectorAll(".ansrow")) {
+      if (row.closest(".boxtr") || !hit(row)) continue;
+      let b = row.previousElementSibling;
+      while (b && !b.dataset.n) b = b.previousElementSibling;
+      if (b) got.add(b);
     }
+    [...got].sort((a, b) => +a.dataset.n - +b.dataset.n).forEach(el => out.push({el, r, n: +el.dataset.n}));
   });
   return out;
 }
@@ -3945,25 +3957,29 @@ function dropArea(k) {  // an area that became one with another: its answer, dra
   if (row) unframe(row);
 }
 $("body").addEventListener("pointerdown", e => {
-  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, .colgrip, #prompt"), code: !!e.target.closest("#replies .code pre"), live: liveOn()};
+  const pre = e.target.closest("#replies .code pre");
+  const c = {button: e.button, ctl: !!e.target.closest("button, .ans, .ansrow, .boxtr, .colgrip, #prompt"), code: !!pre, live: liveOn()};
   c.scrollbar = !c.ctl && onScrollbar(e.target, e.clientX, e.clientY);
-  if (areaPress(c) !== "area") return;
+  // on a code block's text the native selection starts; the area only once the pointer leaves the block (codeLeft())
+  const code = areaPress(Object.assign({}, c, {code: false})) === "area" && pre ? pre.closest(".code") : null;
+  if (areaPress(c) !== "area" && !code) return;
   const was = work;  // before the press leaves an empty box, which closes it: a drag may be growing that very area
-  if (typing()) document.activeElement.blur();  // as a press outside a box always did: the box is left
-  apend = Object.assign({id: e.pointerId, c, was, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
+  if (typing() && !code) document.activeElement.blur();  // as a press outside a box always did: the box is left
+  apend = Object.assign({id: e.pointerId, c, was, code, cx: e.clientX, cy: e.clientY}, bodyPt(e.clientX, e.clientY));
 });
 // a press that may draw the area starts no text selection and clears one left from before (the click still comes, so
 // a paragraph's box or a link opens as before; a double or triple click's later clicks do nothing: clickAction())
 $("body").addEventListener("mousedown", e => {
-  if (!apend) return;
+  if (!apend || apend.code) return;
   e.preventDefault();
   getSelection().removeAllRanges();
 });
 addEventListener("pointermove", e => {
   if (apend && e.pointerId === apend.id) {
     if (!(e.buttons & 1)) { apend = null; return; }
-    if (Math.hypot(e.clientX - apend.cx, e.clientY - apend.cy) < AREA_MOVE) return;
+    if (apend.code ? !codeLeft(apend.code.getBoundingClientRect(), e.clientY) : Math.hypot(e.clientX - apend.cx, e.clientY - apend.cy) < AREA_MOVE) return;
     const at = {x: apend.x, y: apend.y}, was = apend.was;
+    if (apend.code && typing()) document.activeElement.blur();
     apend = null;
     try { $("body").setPointerCapture(e.pointerId); } catch (_) {}
     adrag = {id: e.pointerId, at, cx: e.clientX, cy: e.clientY, was};

@@ -1855,6 +1855,8 @@ out.bare = inline("Taslak: **http://127.0.0.1:5199/d6-screen.html**. Dil *https:
 // the area: what a press starts, the rectangle after a drag, and what its Copy takes
 const AP = (o) => areaPress(Object.assign({button: 0, ctl: false, scrollbar: false, code: false, detail: 1}, o));
 out.areaPress = [AP({}), AP({detail: 0}), AP({ctl: true}), AP({scrollbar: true}), AP({button: 2}), AP({detail: 2}), AP({detail: 3}), AP({code: true})];
+const CR = {top: 100, bottom: 200};  // a code block's rectangle: the pointer above, inside (edges too), below
+out.codeLeft = [codeLeft(CR, 99), codeLeft(CR, 100), codeLeft(CR, 150), codeLeft(CR, 200), codeLeft(CR, 201)];
 const AB = {w: 800, h: 1000}, p0 = {x: 50, y: 60};
 out.areaRect = {draw: areaRect(p0, {x: 170, y: 140}, AB), drawBack: areaRect(p0, {x: 20, y: 20}, AB),
   clamp: areaRect({x: 100, y: 100}, {x: 2000, y: 2000}, AB), out: areaRect({x: 100, y: 100}, {x: -40, y: -9}, AB)};
@@ -2710,6 +2712,10 @@ class AreaRules(unittest.TestCase):
         # a rectangle too (pywebview's style selects nothing there; measured 2026-12-06: such a press right after
         # the click that opened a box copied nothing and left the older clipboard)
         self.assertEqual(self.md["areaPress"], ["area", "area", "", "", "", "area", "area", ""])
+
+    def test_a_drag_from_code_text_draws_the_area_once_it_leaves_the_block(self):
+        # asked 2026-12-13: the selection stays inside the code block; past its top or bottom the area takes over
+        self.assertEqual(self.md["codeLeft"], [True, False, False, False, True])
 
     def test_the_rectangle_while_it_is_drawn(self):
         r = self.md["areaRect"]
