@@ -11,6 +11,8 @@
 #                       on (copy_on_select.py); where you changed it since, it stays as you set it
 #   Windows Terminal -> the warning before a long paste is left as it is now, on or off: that is your choice
 #                       (paste_warning.py; its record ~/.claude/state/large-paste.json stays, so a reinstall keeps it)
+#   keybindings.json -> the "ctrl+x ctrl+k": null the install added taken out again, only while it is still there as
+#                       added (install.py kill_key_restore()); where you changed it since, it stays as you set it
 # Kept on purpose: your z.ai key file and ~/.claude/claude-plus.local.json (yours,
 # not ours), the install backup, and ~/.local/bin on PATH (other tools live there).
 import ctypes, hashlib, json, os, shutil, stat, subprocess, sys, time, winreg
@@ -271,6 +273,17 @@ def terminal_copy():
         print(line)
 
 
+def stop_agents_key():
+    """Claude Code's stop-all-agents shortcut given back where the installer unbound it (install.py)."""
+    sys.path.insert(0, HERE)
+    try:
+        import install
+    except ImportError:
+        return
+    for line in install.kill_key_restore():
+        print(line)
+
+
 def remove_drive_pause():
     """The Google Drive pause's watcher task and state folder; Drive itself is left as it is."""
     script = os.path.join(HOOKS, "drive-pause.py")
@@ -287,6 +300,7 @@ def remove_drive_pause():
 def main():
     clean_settings()
     terminal_copy()
+    stop_agents_key()
     remove_panel()
     remove_drive_pause()
     remove_files()

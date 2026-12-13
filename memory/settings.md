@@ -24,6 +24,7 @@ Owns: the list of keys in `~/.claude/claude-plus.local.json`, the GLM key file's
 - `~/.claude/state/drive-pause/`: `state.json`, `activity.json`, `task.json`, `drive-pause.log` ([`memory/drive-pause.md`](./drive-pause.md)).
 - `~/.claude/state/skills.json`: `{<skill>/<file>: [sha256, ...]}`, every text `install.py` wrote into a shipped skill, so a copy the user changed is kept on install and uninstall ([`opus-lead.md`](./opus-lead.md) § The commands that come with claude-plus); deleted by uninstall.
 - `~/.claude/state/copy-on-select.json`: per Windows Terminal settings file `{path, before, changed, at}`.
+- `~/.claude/state/stop-agents-key.json`: `{at, path, added, created, block}` (or `added: false` with `why`), Claude Code's stop-all-agents shortcut unbound once per machine ([`memory.md`](../memory.md) § The stop-agents shortcut); dropped by uninstall only when it took its entry out.
 - `~/.claude/state/large-paste.json`: per Windows Terminal settings file `{path, before, changed, by, at}`, the long-paste warning's one-time default done or the person's choice made ([`send.md`](./send.md)); kept by uninstall.
 - Paste temp pictures: `%TEMP%\claude-plus-fa-paste\paste-YYYYMMDD-HHMMSS-mmm.png`, deleted after 24 h.
 

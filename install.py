@@ -47,6 +47,9 @@
 #   Windows Terminal -> the warning before a paste over 5 KiB off in each settings file, once (paste_warning.py,
 #                       installed with copy_on_select.py beside the panel, which offers the switch in its Settings;
 #                       the record in ~/.claude/state/large-paste.json keeps a later reinstall from undoing your choice)
+#   keybindings.json -> "ctrl+x ctrl+k": null in the Chat context, once: Claude Code's shortcut that stops every
+#                       background agent off, Escape untouched (kill_key(); the record in
+#                       ~/.claude/state/stop-agents-key.json keeps a later reinstall or update from undoing your choice)
 import ctypes, hashlib, importlib.util, json, os, shutil, stat, subprocess, sys, time, winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -314,6 +317,138 @@ def terminal_paste():
         print(line)
 
 
+# ----- Claude Code's shortcut that stops every background agent, turned off once per machine -----
+# Ctrl+X Ctrl+K (chat:killAgents) stops all of a session's background subagents; pressed by mistake it throws away
+# their work, so claude-plus unbinds it ("ctrl+x ctrl+k": null in the Chat context). Escape is left alone. Done once:
+# the record says it was done, so a user who binds it again keeps it through every reinstall and update. A binding
+# the user already has for that key or that action wins and is only recorded. uninstall.py calls kill_key_restore().
+KEYBINDINGS = os.path.join(CLAUDE_DIR, "keybindings.json")
+KILL_KEY, KILL_ACTION, KILL_CONTEXT = "ctrl+x ctrl+k", "chat:killAgents", "Chat"
+KILL_RECORD = os.path.join(CLAUDE_DIR, "state", "stop-agents-key.json")
+KEYBINDINGS_SKELETON = {"$schema": "https://www.schemastore.org/claude-code-keybindings.json",
+                        "$docs": "https://code.claude.com/docs/en/keybindings"}
+
+
+def key_norm(k):
+    """A keystroke as one spelling: lower case, one space between chord steps, "control" as "ctrl"."""
+    return " ".join("+".join("ctrl" if p == "control" else p for p in step.split("+"))
+                    for step in str(k).lower().split())
+
+
+def keybindings_read(path):
+    """The file as a dict with a "bindings" list, or a ValueError saying why it cannot be used."""
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    if not isinstance(data.get("bindings", []), list):
+        raise ValueError('"bindings" is not a list')
+    data.setdefault("bindings", [])
+    return data
+
+
+def keybindings_write(path, data):
+    with open(path, "w", encoding="utf-8") as f:  # in place, so a linked file stays linked
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+def kill_key_users(data):
+    """Why the user's file already decides this shortcut, or None: the key bound (to anything, or null) in the Chat
+    context, or the action bound to any key in any context."""
+    for block in data["bindings"]:
+        b = block.get("bindings") if isinstance(block, dict) else None
+        if not isinstance(b, dict):
+            continue
+        for k, v in b.items():
+            if block.get("context") == KILL_CONTEXT and key_norm(k) == KILL_KEY:
+                return "already set by you (%s: %s)" % (k, json.dumps(v))
+            if v == KILL_ACTION:
+                return "already set by you (%s on %s)" % (KILL_ACTION, k)
+    return None
+
+
+def kill_key(path=KEYBINDINGS, record=KILL_RECORD):
+    """Claude Code's stop-all-agents shortcut unbound, once per machine. Returns the line to print."""
+    if os.path.exists(record):
+        return "ok      stop-agents shortcut (Ctrl+X Ctrl+K): left as you have it (set up once already)"
+    created = not os.path.exists(path)
+    try:
+        data = dict(KEYBINDINGS_SKELETON, bindings=[]) if created else keybindings_read(path)
+    except (OSError, ValueError, UnicodeError) as e:
+        return "SKIPPED stop-agents shortcut: %s cannot be read (%s); left as it is" % (path, e)
+    mine = kill_key_users(data)
+    note = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "path": path}
+    if mine:
+        note.update(added=False, why=mine)
+        line = "ok      stop-agents shortcut (Ctrl+X Ctrl+K): %s in %s" % (mine, path)
+    else:
+        chat = [b for b in data["bindings"]
+                if isinstance(b, dict) and b.get("context") == KILL_CONTEXT and isinstance(b.get("bindings"), dict)]
+        if chat:
+            chat[0]["bindings"][KILL_KEY] = None
+        else:
+            data["bindings"].append({"context": KILL_CONTEXT, "bindings": {KILL_KEY: None}})
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if not created and not os.path.exists(path + ".before-claude-plus"):
+                shutil.copy2(path, path + ".before-claude-plus")
+            keybindings_write(path, data)
+        except OSError as e:
+            return "SKIPPED stop-agents shortcut: %s could not be written (%s)" % (path, e)
+        note.update(added=True, created=created, block="existing" if chat else "new")
+        line = ("ok      stop-agents shortcut (Ctrl+X Ctrl+K) turned off in %s (once; Escape still stops; bind it "
+                "again there and it stays)" % path)
+    os.makedirs(os.path.dirname(record), exist_ok=True)
+    with open(record, "w", encoding="utf-8") as f:
+        json.dump(note, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    return line
+
+
+def kill_key_restore(path=KEYBINDINGS, record=KILL_RECORD):
+    """uninstall.py: the entry kill_key() added taken out again while it is still null in a Chat block (its block too
+    when it made it and nothing else is left, the file too when it made it and nothing else is left), and the record
+    dropped. Changed by the user since: left, record kept, so a reinstall does not add it again. Returns the lines."""
+    try:
+        with open(record, encoding="utf-8") as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(note, dict) or not note.get("added"):
+        return []
+    try:
+        data = keybindings_read(path)
+    except FileNotFoundError:
+        os.remove(record)
+        return []
+    except (OSError, ValueError, UnicodeError) as e:
+        return ["SKIPPED stop-agents shortcut: %s cannot be read (%s); left as it is" % (path, e)]
+    for block in data["bindings"]:
+        b = block.get("bindings") if isinstance(block, dict) else None
+        if not isinstance(b, dict) or block.get("context") != KILL_CONTEXT:
+            continue
+        hit = [k for k, v in b.items() if key_norm(k) == KILL_KEY and v is None]
+        if hit:
+            del b[hit[0]]
+            if not b and note.get("block") == "new":
+                data["bindings"].remove(block)
+            break
+    else:
+        return ["kept    stop-agents shortcut as you set it in %s" % path]
+    try:
+        if note.get("created") and not data["bindings"] and set(data) <= set(KEYBINDINGS_SKELETON) | {"bindings"}:
+            os.remove(path)
+            gone = "deleted %s (claude-plus made it; nothing else was in it)" % path
+        else:
+            keybindings_write(path, data)
+            gone = "restored stop-agents shortcut (Ctrl+X Ctrl+K) in %s" % path
+    except OSError as e:
+        return ["SKIPPED stop-agents shortcut: %s could not be written (%s)" % (path, e)]
+    os.remove(record)
+    return [gone]
+
+
 def ensure_key():
     if os.path.exists(KEY_FILE) and PLACEHOLDER not in open(KEY_FILE, encoding="utf-8").read():
         print("ok      z.ai key present in %s" % KEY_FILE)
@@ -486,6 +621,7 @@ def main():
     register_hook()
     terminal_copy()
     terminal_paste()
+    print(kill_key())
     install_panel()
     drive_pause()
     has_key = ensure_key()
