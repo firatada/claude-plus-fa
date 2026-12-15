@@ -48,7 +48,7 @@ class Fake:
     Spaces keep coming; 200 ms without one ends the hold, "Transcribing…" for a moment, then the final text."""
 
     def __init__(self, words="merhaba dünya nasılsın", listen=True, note="", error="", unreadable=False,
-                 start_fails=False, meter_only=False):
+                 start_fails=False, meter_only=False, wrap=0, stuck=False):
         self.words, self.listen, self.note, self.error = words.split() if words else [], listen, note, error
         self.meter_only, self.meter = meter_only, False  # 2.1.334: no "listening…", only the level meter
         self.unreadable, self.start_fails = unreadable, start_fails
@@ -57,6 +57,11 @@ class Fake:
         self.proc = SimpleNamespace(pid=4242)
         self.lock = threading.Lock()
         self.base_status = "ctrl+y to paste deleted text"
+        # wrap: the prompt wraps every `wrap` characters and Ctrl+U deletes one wrapped row only, as Claude Code does
+        # (the real clear_line() is used); stuck: Ctrl+U deletes nothing; left: what the last clear left in the prompt
+        self.wrap, self.stuck, self.left = wrap, stuck, ""
+        if wrap or stuck:
+            self.clear_line = lambda: m.VoiceHost.clear_line(self)
 
     def start(self):
         if self.start_fails:
@@ -76,7 +81,17 @@ class Fake:
         with self.lock:
             self.keys.append(s)
             if s == " ":
+                if not self.spaces:
+                    self.left = self.text  # a new hold starts on whatever the prompt holds
                 self.spaces.append(time.monotonic())
+            elif s == "\x15" and not self.stuck:  # Ctrl+U: the last wrapped row goes
+                cut = len(self.text) % self.wrap or self.wrap if self.wrap else len(self.text)
+                self.text = self.text[:-cut].rstrip() if cut < len(self.text) else ""
+                if not self.text:
+                    self.spaces, self.st = [], ""
+
+    def prompt_rows(self):
+        return -(-len(self.text) // self.wrap) if self.wrap and self.text else 1
 
     def clear_line(self):
         with self.lock:
@@ -104,12 +119,12 @@ class Fake:
             if now - sp[-1] < 0.06:  # still held
                 self.st, self.meter = ("", True) if self.meter_only else ("listening…", False)
                 n = min(len(self.words), int(held / 0.05))
-                self.text = " ".join(self.words[:n])
+                self.text = " ".join([self.left] + self.words[:n]).strip()
             elif now - sp[-1] < 0.2:
                 self.st = "Transcribing…"
             else:
                 self.st = self.note
-                self.text = " ".join(self.words)
+                self.text = " ".join([self.left] + self.words).strip()
 
     def typed(self):
         self.sim()
@@ -336,6 +351,36 @@ check("drop logged", any("dropped: given to Voice to Text" in x for x in log), l
 a = d.hold()  # waits for the slot (SLOT_WAIT_S)
 check("hold after drop waits, then works", a.get("ok") and f.text == "", (a, f.text))
 d.release()
+
+# 13b. 2026-12-15: a long take's text wraps over more rows than the old clear (3 x 3 Ctrl+U) deleted; its first rows
+# stayed in the hidden prompt and the next take, in another answer box, came back with them in front of its own words
+long_words = ("Burası zihnimde netleşmedi. Pep örneğinde pep boş olan herkes pep yes satırına uyardı dedik. O yüzden en "
+              "iyi sunmadık. İyi de biz bunu kendimiz bilerek yaptık. Normalde böyle durumda olan olmayan bir kolonu "
+              "nasıl fark edebilecek ki sistem? Burayı bana best min şeklinde pek çok örnek vererek anlat.")
+f = Fake(words=long_words, wrap=12)
+d, log = make_dictation(f)
+ready(d)
+phases, r = take(d, 0.4 + 0.05 * len(long_words.split()))
+check("long take: its whole text", r and r["phase"] == "done" and r["text"] == long_words, r)
+check("long take: the prompt emptied, every wrapped row", slot_free(d) and f.text == "", f.text)
+f.words = "buradaki".split()
+phases, r = take(d, 0.6)
+check("the next take holds only its own words", r and r["phase"] == "done" and r["text"] == "buradaki", r)
+
+# 13c. text the clear could not take out is never a take's start: the next hold is refused with the note, and logged
+f = Fake(words=long_words, stuck=True)
+d, log = make_dictation(f)
+ready(d)
+phases, r = take(d, 0.4 + 0.05 * len(long_words.split()))
+slot_free(d)
+check("stuck prompt: the failed clear is logged with what was left", any(
+    "could not be emptied" in x and "characters left" in x for x in log), log)
+f.words = "buradaki".split()
+a = d.hold()
+check("stuck prompt: the next hold is not taken, nothing of the old text read", a.get("whisper") and
+      "not emptied" in a["whisper"] and d.read()["phase"] == "idle", a)
+check("stuck prompt: its note says the last dictation is finishing",
+      m.note_for(a.get("whisper", "")).startswith("The last dictation"), a)
 
 # 14. pywinpty or pyte missing: never starts, whisper with the reason
 m.MISSING = "pywinpty or pyte is not installed (test)"

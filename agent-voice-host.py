@@ -215,11 +215,24 @@ class VoiceHost:
         self.proc.write(s)
 
     def clear_line(self):
-        """Empty the prompt: end of line, then delete to the start, a few times for wrapped text."""
-        for _ in range(3):
+        """Empty the prompt: end of line, then delete to the start, once per row it is drawn on and one more: Ctrl+U
+        deletes one wrapped row only (three pairs left the first 2 rows of an 11-row take, 2026-12-15)."""
+        for _ in range(max(3, self.prompt_rows() + 1)):
             self.key("\x05")   # Ctrl+E
             self.key("\x15")   # Ctrl+U
             time.sleep(0.03)
+
+    def prompt_rows(self):
+        """How many screen rows the prompt's text is drawn on (0 when no prompt is drawn)."""
+        pc = self.prompt_cells()
+        if not pc:
+            return 0
+        y = pc[0] + 1
+        with self.lock:
+            buf = self.screen.buffer
+            while y < self.rows and not "".join(buf[y][x].data for x in range(self.cols)).strip().startswith("─"):
+                y += 1
+        return y - pc[0]
 
     def hold_space(self, seconds, delay=0.5, rate=0.033, on_tick=None):
         """A held Space as this PC's keyboard repeats it: one press, ~500 ms, then every ~33 ms. (Dictation sends
@@ -386,6 +399,8 @@ LISTEN_WAIT_S = 4.0    # no "listening…" or level meter this long after the fi
 BEAT_S = 1.5           # the page reads at least this often while Space is held; past it the hold is let go
 MAX_HOLD_S = 300       # a hold is let go after this long whatever the page says
 SLOT_WAIT_S = 2.0      # a new hold waits this long for the last take's prompt to be emptied
+CLEAR_ROUNDS = 10      # the prompt is cleared again up to this many times while each round still takes text out
+NOT_EMPTIED = "the last take's prompt was not emptied yet"
 TRUST_SETTLE_S = 1.0   # the unnumbered trust question gets no key until it has been on screen this long
 TRUST_RETRY_S = 0.5    # the trust question's arrow key goes again this often while the cursor has not moved
 START_WAIT_S = 30      # the prompt must be drawn this long after the start
@@ -735,13 +750,23 @@ class Dictation:
                 if not self.take:
                     break
             if time.monotonic() > end:
-                return self._whisper("the last take's prompt was not emptied yet")
+                return self._whisper(NOT_EMPTIED)
             time.sleep(0.05)
         with self.lock:
             why = self.usable()
             if why:
                 return self._whisper(why)
             h = self.host
+        # what a take reads is the whole prompt: text an earlier clear left there would come back as this take's
+        # start, in whatever answer box this hold is in (2026-12-15), so the prompt must be empty before a Space goes
+        if h.typed():
+            self.log("text left in the hidden prompt before a take (%d characters): emptying it" % len(h.typed()))
+            h.clear_line()
+            if not h.wait_for(lambda: h.typed() in ("", None), 1.0):
+                return self._whisper(NOT_EMPTIED)
+        with self.lock:
+            if self.take or self.host is not h:
+                return self._whisper(NOT_EMPTIED if self.take else "the hidden Claude Code changed")
             self.n += 1
             now = time.monotonic()
             t = self.take = {"n": self.n, "t0": now, "beat": now, "released": None, "listened": None, "first": None,
@@ -814,14 +839,25 @@ class Dictation:
         self._clear(t)
 
     def _clear(self, t):
+        """Empty the hidden prompt after a take: rounds of clear_line() while each still takes text out; what is left
+        is logged (its length, never the text), and hold() refuses to start on it."""
         h = t["host"]
+        left = None
         try:
-            for _ in range(3):
+            for _ in range(CLEAR_ROUNDS):
                 if not h.alive():
                     break
                 h.clear_line()
                 if h.wait_for(lambda: h.typed() in ("", None), 1.0):
+                    left = None
                     break
+                n = len(h.typed() or "")
+                if left is not None and n >= left:
+                    left = n
+                    break
+                left = n
+            if left:
+                self.log("take %d: the prompt could not be emptied (%d characters left)" % (t["n"], left))
         except Exception as e:  # noqa: BLE001
             self.log("take %d: the prompt could not be emptied: %r" % (t["n"], e))
         with self.lock:
