@@ -137,6 +137,7 @@ class VoiceHost:
         self.trust_moved = 0.0  # when an arrow key last went to it
         self.pending = ""      # an escape sequence cut by a read, kept for the next one
         self.hint = set()      # the looks (style()) of the empty prompt's placeholder: never typed text (learn_empty())
+        self.ghosts = set()    # the placeholder's texts as _ghost() reads them (learn_empty()): only these are left out
 
     # ---- process ----
     def start(self):
@@ -286,29 +287,24 @@ class VoiceHost:
         return cell.fg, cell.bg, cell.bold, cell.italics, cell.reverse
 
     def learn_empty(self):
-        """On a prompt known to be empty (a fresh Claude Code, cleared), the look of whatever is drawn in it is its
-        placeholder's: typed() leaves cells drawn that way out from now on. Text in the plain look is never learned,
-        so typed text is never hidden. Claude Code 2.1.347 draws the placeholder dim, 2.1.348 in a grey true colour;
-        learning it works for either and for a version still to come. Answers what typed() reads now ("" when the
-        placeholder is known)."""
-        pc = self.prompt_cells()
-        if not pc:
+        """On a prompt known to be empty (a fresh Claude Code, cleared), what is drawn in it in a look other than the
+        plain one is its placeholder: its look and its text are learned, and typed() leaves that text out from now
+        on. Text in the plain look is never learned, so typed text is never hidden. Claude Code 2.1.347 draws the
+        placeholder dim, 2.1.348 in a grey true colour; learning it works for either and for a version still to come.
+        The text is learned with the look because 2.1.348 draws the words of a take still being heard in that same
+        grey (2026-12-16). Answers what typed() reads now ("" when the placeholder is known)."""
+        rows = self._prompt_rows()
+        if rows is None:
             return None
-        with self.lock:
-            buf = self.screen.buffer
-            y = pc[0]
-            while y < self.rows:
-                row = buf[y]
-                if y > pc[0] and "".join(row[x].data for x in range(self.cols)).strip().startswith("─"):
-                    break
-                self.hint |= {self.style(row[x]) for x in range(2 if y == pc[0] else 0, self.cols)
-                              if row[x].data.strip() and self.style(row[x]) != PLAIN}
-                y += 1
+        for cells in rows:
+            self.hint |= {self.style(c) for c in cells if c.data.strip() and self.style(c) != PLAIN}
+        ghost = self._ghost(rows)
+        if ghost:
+            self.ghosts.add(ghost)
         return self.typed()
 
-    def typed(self):
-        """What is really in the prompt: the prompt's lines with the placeholder left out (dim text, and text drawn as
-        the empty prompt's placeholder was: learn_empty()). None when no prompt is drawn."""
+    def _prompt_rows(self):
+        """The prompt's rows as screen cells (its mark '❯ ' cut off the first), None when no prompt is drawn."""
         pc = self.prompt_cells()
         if not pc:
             return None
@@ -318,17 +314,35 @@ class VoiceHost:
             buf = self.screen.buffer
             y = y0
             while y < self.rows:
-                row = buf[y]
-                s = "".join(row[x].data for x in range(self.cols))
-                if y > y0 and s.strip().startswith("─"):
+                row = [buf[y][x] for x in range(self.cols)]
+                if y > y0 and "".join(c.data for c in row).strip().startswith("─"):
                     break
-                chars = "".join(" " if row[x].italics or self.style(row[x]) in self.hint else row[x].data
-                                for x in range(self.cols))
                 if y == y0:
-                    chars = re.sub(r"^\s*[>❯]\s?", "", chars, count=1)
-                out.append(chars.strip())
+                    m = re.match(r"^\s*[>❯]\s?", "".join(c.data for c in row))
+                    row = row[m.end():] if m else row
+                out.append(row)
                 y += 1
-        text = " ".join(x for x in out if x).replace("\xa0", " ")
+        return out
+
+    def _faint(self, cell):
+        return cell.italics or self.style(cell) in self.hint
+
+    def _ghost(self, rows):
+        """The prompt's text in a placeholder look (dim, or one learned), spaces collapsed, the level meter left out."""
+        s = " ".join("".join(c.data if self._faint(c) else " " for c in r) for r in rows)
+        return " ".join(s.replace("\xa0", " ").translate({ord(ch): " " for ch in METER}).split())
+
+    def typed(self):
+        """What is really in the prompt: the prompt's lines with the placeholder left out, None when no prompt is
+        drawn. Text in a placeholder look (dim, or the look learned_empty() saw) is left out only when it is a
+        placeholder's text, or before any was learned; otherwise it is words (2.1.348 draws the words of a take still
+        being heard in its placeholder's grey)."""
+        rows = self._prompt_rows()
+        if rows is None:
+            return None
+        drop = not self.ghosts or self._ghost(rows) in self.ghosts
+        parts = ["".join(" " if drop and self._faint(c) else c.data for c in r).strip() for r in rows]
+        text = " ".join(x for x in parts if x).replace("\xa0", " ")
         return text.strip().strip(METER).strip()
 
     def prompt(self):
@@ -818,6 +832,9 @@ class Dictation:
             h.clear_line()
             h.wait_for(lambda: not h.typed(), BASE_WAIT_S)
             base = h.typed() or ""
+            if base and hasattr(h, "learn_empty"):
+                # what a clear leaves in a placeholder look is a placeholder whose text changed: learned, it reads ""
+                base = h.learn_empty() or ""
             if base:
                 self.log("%d characters stay in the hidden prompt: left out of this take" % len(base))
                 h.key("\x05")  # Ctrl+E: the take's words go after them

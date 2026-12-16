@@ -631,6 +631,71 @@ else:
         check(ver + ": the empty prompt reads empty", left == "" and h.typed() == "", (left, h.typed()))
         h.stream.feed("\x1b[3;3Habc def\x1b[K")
         check(ver + ": typed text still reads", h.typed() == "abc def", h.typed())
+        # 2026-12-16: 2.1.348 draws the words of a take still being heard (its interim range) in the placeholder's
+        # grey; read as placeholder they showed only once final, after Space was let go. Words in the placeholder's
+        # look read as words; only the placeholder's own text is left out
+        look = line[2:line.index("Try")]
+        h.stream.feed("\x1b[3;3H" + look + "merhaba dünya\x1b[0m\x1b[K")
+        check(ver + ": words in the placeholder's look read while held", h.typed() == "merhaba dünya", h.typed())
+        h.stream.feed("\x1b[3;3Hbir iki " + look + "üç dört\x1b[0m\x1b[K")
+        check(ver + ": final words and words still heard read together", h.typed() == "bir iki üç dört", h.typed())
+        h.stream.feed("\x1b[3;1H\x1b[K" + line + "\x1b[0m\x1b[3;60H\x1b[38;2;95;95;95m▂▅▃\x1b[0m")
+        check(ver + ": the placeholder beside the level meter still reads empty", h.typed() == "", h.typed())
+    # a placeholder whose text changes (another example, a later version): learned again once a clear leaves it
+    h = ms.VoiceHost(cols=120, rows=10)
+    h.proc = SimpleNamespace(write=lambda d: None)
+    h.stream.feed("\r\n" + RULE + "\r\n" + EMPTY["2.1.348"] + "\r\n" + RULE)
+    h.learn_empty()
+    h.stream.feed('\x1b[3;3H\x1b[38;2;95;95;95mTry "fix lint errors"\x1b[0m\x1b[K')
+    check("a new placeholder text reads until learned", h.typed() == 'Try "fix lint errors"', h.typed())
+    check("a new placeholder text, learned, reads empty", h.learn_empty() == "" and h.typed() == "", h.typed())
+
+    class ScreenFake(Fake):
+        """The fake hold-to-talk drawn on the real screen as 2.1.348 draws it: the grey placeholder on an empty
+        prompt, the words still being heard in the same grey, the final words plain."""
+
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self.scr = ms.VoiceHost(cols=120, rows=10)
+            self.scr.proc = SimpleNamespace(write=lambda d: None)
+
+        def draw(self):
+            grey = "\x1b[38;2;95;95;95m"
+            body = grey + 'Try "refactor <filepath>"' if not self.text else (
+                self.text if self.final else grey + self.text)
+            self.scr.stream.feed("\x1b[H\x1b[2J\r\n" + RULE + "\r\n❯\xa0" + body + "\x1b[0m\r\n" + RULE)
+
+        def learn_empty(self):
+            self.draw()
+            return self.scr.learn_empty()
+
+        def typed(self):
+            self.sim()
+            self.draw()
+            return self.scr.typed()
+
+    f = ScreenFake(words="bir iki üç dört beş altı")
+    d, log = make_dictation(f)
+    ready(d)
+    seen = []
+    d.hold()
+    for _ in range(20):
+        r = d.read()
+        if r["phase"] == "listening" and r["text"]:
+            seen.append(r["text"])
+        time.sleep(0.04)
+    d.release()
+    while d.read()["phase"] not in ("done", "error", "idle"):
+        time.sleep(0.03)
+    check("2.1.348's screen: words show while Space is held", len(set(seen)) >= 3, seen)
+    check("2.1.348's screen: no read shows the placeholder", not any("Try" in x for x in seen), seen)
+    import re  # noqa: E402
+    got = [re.search(r"first words at ([\d.]+) s, held ([\d.]+) s", x) for x in log if "take 1: done" in x]
+    check("2.1.348's screen: the take's first words are logged before the release",
+          got and got[0] and float(got[0].group(1)) < float(got[0].group(2)), log)
+    f.words = []
+    phases, r = take(d, 0.4)
+    check("2.1.348's screen, nothing said: nothing goes in", r and r["phase"] == "done" and r["text"] == "", r)
     h = ms.VoiceHost(cols=120, rows=10)
     h.stream.feed("\x1b[38;2;95;95;95mx\x1b[38;5;196my\x1b[2mz")
     b = h.screen.buffer[0]
