@@ -144,7 +144,8 @@ class Page(unittest.TestCase):
         with open(os.path.join(ROOT, "agent-panel.html"), encoding="utf-8") as f:
             html = f.read()
         cut = lambda a, b: html[html.index(a):html.index(b)]
-        code = (cut("// hidden by the user, its folder is gone", "// green under 50 %") +
+        code = ("const opens = new Map();\n" +  # the cards being opened (agent-panel.html): none here
+                cut("// hidden by the user, its folder is gone", "// green under 50 %") +
                 cut("const pct = ", "\n// the search hits") +
                 cut('// "on extra usage · work on API credit"', "// Cards are kept and patched") +
                 cut("// what a screen reader hears for a card", "// Each second the timers move on"))

@@ -1383,6 +1383,10 @@ PROBE_WAIT = 6         # seconds the hidden look for claude inside a distro may 
 NEW_TAB_TITLE = "Claude Code"  # the terminal title of a session with no title of its own (name_tab())
 TAB_FAST = 30          # seconds after the start name_tab() looks every 0.2 s, then every 2 s
 QUICK_EXIT = 3         # seconds: a console started from the panel that ends this soon is said so (ended_quickly())
+OPEN_CEILING = 30      # seconds a card's "Opening…" waits for its terminal's window to be on screen (shown_when());
+                       # measured 2026-12-16 on this PC: in front within 1 s of the console's start
+SHOWN_EVERY = 0.15     # seconds between looks for that window
+NO_WINDOW_YET = "Its window has not appeared yet. Look for it on the taskbar."  # said under the card at OPEN_CEILING
 WSL_UNC = re.compile(r"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$", re.I)  # a folder inside a WSL distro
 WIDTH = 280            # logical pixels
 STRIP = 46             # logical pixels: the top dock's strip, a 34 px tab centred in it (6 px above and below);
@@ -2653,6 +2657,27 @@ def ended_quickly(proc, wait=QUICK_EXIT):
         return proc.wait(timeout=wait)
     except Exception:  # subprocess.TimeoutExpired: still running, as it should
         return None
+
+
+def on_screen(pid):
+    """Whether the window showing console process pid is on screen: found (find_window(): the classic console, or the
+    Windows Terminal window its pseudo console belongs to once the terminal took it), shown, not minimised, not
+    cloaked. A console Windows Terminal has not taken yet has no such window."""
+    h = find_window(pid)[0]
+    return bool(h and user32.IsWindowVisible(h) and not user32.IsIconic(h) and not cloaked(h))
+
+
+def shown_when(proc, shown=on_screen, wait=time.sleep, clock=time.time, ceiling=OPEN_CEILING):
+    """Waits until the window of a console the panel started is on screen: True once it is, None when the console
+    ended first (watch_launch() says why when that was within QUICK_EXIT), False after `ceiling` s without it."""
+    end = clock() + ceiling
+    while clock() < end:
+        if proc.poll() is not None:
+            return None
+        if shown(proc.pid):
+            return True
+        wait(SHOWN_EVERY)
+    return False
 
 
 def quick_exit_note(name, code):
@@ -8710,10 +8735,11 @@ class Panel:
             if s and not folder_exists(s):
                 return away_err(away_of(s), s["cwd"]) or err("Its folder was deleted.")
             try:
-                self.launch_back(rec, title, fb, rec.get("transcript") or (s or {}).get("path"))
+                p = self.launch_back(rec, title, fb, rec.get("transcript") or (s or {}).get("path"))
             except Exception as e:
                 return err("Could not start Claude (%s)." % e)
             save_record(path, rec)
+            self.watch_shown(p, sid)
         return opening("Opening " + short(title, end="…") + " with Claude.", "Opening with Claude…")
 
     def return_window(self, sid):
@@ -11635,13 +11661,19 @@ class Panel:
             if sid in running() or time.time() - self.launched.get(sid, 0) < LAUNCH_WAIT:
                 return None
             self.launched[sid] = time.time()
-            self.watch_launch(open_session(s, resume_cmd(s) if not s["distro"] else None), s["folder"], sid)
+        # outside the lock: resume_cmd() reads the whole transcript (2.35 s on a 1.3 GB one, measured 2026-12-16), and
+        # another card's double click must not wait for it; launched already holds this session's second call off
+        self.watch_launch(open_session(s, resume_cmd(s) if not s["distro"] else None), s["folder"], sid)
         return opening("Opening " + short(s["title"], end="…"), "Opening…")
 
     def watch_launch(self, proc, name, sid=None):
         """A console the panel started (a resume, sid; a new session, None) that ends within QUICK_EXIT s is said so
         where the panel says errors: under the card, else above the bottom link; a resume may then be tried again
-        at once (LAUNCH_WAIT no longer holds it)."""
+        at once (LAUNCH_WAIT no longer holds it). A resume's card shows "Opening…" until its window is on screen
+        (watch_shown())."""
+        if sid:
+            self.watch_shown(proc, sid)
+
         def run():
             code = ended_quickly(proc)
             if code is None:
@@ -11661,6 +11693,20 @@ class Panel:
                 time.sleep(0.15)
             try:
                 self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(quick_exit_note(name, code)), json.dumps(sid)))
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
+
+    def watch_shown(self, proc, sid):
+        """A card showing "Opening…" (the page's opens) for the console proc started: app.opened(sid) once its window is
+        on screen, or the console ended; after OPEN_CEILING without it, NO_WINDOW_YET under the card too."""
+        def run():
+            got = shown_when(proc)
+            try:
+                self.window.evaluate_js("app.opened(%s)" % json.dumps(sid))
+                if got is False:
+                    self.window.evaluate_js("app.say(%s, %s)" % (json.dumps(dict(ok(NO_WINDOW_YET), stay=True)),
+                                                                 json.dumps(sid)))
             except Exception:
                 pass
         threading.Thread(target=run, daemon=True).start()

@@ -381,6 +381,7 @@ class QuickExit(Base):
         me.launched, me.opening, me.fresh = {}, threading.Lock(), {}
         me.unpin, me.push = (lambda sid: None), (lambda: None)
         me.watch_launch = lambda proc, name, sid=None: P["watch_launch"](me, proc, name, sid)
+        me.watch_shown = lambda proc, sid: None  # the card's "Opening…" until its window shows: test-opening.py
         return me, said
 
     def wait_for(self, said):
@@ -752,6 +753,7 @@ class Fresh(Base):
         me.events = type("Q", (), {"put": lambda q, ev: me.pushed.append(ev)})()
         me.push = lambda: me.pushed.append("push")
         me.find = lambda i: next((x for x in me.sessions if x["id"] == i), None)
+        me.watch_shown = lambda proc, sid: None  # the card's "Opening…" until its window shows: test-opening.py
         self.live = live if live is not None else {}
         P["running"] = lambda: self.live
         for name in ("add_fresh", "merge_fresh", "fresh_view", "unpin", "drop_fresh", "fresh_ready",

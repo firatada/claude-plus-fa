@@ -334,20 +334,21 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 .say .avoid p.fix { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .say .notes, .say .ub i { transition: none; } }
 .say.up::before { top: auto; bottom: -5px; transform: rotate(225deg); }
-/* a session starting: a round bubble out of the card's hero, over the card's top-left corner (on top under the tab),
-   "Opening…" over the session's name; it covers whatever is there and catches no click */
-.say.think {
-  position: fixed; z-index: 6; max-width: min(220px, calc(100vw - 8px)); padding: 6px 14px 7px; border-radius: 18px;
-  pointer-events: none; transform-origin: var(--ox, 30px) 100%; animation: pop .18s var(--ease);
-}
-.say.think::before { display: none; }
-.say.think b { display: block; font-size: 11px; font-weight: 600; color: var(--violet); }
-.say.think span { display: block; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* the trail of two small rounds from the bubble down to the hero's head, as a thought leaves it */
-.say.think i {
-  position: absolute; border-radius: 50%; background: var(--panel); border: 1px solid var(--line);
-  box-shadow: 0 2px 6px rgba(10, 26, 64, .12);
-}
+/* a closed session being opened (opens): a turning ring and "Opening…" first on the card's second line, beside its
+   hero (on top, the tab's one row), from the press until its terminal's window is on screen; it fades in, and under
+   reduced motion the ring stands still and the word carries it (mindmap login.md, "The button spins from the press
+   until the page is gone") */
+.meta > .op:not([hidden]) { display: flex; align-items: center; gap: 5px; color: var(--blue); font-weight: 600; animation: fade .16s var(--ease); }
+.op i { flex: none; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent;
+        border-radius: 50%; animation: spin .8s linear infinite; }
+.card.opening { cursor: progress; }
+/* a tab: before the title, right beside the hero; the words give way with … rather than leave the tab */
+body.top #list .card.opening .meta { order: -1; flex: 0 1 auto; min-width: 0; }
+body.top #list .meta > .op { flex: 0 1 auto; min-width: 0; }
+body.top #list .card.opening .t { min-width: 40px; }  /* the session's name keeps a start */
+body.top #list .op b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .op i, .meta > .op:not([hidden]) { animation: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(.85); } }
 
 /* a paste waiting for its Enter: a speech bubble out of the header's hero, just under it, over free space (nothing
@@ -960,6 +961,7 @@ const $ = id => document.getElementById(id);
 const api = () => window.pywebview.api;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const opens = new Map();  // a closed session being opened: id -> {head, job} (openStart(), its card's "Opening…")
 let state = {sessions: [], limits: {}}, showHidden = false, scrollToAside = false, revealing = false, lastKey = null;
 let usageHid = null;  // whether the usage rows last drawn left out the 5h one; null before the first real state
 // docked at the top (a strip of tabs) or on the right (the column); agent-panel.pyw sets it at load and on a drag
@@ -1046,10 +1048,7 @@ function syncRegion() {
     const r = parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0;
     const t = e.classList.contains("pbub") ? 6 : 0;  // the bubble's tail stands above its box
     return [e.offsetLeft, e.offsetTop - t, e.offsetWidth, e.offsetHeight + t, r].map(Math.round);
-  }).concat([...document.querySelectorAll(".say.think i")].map(e => {
-    const b = e.getBoundingClientRect();
-    return [b.left, b.top, b.width, b.height, b.width / 2].map(Math.round);
-  }));
+  });
   const k = JSON.stringify(rs);
   // pywebview puts an empty window.pywebview.api in place before it adds the methods: calling region()
   // in that gap threw inside the frame loop, which then stopped for good (no menu, list or tooltip
@@ -1163,6 +1162,7 @@ function bgTip(s) {
          (t ? (one ? ", for " : ", the oldest for ") + t : "") + ". Rest the pointer on the card to see " + (one ? "it." : "them.");
 }
 function dotTip(s, st) {
+  if (opens.has(s.id)) return "Opening: Claude Code is starting in a new terminal window.";
   if (s.starting) return "Starting: Claude Code is opening in its terminal.";
   if (st === "busy") return own(s) ? "Working: Claude is on your prompt in this session, for " + clock(Date.now() - s.turn) + " so far."
                                    : "Working: Claude is on your prompt in this session.";
@@ -1218,7 +1218,7 @@ function fill(el, s, q) {
   const st = stateOf(s), fr = groupOf(s);
   const marked = s.born ? " marked" + (fresh(s) ? " fresh" : "") : "";
   el.className = "card" + (fr === "busy" || fr === "ask" ? " " + fr : "") + (usable(s) ? " here" : "") +
-                 (menuFor === s.id ? " target" : "") + marked;
+                 (menuFor === s.id ? " target" : "") + marked + (opens.has(s.id) ? " opening" : "");
   if (s.failed && !el.dataset.leaving) leaveLater(el, s.id);
   const av = el.querySelector(".av");
   sprite(av, FIGURE[figureOf(s)]);
@@ -1257,7 +1257,7 @@ function fill(el, s, q) {
   // the meta row is built with the card and patched, so a tooltip on it survives the 2 s refresh;
   // a session with no context reading shows no ctx bar at all, its time still at the line's right end
   const m = el.querySelector(".meta");
-  const [cx, b, pc] = m.children, fl = m.querySelector(".flags"), ld = m.querySelector(".lead"), has = s.ctx != null;
+  const [cx, b, pc] = [".cx", ".bar", ".pc"].map(k => m.querySelector(k)), fl = m.querySelector(".flags"), ld = m.querySelector(".lead"), has = s.ctx != null;
   ld.hidden = !s.lead;
   if (s.lead) ld.dataset.full = LEAD_SAID;
   [cx, b, pc].forEach(x => { x.hidden = !has; });
@@ -1269,6 +1269,7 @@ function fill(el, s, q) {
     pc.dataset.k = "ctx:" + s.id;
   }
   if (fl.textContent !== flags) fl.textContent = flags;
+  markOpen(el, s.id);
   if (s.credit) { fl.dataset.tip = ""; fl.dataset.full = creditSaid(s.credit); }
   else if ("tip" in fl.dataset) { delete fl.dataset.tip; delete fl.dataset.full; }
   const cw = el.querySelector(".cw"), c = s.cache;
@@ -1308,7 +1309,7 @@ function cacheSaid(c, short) {
 // what a screen reader hears for a card: "my-app, working, 0:42, <its folder>, context 41%"
 function cardLabel(s, st) {
   const bg = s.bg || [];
-  return [s.title, said(s, st).toLowerCase(), s.path, runSince(s) ? "" : s.age,
+  return [s.title, (opens.has(s.id) ? opens.get(s.id).head.replace("…", "") : said(s, st)).toLowerCase(), s.path, runSince(s) ? "" : s.age,
     s.ctx == null ? "" : "context " + pct(s.ctx), s.lead ? "Opus lead" : "", flagsOf(s),
     bg.length ? bgSaid(s) : "", agentsSaid(s).toLowerCase(), s.cache ? cacheSaid(s.cache, true) : ""]
     .filter(Boolean).join(", ");
@@ -1354,7 +1355,7 @@ function cardEl(s, old, q) {
                    '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
                    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
                    '</svg></span><span class="dot" role="img" data-tip></span></span></div>' +
-                   '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
+                   '<div class="meta"><span class="op" aria-hidden="true" hidden><i></i><b></b></span><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
                    '<span class="lead" data-tip hidden>Opus lead</span><span class="flags"></span><span class="age"></span></div></div>';
   }
   fill(el, s, q);
@@ -1509,7 +1510,6 @@ function render() {
       if (bubble) {
         const card = [...document.querySelectorAll(".card[data-id]")].find(c => c.dataset.id === bubble.dataset.for);
         if (!card) sayGone();
-        else if (bubble.classList.contains("think")) { bubble.style.animation = "none"; placeThink(bubble, card); }
         else { bubble.style.animation = "none"; if (!top) list.append(bubble); placeSay(bubble, card); }
       }
       if (revealing) els.forEach(e => { if (!before.has(e)) { e.classList.remove("enter"); void e.offsetWidth; e.classList.add("enter"); } });
@@ -1522,9 +1522,6 @@ function render() {
     if (tip && !document.body.contains(tipTarget)) tipHide();
   }
   fit();
-  // the bubble of a session starting goes once its card shows the session open
-  const th = document.querySelector(".say.think"), ths = th && find(th.dataset.for);
-  if (th && (!ths || ths.status)) { clearTimeout(sayJob); th.remove(); }
   if (scrollToAside && rest.length && !top) {
     scrollToAside = false;
     const r = $("sect").getBoundingClientRect(), l = list.getBoundingClientRect();
@@ -2266,58 +2263,54 @@ function say(card, text, err, wait, avoid, show) {
   // a success leaves by itself; an error stays until the next click or Esc
   if (!err && !wait) sayJob = setTimeout(sayGone, 5000);
 }
-// r.fresh: a held name's card was opened again, and the new session's card says the rest (announced, as "+" does)
-const reply = card => r => r && (r.fresh ? announce(r.t) : r.opening ? think(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
-// the longest a bubble waits for its session to show open: agent-panel.pyw LAUNCH_WAIT, after which a launch counts
-// as over there too
-const THINK_WAIT = 8000;
-// "Opening…" over the card's name, in a bubble out of the card's hero; it goes once the card shows the session open
-// (render()), at the next click or Esc, or after THINK_WAIT
-function think(card, r) {
-  const s = card && find(card.dataset.id);
-  if (!s || !document.body.contains(card)) return say(card, r.t, r.err);
+// r.fresh: a held name's card was opened again, and the new session's card says the rest (announced, as "+" does);
+// any answer but r.opening ends the card's "Opening…" shown at the press
+const reply = card => r => {
+  if (card && card.dataset.id && !(r && r.opening)) openEnd(card.dataset.id);
+  return r && (r.fresh ? announce(r.t) : r.opening ? opening(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
+};
+// A closed session being opened (asked 2026-12-16: a double click showed nothing while Claude Code took seconds to
+// start, so the card was clicked again and again). Its card shows a turning ring and "Opening…" beside its hero from
+// the press (before Python answers, since open() may take seconds) until its terminal's window is on screen:
+// agent-panel.pyw watch_shown() then calls app.opened(); a failure says why under the card and ends it too. While it
+// shows, a click, a double click, Enter or Space on that card does nothing, so neither a second session nor a
+// "Double-click to open it." comes; other cards stay as they are. The status is said once, in #live (role=status).
+// The fixed line alone, no changing lines (mindmap waiting.md): the list around the card is still in use.
+// OPEN_WAIT, past agent-panel.pyw OPEN_CEILING (30 s), ends it even if no word comes.
+const OPEN_WAIT = 35000;
+const cardById = id => [...document.querySelectorAll(".card[data-id]")].find(c => c.dataset.id === id);
+function markOpen(el, id) {
+  const o = opens.get(id), op = el.querySelector(".op");
+  el.classList.toggle("opening", !!o);
+  op.hidden = !o;
+  if (o && op.lastChild.textContent !== o.head) op.lastChild.textContent = o.head;
+}
+function openMark(id) {
+  const el = cardById(id), s = find(id);
+  if (!el || !s) return;
+  markOpen(el, id);
+  const st = stateOf(s), d = el.querySelector(".dot");
+  d.dataset.full = dotTip(s, st);
+  el.setAttribute("aria-label", cardLabel(s, st));
+}
+function openStart(id, head) {
+  const o = opens.get(id);
+  if (o) o.head = head;
+  else opens.set(id, {head, job: setTimeout(() => openEnd(id), OPEN_WAIT)});
+  openMark(id);
+}
+function openEnd(id) {
+  const o = opens.get(id);
+  if (!o) return;
+  clearTimeout(o.job);
+  opens.delete(id);
+  openMark(id);
+}
+// open() or back() started it: said once, the card's "Opening…" (or "Opening with Claude…") kept until opened()
+function opening(card, r) {
   announce(r.t);
   sayGone();
-  const b = document.createElement("div");
-  b.className = "say think";
-  b.dataset.for = s.id;
-  b.innerHTML = "<b></b><span></span><i></i><i></i>";
-  b.querySelector("b").textContent = r.opening;
-  b.querySelector("span").textContent = s.title;
-  document.body.append(b);
-  placeThink(b, card);
-  sayJob = setTimeout(sayGone, THINK_WAIT);
-}
-// The bubble sits up and to the left of the hero's head, as far left as the window allows, its lower edge just above
-// the card's title row; on top, where nothing is above a tab, it hangs under the tab. Two rounds lead from its edge to
-// the head. It never leaves the window, the top card's included.
-function placeThink(b, card) {
-  const av = card.querySelector(".av:not([hidden])"), r = (av || card).getBoundingClientRect();
-  const w = b.offsetWidth, h = b.offsetHeight, top = onTop();
-  // the head: the figure's upper middle (head and cap take the top two thirds of the drawing)
-  const hx = av ? r.left + r.width / 2 : r.left + 20, hy = av ? r.top + r.height * (top ? .9 : .22) : r.top + 10;
-  const x = Math.max(4, Math.min(hx - 46, innerWidth - w - 4));
-  const y = top ? Math.min(hy + 14, innerHeight - h - 4) : Math.max(4, hy - 14 - h);
-  b.style.left = x + "px";
-  b.style.top = y + "px";
-  // the trail leaves the bubble's edge nearest the head and ends just short of it
-  const ax = Math.max(x + 18, Math.min(hx - 16, x + w - 18)), ay = top ? y : y + h;
-  const ex = hx - 5, ey = top ? hy + 3 : hy - 4;
-  b.style.transformOrigin = `${ax - x}px ${top ? "0" : "100%"}`;
-  b.querySelectorAll("i").forEach((d, k) => {
-    const f = k ? .78 : .38, size = k ? 5 : 8;
-    d.style.width = d.style.height = size + "px";
-    d.style.left = ax - x + (ex - ax) * f - size / 2 - 1 + "px";  // from inside the bubble's 1 px border
-    d.style.top = ay - y + (ey - ay) * f - size / 2 - 1 + "px";
-  });
-}
-// while the list scrolls the bubble follows its card, and goes once the card is out of the visible list
-function thinkFollow() {
-  const b = document.querySelector(".say.think");
-  if (!b) return;
-  const card = [...document.querySelectorAll(".card[data-id]")].find(c => c.dataset.id === b.dataset.for);
-  const l = (card && card.closest("#list, #drop") || $("list")).getBoundingClientRect(), r = card && card.getBoundingClientRect();
-  if (!r || r.bottom < l.top || r.top > l.bottom) sayGone(); else placeThink(b, card);
+  if (card && card.dataset.id) openStart(card.dataset.id, r.opening);
 }
 
 // ----- tooltip (mindmap tooltip.md: opens on movement after ~400 ms, leaves by itself after ~3 s) -----
@@ -2999,15 +2992,17 @@ addEventListener("blur", () => quietSet(false));
 for (const box of [list, $("drop")]) {
 box.addEventListener("click", e => {
   const c = cardOf(e);
-  if (!c || e.detail > 1 || pressOn !== c.dataset.id) return;
+  if (!c || e.detail > 1 || pressOn !== c.dataset.id || opens.has(c.dataset.id)) return;
   const p = api().click(c.dataset.id);
   firstClick = {id: c.dataset.id, p};
   p.then(r => setTimeout(() => { if (Date.now() - dblAt > (state.dbl || 500) + 100) reply(c)(r); }, (state.dbl || 500) + 50));
 });
 box.addEventListener("dblclick", e => {
   const c = cardOf(e);
-  if (!c || pressOn !== c.dataset.id) return;
+  if (!c || pressOn !== c.dataset.id || opens.has(c.dataset.id)) return;
   dblAt = Date.now();
+  const s = find(c.dataset.id);
+  if (s && !s.status && s.here) openStart(s.id, "Opening…");
   // nothing to open (its folder is gone, or it is open already): the single click's answer stands
   const first = firstClick && firstClick.id === c.dataset.id ? firstClick.p : Promise.resolve(null);
   api().open(c.dataset.id).then(r => r ? reply(c)(r) : first.then(reply(c)));
@@ -3026,7 +3021,12 @@ box.addEventListener("keydown", e => {
   const c = e.target.closest && e.target.closest(".card[data-id]"), s = c && find(c.dataset.id);
   if (!s) return;
   // a held key repeats about 30 times a second: only its first press counts, or a closed card opened once per repeat
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return; (s.status || !s.here ? api().click(s.id) : api().open(s.id)).then(reply(c)); }
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || opens.has(s.id)) return;
+    if (!s.status && s.here) openStart(s.id, "Opening…");
+    (s.status || !s.here ? api().click(s.id) : api().open(s.id)).then(reply(c));
+  }
   else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     e.preventDefault();
     const r = c.getBoundingClientRect();
@@ -3041,7 +3041,7 @@ list.addEventListener("pointermove", () => { hovering = true; });
 list.addEventListener("pointerleave", () => { hovering = false; lastKey = null; render(); });
 // the keyboard leaving the list ends its hold (a move between two cards keeps it: render() checks again)
 list.addEventListener("focusout", letGo);
-list.addEventListener("scroll", () => { tipHide(); peekHide(); thinkFollow(); if (quiet) quiet = false; else closeMenu(); });
+list.addEventListener("scroll", () => { tipHide(); peekHide(); if (quiet) quiet = false; else closeMenu(); });
 $("drop").addEventListener("scroll", () => { tipHide(); peekHide(); sayGone(); closeMenu(); });
 // a window raised over the panel sends no pointerleave, so losing focus ends the hold as well;
 // on top it also closes the list under the strip, as a dropdown does
@@ -3370,10 +3370,11 @@ function placeHide() {
 function sayLate(r, sid) {
   const card = sid ? document.querySelector('.card[data-id="' + CSS.escape(sid) + '"]') : null;
   if (r && r.gone) { if (card && document.querySelector('.say[data-for="' + CSS.escape(sid) + '"]')) sayGone(); return; }
+  if (r && r.err && sid) openEnd(sid);
   if (r && !(r.card && !card)) say(card, r.t, r.err, r.stay);
 }
 window.app = { update(st) { state = Object.assign(st, {ready: !!st.scanned}); render(); drawUpd(); drawAbout(); drawSizes(); if (xp) peekAsk(); }, dock: setDock, col: colHover,
-  say: sayLate,
+  say: sayLate, opened: openEnd,
   // kept across an update's restart (agent-panel.pyw save_restore()): the search typed
   snapshot: () => JSON.stringify({q: $("q").value}),
   restore(s) { if (s && typeof s.q === "string" && s.q !== $("q").value) { $("q").value = s.q; $("qx").hidden = !s.q; render(); } } };
