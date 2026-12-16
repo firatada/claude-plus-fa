@@ -334,21 +334,24 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 .say .avoid p.fix { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .say .notes, .say .ub i { transition: none; } }
 .say.up::before { top: auto; bottom: -5px; transform: rotate(225deg); }
-/* a closed session being opened (opens): a turning ring and "Opening…" first on the card's second line, beside its
-   hero (on top, the tab's one row), from the press until its terminal's window is on screen; it fades in, and under
-   reduced motion the ring stands still and the word carries it (mindmap login.md, "The button spins from the press
-   until the page is gone") */
-.meta > .op:not([hidden]) { display: flex; align-items: center; gap: 5px; color: var(--blue); font-weight: 600; animation: fade .16s var(--ease); }
-.op i { flex: none; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent;
-        border-radius: 50%; animation: spin .8s linear infinite; }
+/* a closed session being opened (opens): a turning ring alone, in the state sign's column at the title row's right end
+   (asked 2026-12-16: the first build's ring and "Opening…" on the second line crowded ctx, bar, percent and age), from
+   the press until its terminal's window is on screen. The second line stays as at rest and nothing moves: .op is a
+   zero-width box after the slot (its -6 px cancels the row's gap), the ring hangs from its right edge over the dot or
+   the dashes, which keep their room but hide; with neither, over the hover arrow's room (--r, markOpen()), which the
+   title never takes. A tab, whose hero hides the dot, keeps that 10 px column empty at rest for it. The words are the
+   card's label, the tooltip and one #live line. It fades in; under reduced motion it stands still (mindmap login.md,
+   "The button spins from the press until the page is gone") */
+.op { flex: none; position: relative; width: 0; height: 10px; margin-left: -6px; color: var(--blue); }
+.op[hidden] { display: none; }
+.op i { position: absolute; top: 0; right: var(--r, 0px); width: 10px; height: 10px; border: 2px solid currentColor;
+        border-right-color: transparent; border-radius: 50%; animation: fade .16s var(--ease), spin .8s linear infinite; }
 .card.opening { cursor: progress; }
-/* a tab: before the title, right beside the hero; the words give way with … rather than leave the tab */
-body.top #list .card.opening .meta { order: -1; flex: 0 1 auto; min-width: 0; }
-body.top #list .meta > .op { flex: 0 1 auto; min-width: 0; }
-body.top #list .card.opening .t { min-width: 40px; }  /* the session's name keeps a start */
-body.top #list .op b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.opening :is(.dot, .ox), .card.here.opening .arrow { visibility: hidden; }
+body.top #list .av:not([hidden]) + .body .st { padding-right: 10px; }
+body.top #list .op i { right: 0; }
 @keyframes fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .op i, .meta > .op:not([hidden]) { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .op i { animation: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(.85); } }
 
 /* a paste waiting for its Enter: a speech bubble out of the header's hero, just under it, over free space (nothing
@@ -1354,8 +1357,8 @@ function cardEl(s, old, q) {
                    '<span class="ox" role="img" data-tip hidden>' +
                    '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" ' +
                    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4.38"/>' +
-                   '</svg></span><span class="dot" role="img" data-tip></span></span></div>' +
-                   '<div class="meta"><span class="op" aria-hidden="true" hidden><i></i><b></b></span><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
+                   '</svg></span><span class="dot" role="img" data-tip></span></span><span class="op" aria-hidden="true" data-tip hidden><i></i></span></div>' +
+                   '<div class="meta"><span class="cx">ctx</span><span class="bar"><i></i></span><span class="pc"></span>' +
                    '<span class="lead" data-tip hidden>Opus lead</span><span class="flags"></span><span class="age"></span></div></div>';
   }
   fill(el, s, q);
@@ -2270,12 +2273,14 @@ const reply = card => r => {
   return r && (r.fresh ? announce(r.t) : r.opening ? opening(card, r) : say(card, r.t, r.err, r.stay, r.avoid, r.show));
 };
 // A closed session being opened (asked 2026-12-16: a double click showed nothing while Claude Code took seconds to
-// start, so the card was clicked again and again). Its card shows a turning ring and "Opening…" beside its hero from
+// start, so the card was clicked again and again). Its card shows a turning ring in its state sign's place on the
+// title row (the ring alone, asked the same day: the first build's "Opening…" on the second line crowded it) from
 // the press (before Python answers, since open() may take seconds) until its terminal's window is on screen:
 // agent-panel.pyw watch_shown() then calls app.opened(); a failure says why under the card and ends it too. While it
 // shows, a click, a double click, Enter or Space on that card does nothing, so neither a second session nor a
 // "Double-click to open it." comes; other cards stay as they are. The status is said once, in #live (role=status).
-// The fixed line alone, no changing lines (mindmap waiting.md): the list around the card is still in use.
+// No words on the card, the maintainer's call against mindmap waiting.md's fixed line: the card's label, the ring's
+// tooltip and #live carry "Opening…"; no changing lines either, as the list around the card is still in use.
 // OPEN_WAIT, past agent-panel.pyw OPEN_CEILING (30 s), ends it even if no word comes.
 const OPEN_WAIT = 35000;
 const cardById = id => [...document.querySelectorAll(".card[data-id]")].find(c => c.dataset.id === id);
@@ -2283,14 +2288,18 @@ function markOpen(el, id) {
   const o = opens.get(id), op = el.querySelector(".op");
   el.classList.toggle("opening", !!o);
   op.hidden = !o;
-  if (o && op.lastChild.textContent !== o.head) op.lastChild.textContent = o.head;
+  if (!o) return;
+  // over the dot or the dashes; with neither but other marks in the slot, just left of them, where the hidden hover
+  // arrow keeps room (a tab: always its reserved column, CSS)
+  const st = el.querySelector(".st"), sign = [".dot", ".ox"].some(k => st.querySelector(k).offsetWidth);
+  op.style.setProperty("--r", sign || !st.offsetWidth ? "0px" : st.offsetWidth + 4 + "px");
 }
 function openMark(id) {
   const el = cardById(id), s = find(id);
   if (!el || !s) return;
   markOpen(el, id);
   const st = stateOf(s), d = el.querySelector(".dot");
-  d.dataset.full = dotTip(s, st);
+  d.dataset.full = el.querySelector(".op").dataset.full = dotTip(s, st);
   el.setAttribute("aria-label", cardLabel(s, st));
 }
 function openStart(id, head) {
@@ -2541,9 +2550,9 @@ let peekDone = null, px = -1, py = -1;
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse" || (e.clientX === px && e.clientY === py)) return;
   px = e.clientX; py = e.clientY;
-  // the status signs (the cache mark, the badge, the dashes, the dot) have their own tooltip: one thing at a time
+  // the status signs (the cache mark, the badge, the dashes, the dot, the opening ring) have their own tooltip: one thing at a time
   // opens over a card
-  if (e.target.closest && e.target.closest(".cw, .bgw, .ox, .dot")) { if (peekCard) peekHide(); return; }
+  if (e.target.closest && e.target.closest(".cw, .bgw, .ox, .dot, .op")) { if (peekCard) peekHide(); return; }
   if (peekCard && inZone(e.target)) {
     clearTimeout(leaveJob); leaveJob = null;
     if (peekJob && Math.hypot(px - restX, py - restY) > PEEK_STILL) peekWait();  // not at rest yet
