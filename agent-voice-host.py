@@ -40,6 +40,7 @@ COLS, ROWS = 120, 40
 VOICE_WORDS = ("keep holding", "listening", "transcribing", "speech", "audio", "voice", "microphone",
                "sign in", "log in", "/login", "not available", "unavailable", "failed", "error")
 METER = "▁▂▃▄▅▆▇█"
+PLAIN = ("default", "default", False, False, False)  # VoiceHost.style() of text typed into the prompt
 # Sequences pyte does not know and would draw as text ('u', 'q') or misread as colours:
 # the kitty keyboard protocol (CSI < u, CSI > 5 u, CSI ? u), XTVERSION (CSI > 0 q),
 # modifyOtherKeys (CSI > 4 ; 2 m).
@@ -98,15 +99,24 @@ class Screen(pyte.Screen if pyte else object):
         self.title_text = param
 
     def select_graphic_rendition(self, *attrs, **kw):
-        # pyte drops SGR 2 (dim); Claude Code draws its placeholder dim, so keep it as italics
-        out = []
-        for a in attrs:
+        # pyte drops SGR 2 (dim); Claude Code up to 2.1.347 draws its placeholder dim, so keep it as italics. The
+        # parameters of a 38/48 colour (5;n or 2;r;g;b) go through as they are: turning their 2 into 3 broke every
+        # true colour (38;2;95;95;95 was read as 38, 3, 95: bright magenta) and hid 2.1.348's grey placeholder
+        out, i = [], 0
+        while i < len(attrs):
+            a = attrs[i]
+            if a in (38, 48) and i + 1 < len(attrs):
+                n = {5: 3, 2: 5}.get(attrs[i + 1], 1)
+                out += attrs[i:i + n]
+                i += n
+                continue
             if a == 2:
                 out.append(3)
             elif a == 22:
                 out += [22, 23]
             else:
                 out.append(a)
+            i += 1
         super().select_graphic_rendition(*out, **kw)
 
 
@@ -126,6 +136,7 @@ class VoiceHost:
         self.trust_seen = None  # when the unnumbered trust question was first seen
         self.trust_moved = 0.0  # when an arrow key last went to it
         self.pending = ""      # an escape sequence cut by a read, kept for the next one
+        self.hint = set()      # the looks (style()) of the empty prompt's placeholder: never typed text (learn_empty())
 
     # ---- process ----
     def start(self):
@@ -270,9 +281,34 @@ class VoiceHost:
                         return y, [(row[x].data, row[x].italics) for x in range(self.cols)]
         return None
 
+    @staticmethod
+    def style(cell):
+        return cell.fg, cell.bg, cell.bold, cell.italics, cell.reverse
+
+    def learn_empty(self):
+        """On a prompt known to be empty (a fresh Claude Code, cleared), the look of whatever is drawn in it is its
+        placeholder's: typed() leaves cells drawn that way out from now on. Text in the plain look is never learned,
+        so typed text is never hidden. Claude Code 2.1.347 draws the placeholder dim, 2.1.348 in a grey true colour;
+        learning it works for either and for a version still to come. Answers what typed() reads now ("" when the
+        placeholder is known)."""
+        pc = self.prompt_cells()
+        if not pc:
+            return None
+        with self.lock:
+            buf = self.screen.buffer
+            y = pc[0]
+            while y < self.rows:
+                row = buf[y]
+                if y > pc[0] and "".join(row[x].data for x in range(self.cols)).strip().startswith("─"):
+                    break
+                self.hint |= {self.style(row[x]) for x in range(2 if y == pc[0] else 0, self.cols)
+                              if row[x].data.strip() and self.style(row[x]) != PLAIN}
+                y += 1
+        return self.typed()
+
     def typed(self):
-        """What is really in the prompt: the prompt's lines with dim text (the placeholder) left out.
-        None when no prompt is drawn."""
+        """What is really in the prompt: the prompt's lines with the placeholder left out (dim text, and text drawn as
+        the empty prompt's placeholder was: learn_empty()). None when no prompt is drawn."""
         pc = self.prompt_cells()
         if not pc:
             return None
@@ -286,7 +322,8 @@ class VoiceHost:
                 s = "".join(row[x].data for x in range(self.cols))
                 if y > y0 and s.strip().startswith("─"):
                     break
-                chars = "".join(row[x].data if not row[x].italics else " " for x in range(self.cols))
+                chars = "".join(" " if row[x].italics or self.style(row[x]) in self.hint else row[x].data
+                                for x in range(self.cols))
                 if y == y0:
                     chars = re.sub(r"^\s*[>❯]\s?", "", chars, count=1)
                 out.append(chars.strip())
@@ -399,6 +436,7 @@ LISTEN_WAIT_S = 4.0    # no "listening…" or level meter this long after the fi
 BEAT_S = 1.5           # the page reads at least this often while Space is held; past it the hold is let go
 MAX_HOLD_S = 300       # a hold is let go after this long whatever the page says
 SLOT_WAIT_S = 2.0      # a new hold waits this long for the last take's prompt to be emptied
+BASE_WAIT_S = 0.5      # a hold waits this long for text left in the prompt to go; what stays is left out of the take
 CLEAR_ROUNDS = 10      # the prompt is cleared again up to this many times while each round still takes text out
 NOT_EMPTIED = "the last take's prompt was not emptied yet"
 TRUST_SETTLE_S = 1.0   # the unnumbered trust question gets no key until it has been on screen this long
@@ -587,6 +625,14 @@ def base_of(status):
     return {x for x in segments(status) if not any(q in x.lower() for q in QUIET_NOTES)}
 
 
+def without_base(text, base):
+    """A take's words: the prompt's text less what it held before the take began (`base`, which a take never reads).
+    A placeholder base is gone once words come; text left by a clear stays in front of them."""
+    if base and text.startswith(base):
+        return text[len(base):].lstrip()
+    return text
+
+
 def note_for(why):
     """The line the answer box shows when the hidden Claude Code cannot do a take and no Voice to Text server is set
     (so nothing takes it over): `why` (hold()'s or read()'s reason) in the user's words."""
@@ -675,7 +721,11 @@ class Dictation:
             return self._failed(h, "Claude Code did not show its prompt within %d s" % START_WAIT_S)
         time.sleep(1.0)  # let it finish drawing
         h.clear_line()
-        h.wait_for(lambda: h.typed() == "", 3)
+        time.sleep(0.3)
+        # nothing was ever typed into this prompt: what it shows now is the placeholder, whatever its look
+        left = h.learn_empty() if hasattr(h, "learn_empty") else ""
+        if left:
+            self.log("its empty prompt reads %d characters in the plain look; takes leave them out" % len(left))
         with self.lock:
             if self.state != "starting":  # stopped meanwhile
                 threading.Thread(target=self._end, args=(h,), daemon=True).start()
@@ -758,20 +808,27 @@ class Dictation:
                 return self._whisper(why)
             h = self.host
         # what a take reads is the whole prompt: text an earlier clear left there would come back as this take's
-        # start, in whatever answer box this hold is in (2026-12-15), so the prompt must be empty before a Space goes
-        if h.typed():
-            self.log("text left in the hidden prompt before a take (%d characters): emptying it" % len(h.typed()))
+        # start, in whatever answer box this hold is in (2026-12-15), so the prompt is emptied before a Space goes.
+        # Whatever stays (text no Ctrl+U takes out, a placeholder drawn in a look not known) is the take's `base`:
+        # read() leaves it out, so it never goes into an answer box, and it never stops a take (2026-12-16: 2.1.348's
+        # grey placeholder read as 25 characters made every take "not emptied")
+        base = h.typed() or ""
+        if base:
+            self.log("text left in the hidden prompt before a take (%d characters): emptying it" % len(base))
             h.clear_line()
-            if not h.wait_for(lambda: h.typed() in ("", None), 1.0):
-                return self._whisper(NOT_EMPTIED)
+            h.wait_for(lambda: not h.typed(), BASE_WAIT_S)
+            base = h.typed() or ""
+            if base:
+                self.log("%d characters stay in the hidden prompt: left out of this take" % len(base))
+                h.key("\x05")  # Ctrl+E: the take's words go after them
         with self.lock:
             if self.take or self.host is not h:
                 return self._whisper(NOT_EMPTIED if self.take else "the hidden Claude Code changed")
             self.n += 1
             now = time.monotonic()
             t = self.take = {"n": self.n, "t0": now, "beat": now, "released": None, "listened": None, "first": None,
-                             "text": "", "changed": now, "base": base_of(h.status()), "stop": threading.Event(),
-                             "host": h, "end": None, "spaces": 0}
+                             "text": "", "changed": now, "status": base_of(h.status()), "stop": threading.Event(),
+                             "host": h, "end": None, "spaces": 0, "base": base}
         threading.Thread(target=self._spaces, args=(t,), daemon=True).start()
         return {"ok": True}
 
@@ -848,7 +905,8 @@ class Dictation:
                 if not h.alive():
                     break
                 h.clear_line()
-                if h.wait_for(lambda: h.typed() in ("", None), 1.0):
+                # back to what it held before the take (a placeholder of a look not known, text no clear takes out)
+                if h.wait_for(lambda: h.typed() in ("", None, t.get("base") or ""), 1.0):
                     left = None
                     break
                 n = len(h.typed() or "")
@@ -886,8 +944,8 @@ class Dictation:
                     err = "its screen could not be read (no prompt line)"
                     self.state, self.why = "failed", err
                 else:
-                    text = typed
-            new = [s for s in segments(status) if s not in t["base"]]
+                    text = without_base(typed, t["base"])
+            new = [s for s in segments(status) if s not in t["status"]]
             low = " | ".join(new).lower()
             note = "" if (text or "").strip() else next((s for s in new if any(q in s.lower() for q in QUIET_NOTES)), "")
             if not err and not note:

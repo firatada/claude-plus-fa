@@ -29,7 +29,7 @@ def main():
             print(h.text())
             return 1
         time.sleep(1.5)
-        say("placeholder only, typed =", repr(h.typed()))
+        say("placeholder only, typed =", repr(h.learn_empty()), "(its look learned:", h.hint, ")")
         h.key("probe text")
         h.wait_for(lambda: h.typed() == "probe text", 3)
         say("after typing, typed =", repr(h.typed()))

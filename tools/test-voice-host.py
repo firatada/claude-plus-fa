@@ -30,6 +30,7 @@ m.own_cwd = lambda sid, claude_dir=None: _real_own_cwd(sid, claude_dir or HOME_T
 m.RATE_S, m.GUARD_S, m.SETTLE_S, m.RELEASE_MIN_S = 0.01, 0.2, 0.08, 0.08
 m.FINAL_WAIT_S, m.LISTEN_WAIT_S, m.BEAT_S, m.SLOT_WAIT_S = 1.2, 0.5, 0.4, 0.6
 m.RESTART_GAPS = (0.2, 0.4)
+m.BASE_WAIT_S = 0.2
 
 fails = 0
 count = 0
@@ -48,7 +49,7 @@ class Fake:
     Spaces keep coming; 200 ms without one ends the hold, "Transcribing…" for a moment, then the final text."""
 
     def __init__(self, words="merhaba dünya nasılsın", listen=True, note="", error="", unreadable=False,
-                 start_fails=False, meter_only=False, wrap=0, stuck=False):
+                 start_fails=False, meter_only=False, wrap=0, stuck=False, placeholder=""):
         self.words, self.listen, self.note, self.error = words.split() if words else [], listen, note, error
         self.meter_only, self.meter = meter_only, False  # 2.1.334: no "listening…", only the level meter
         self.unreadable, self.start_fails = unreadable, start_fails
@@ -60,6 +61,10 @@ class Fake:
         # wrap: the prompt wraps every `wrap` characters and Ctrl+U deletes one wrapped row only, as Claude Code does
         # (the real clear_line() is used); stuck: Ctrl+U deletes nothing; left: what the last clear left in the prompt
         self.wrap, self.stuck, self.left = wrap, stuck, ""
+        # placeholder: what an empty prompt reads as when its placeholder's look is not known (2.1.348's grey one
+        # before 2026-12-16): no Ctrl+U takes it out, the first words replace it
+        self.placeholder = placeholder
+        self.final = False  # the hold's final text is in: it stays as it is until a key changes it
         if wrap or stuck:
             self.clear_line = lambda: m.VoiceHost.clear_line(self)
 
@@ -81,8 +86,8 @@ class Fake:
         with self.lock:
             self.keys.append(s)
             if s == " ":
-                if not self.spaces:
-                    self.left = self.text  # a new hold starts on whatever the prompt holds
+                if not self.spaces or time.monotonic() - self.spaces[-1] > 0.2:  # Claude Code's hold ends at 200 ms
+                    self.left, self.spaces, self.final = self.text, [], False  # on whatever the prompt holds
                 self.spaces.append(time.monotonic())
             elif s == "\x15" and not self.stuck:  # Ctrl+U: the last wrapped row goes
                 cut = len(self.text) % self.wrap or self.wrap if self.wrap else len(self.text)
@@ -122,13 +127,13 @@ class Fake:
                 self.text = " ".join([self.left] + self.words[:n]).strip()
             elif now - sp[-1] < 0.2:
                 self.st = "Transcribing…"
-            else:
-                self.st = self.note
+            elif not self.final:
+                self.st, self.final = self.note, True
                 self.text = " ".join([self.left] + self.words).strip()
 
     def typed(self):
         self.sim()
-        return None if self.unreadable else self.text
+        return None if self.unreadable else self.text or self.placeholder
 
     def metering(self):
         self.sim()
@@ -367,7 +372,8 @@ f.words = "buradaki".split()
 phases, r = take(d, 0.6)
 check("the next take holds only its own words", r and r["phase"] == "done" and r["text"] == "buradaki", r)
 
-# 13c. text the clear could not take out is never a take's start: the next hold is refused with the note, and logged
+# 13c. text the clear could not take out is never a take's start, and never stops a take: the next take leaves it
+# out and holds only its own words (before 2026-12-16 it was refused, "not emptied")
 f = Fake(words=long_words, stuck=True)
 d, log = make_dictation(f)
 ready(d)
@@ -376,11 +382,35 @@ slot_free(d)
 check("stuck prompt: the failed clear is logged with what was left", any(
     "could not be emptied" in x and "characters left" in x for x in log), log)
 f.words = "buradaki".split()
-a = d.hold()
-check("stuck prompt: the next hold is not taken, nothing of the old text read", a.get("whisper") and
-      "not emptied" in a["whisper"] and d.read()["phase"] == "idle", a)
-check("stuck prompt: its note says the last dictation is finishing",
-      m.note_for(a.get("whisper", "")).startswith("The last dictation"), a)
+seen = []
+_read = d.read
+d.read = lambda: seen.append(_read()) or seen[-1]
+phases, r = take(d, 0.6)
+d.read = _read
+check("stuck prompt: the next take is taken and holds only its own words",
+      r and r["phase"] == "done" and r["text"] == "buradaki", (phases, r))
+check("stuck prompt: no read of that take shows the old text", seen and not any(
+    "Burası" in x["text"] for x in seen), [x["text"][:30] for x in seen])
+check("stuck prompt: what stayed is logged as left out", any("left out of this take" in x for x in log), log)
+
+# 13d. 2026-12-16: Claude Code 2.1.348 drew its placeholder grey, not dim; read as 25 characters of text it made
+# every hold "not emptied" and each take went to Voice to Text. A placeholder whose look is not known never stops a
+# take and never comes into the answer box
+f = Fake(words="merhaba dünya", placeholder='Try "refactor <filepath>"')
+d, log = make_dictation(f)
+ready(d)
+seen = []
+_read = d.read
+d.read = lambda: seen.append(_read()) or seen[-1]
+phases, r = take(d, 0.6)
+d.read = _read
+check("unknown placeholder: the take is taken, its own words only",
+      r and r["phase"] == "done" and r["text"] == "merhaba dünya", (phases, r))
+check("unknown placeholder: no read shows it", seen and not any("Try" in x["text"] for x in seen),
+      [x["text"] for x in seen])
+f.words = []
+phases, r = take(d, 0.6)
+check("unknown placeholder, nothing said: nothing goes in", r and r["phase"] == "done" and r["text"] == "", (phases, r))
 
 # 14. pywinpty or pyte missing: never starts, whisper with the reason
 m.MISSING = "pywinpty or pyte is not installed (test)"
@@ -575,6 +605,38 @@ check("trust, unnumbered: Enter once the cursor shows on Yes",
       h.answer_trust() and h.sent[-1] == "\r" and h.sent.count("\r") == 1 and h.trusted, h.sent)
 h = trust_host(" Some other screen\n")
 check("no trust question: nothing sent", not h.answer_trust() and h.sent == [], h.sent)
+
+# the real screen (pyte, a user package: the user site is added for this part only): Claude Code's empty prompt as
+# 2.1.347 (dim) and 2.1.348 (grey true colour) draw it, bytes as captured on 2026-12-16; after learn_empty() it reads
+# empty, typed text still reads, and true colours are read as colours
+import site  # noqa: E402
+if site.getusersitepackages() not in sys.path:
+    sys.path.append(site.getusersitepackages())
+s2 = importlib.util.spec_from_file_location("agent_voice_host_screen", os.path.join(ROOT, "agent-voice-host.py"))
+ms = importlib.util.module_from_spec(s2)
+s2.loader.exec_module(ms)
+RULE = "\x1b[38;2;138;138;138m" + "─" * 120 + "\x1b[39m"
+EMPTY = {
+    "2.1.347": '❯\xa0\x1b[2mTry\x1b[7G"write\x1b[14Ga\x1b[16Gtest\x1b[21Gfor\x1b[25G<filepath>"\x1b[22m',
+    "2.1.348": '❯\xa0\x1b[38;2;95;95;95mTry\x1b[7G"refactor\x1b[17G<filepath>"\x1b[39m',
+}
+if ms.MISSING:
+    check("pyte and pywinpty importable for the screen checks", False, ms.MISSING)
+else:
+    for ver, line in EMPTY.items():
+        h = ms.VoiceHost(cols=120, rows=10)
+        h.proc = SimpleNamespace(write=lambda d: None)
+        h.stream.feed("\r\n" + RULE + "\r\n" + line + "\r\n" + RULE)
+        left = h.learn_empty()
+        check(ver + ": the empty prompt reads empty", left == "" and h.typed() == "", (left, h.typed()))
+        h.stream.feed("\x1b[3;3Habc def\x1b[K")
+        check(ver + ": typed text still reads", h.typed() == "abc def", h.typed())
+    h = ms.VoiceHost(cols=120, rows=10)
+    h.stream.feed("\x1b[38;2;95;95;95mx\x1b[38;5;196my\x1b[2mz")
+    b = h.screen.buffer[0]
+    check("true colour and 256 colours read as colours, dim kept as italics",
+          (b[0].fg, b[0].italics, b[1].fg, b[1].italics, b[2].italics) == ("5f5f5f", False, "ff0000", False, True),
+          [(b[i].fg, b[i].italics) for i in range(3)])
 
 shutil.rmtree(HOME_T, ignore_errors=True)
 print("%d checks, %d failed" % (count, fails))

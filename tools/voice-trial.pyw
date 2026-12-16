@@ -97,6 +97,8 @@ class Trial:
             return
         time.sleep(1.0)  # let it finish drawing
         self.host.clear_line()
+        time.sleep(0.3)
+        self.host.learn_empty()  # the placeholder's look (dim up to 2.1.347, grey from 2.1.348) is never read as text
         self.ready = True
         log_line(f"ready in {time.monotonic() - t0:.2f} s")
 
