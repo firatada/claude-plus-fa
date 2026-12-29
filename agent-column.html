@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Agents Column</title>
+<!-- The column of an opened card on the right dock (agent-panel.html, "the opened card"): an opened card with more
+     work than fits ends in "and n more", whose click opens this column left of the panel, its top at the card's
+     top, listing every piece of work still running in that session under the prompt that set it off. agent-panel.pyw
+     fills it (col.fill), sizes the window to what this page measures (up to the screen's bottom, then it scrolls
+     inside) and shows it without the keyboard ever coming here; it closes once the pointer has left both the card
+     and this column, which this page reports (hover). Rows look as in the opened card; Spark tokens as there. -->
+<style>
+:root { --panel: #ffffff; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672; --thumb: #dcdcdc; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+/* the body scrolls, not the page: the page's own bar is drawn over everything, so the thumb drag block's cover
+   could not lie on it (memory/look.md § Scroll bars); the same bar, the same look */
+html { overflow: hidden; }
+body {
+  background: var(--panel); color: var(--text); font: 400 11px/14px "Segoe UI", system-ui, sans-serif;
+  user-select: none; cursor: default; overflow-y: auto; overscroll-behavior: contain;
+}
+body::-webkit-scrollbar { width: 8px; }
+body::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 4px; border: 2px solid var(--panel); }
+/* the window is the box: its border drawn inside, the window region rounds the corners */
+#box { border: 1px solid var(--line); border-radius: 14px; padding: 2px 12px 10px; overflow-wrap: anywhere; }
+.xh { margin-top: 6px; }
+.xq + .xh { margin-top: 10px; }
+.xq, .xw { margin-top: 3px; padding-left: 8px; }
+.xq.in { padding-left: 16px; }
+.xl { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xl b { font-weight: 600; color: var(--text); }
+.x3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="box" aria-hidden="true"></div>
+<script>
+/* thumb drag { the same block, word for word, in agent-reply.html, agent-panel.html, agent-shots.html and
+   agent-column.html (tools/test-thumb-drag.py keeps the copies equal; memory/look.md § Scroll bars). Chromium on
+   Windows puts a held scroll bar thumb back where its drag began once the pointer is some eight bar widths to the
+   side (measured 2026-12-29: 80 px off a 10 px bar, 140 px off an 8 px one), and the page sees no pointer move while
+   its bar is dragged. So while the mouse rests on a thumb a see-through cover lies over it and takes the press; the
+   drag it starts sets the scroll from the pointer's height (or, on a sideways bar, its x) alone, wherever the pointer
+   goes, until the button is let go. The track, the arrows, wheel, keys and touch stay the bar's own. Nothing runs at
+   rest: the cover is placed from pointer moves and goes with the pointer. */
+(() => {
+  const d = document.documentElement, cover = document.createElement("div");
+  cover.id = "thumbcover";
+  cover.setAttribute("aria-hidden", "true");
+  // under the windows' grips (z-index 15), so a grip beside a bar stays at hand
+  cover.style.cssText = "position:fixed;z-index:14;display:none;box-sizing:border-box;margin:0;padding:0;border:0;" +
+    "background:none;cursor:default;user-select:none;-webkit-user-select:none;touch-action:none";
+  d.appendChild(cover);
+  let hot = null, drag = null, owner = null, put0 = "", px = -1, py = -1, wheelJob = 0, wheeled = false;
+  const inside = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+  // the thumb of el's bar (v: the vertical one) in client px, as Chromium draws it (measured at scales 1 to 2.25):
+  // a bar in scrollbar-width/-color has square arrow ends and its thumb inset by a fifth of its width, at least 1.1
+  // widths long; a ::-webkit-scrollbar bar has no ends and a thumb at least 17 px long. Null without a thumb. The
+  // page's own (viewport) bar is drawn over everything, so no cover can lie on it: a page scrolls an element.
+  function thumb(el, v) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const x0 = r.left + el.clientLeft, y0 = r.top + el.clientTop, cw = el.clientWidth, ch = el.clientHeight;
+    const t = Math.round(v ? r.width - el.clientLeft - cw - parseFloat(cs.borderRightWidth) :
+      r.height - el.clientTop - ch - parseFloat(cs.borderBottomWidth));
+    const seen = v ? ch : cw, total = v ? el.scrollHeight : el.scrollWidth, max = total - seen;
+    if (t <= 0 || max < 1 || !seen) return null;
+    const own = cs.scrollbarWidth === "auto" && cs.scrollbarColor === "auto" &&
+      getComputedStyle(el, "::-webkit-scrollbar").width !== "auto";
+    const end = own ? 0 : t + Math.round(t / 5), least = own ? 17 : Math.ceil(t * 1.1);
+    const len = seen - 2 * end, at = v ? el.scrollTop : el.scrollLeft;
+    if (len <= least) return null;
+    const size = Math.min(len, Math.max(least, Math.round(len * seen / total)));
+    const pos = (v ? y0 : x0) + end + (len - size) * Math.min(1, Math.max(0, at / max)), across = v ? x0 + cw : y0 + ch;
+    return {v, max, k: max / Math.max(1, len - size),
+      rect: v ? {x: across, y: pos - 1, w: t, h: size + 2} : {x: pos - 1, y: across, w: size + 2, h: t}};
+  }
+  // the thumb under (x, y) when t, the element there, is a scroller and (x, y) is on its thumb
+  function barAt(t, x, y) {
+    if (!t || t.nodeType !== 1 || t === cover || t === d) return null;
+    if (t.tagName !== "TEXTAREA") {
+      const cs = getComputedStyle(t);
+      if (!/auto|scroll/.test(cs.overflowY + cs.overflowX)) return null;
+    }
+    for (const v of [true, false]) {
+      const g = thumb(t, v);
+      if (g && inside(g.rect, x, y)) return Object.assign(g, {el: t});
+    }
+    return null;
+  }
+  function place(r) {
+    const k = r.x + " " + r.y + " " + r.w + " " + r.h;
+    if (k === put0) return;
+    put0 = k;
+    Object.assign(cover.style, {left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px"});
+  }
+  function show(b) {
+    if (hot && hot.el !== b.el) hot.el.classList.remove("thumbhot");
+    b.el.classList.add("thumbhot");  // the page draws the thumb as hovered (the cover takes the bar's own hover)
+    hot = b; owner = b.el; cover.thumbFor = b.el;
+    place(b.rect);
+    if (cover.style.display !== "block") { cover.style.display = "block"; addEventListener("scroll", onScroll, true); }
+  }
+  function hide() {
+    if (drag || !hot) return;
+    hot.el.classList.remove("thumbhot");
+    hot = null; put0 = "";
+    cover.style.display = "none";
+    removeEventListener("scroll", onScroll, true);
+  }
+  // the thumb moved under a resting pointer (keys, a page's own scroll): the cover follows it or goes
+  function onScroll(e) {
+    if (drag || !hot || e.target !== hot.el) return;
+    const g = thumb(hot.el, hot.v);
+    if (g && inside(g.rect, px, py)) place(g.rect); else hide();
+  }
+  addEventListener("pointermove", e => {
+    px = e.clientX; py = e.clientY;
+    if (drag) return;
+    if (e.pointerType !== "mouse" || e.buttons) { hide(); return; }
+    if (e.target === cover) {
+      const g = hot && thumb(hot.el, hot.v);
+      if (g && inside(g.rect, px, py)) place(g.rect); else hide();
+      return;
+    }
+    const b = barAt(e.target, px, py);
+    if (b) show(b); else hide();
+  }, {capture: true, passive: true});
+  // a press on the cover keeps the keyboard where it was and selects nothing; its click is no click on the page
+  addEventListener("mousedown", e => { if (e.target === cover) e.preventDefault(); }, true);
+  for (const type of ["click", "dblclick", "auxclick"]) addEventListener(type, e => { if (e.target === cover) e.stopImmediatePropagation(); }, true);
+  cover.addEventListener("pointerdown", e => {
+    const g = e.button === 0 && hot && thumb(hot.el, hot.v);
+    if (!g) return;
+    try { cover.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = hot.v ? e.clientY : e.clientX;
+    drag = {el: hot.el, v: hot.v, id: e.pointerId, p0: p, p, s0: hot.v ? hot.el.scrollTop : hot.el.scrollLeft, max: g.max, k: g.k};
+    hot.el.classList.add("thumbheld");  // a page that mirrors this scroll elsewhere lets the held bar lead
+  });
+  cover.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const {el, v} = drag, p = v ? e.clientY : e.clientX;
+    let g = thumb(el, v);
+    if (!g) return;
+    // the content or the window changed under the held thumb: go on from here, so nothing jumps
+    if (g.max !== drag.max || Math.abs(g.k - drag.k) > 1e-6) Object.assign(drag, {p0: drag.p, s0: v ? el.scrollTop : el.scrollLeft, max: g.max, k: g.k});
+    const s = Math.min(g.max, Math.max(0, drag.s0 + (p - drag.p0) * g.k));
+    if (v) el.scrollTop = s; else el.scrollLeft = s;
+    drag.p = p;
+    g = thumb(el, v);
+    if (g) place(g.rect);
+  });
+  function end(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.el.classList.remove("thumbheld");
+    drag = null;
+    const g = hot && thumb(hot.el, hot.v);
+    if (g && inside(g.rect, e.clientX, e.clientY)) place(g.rect); else hide();
+  }
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cover.addEventListener(type, end);
+  // the wheel over the cover turns the bar's scroller, then the cover steps aside so the next turns are the bar's own;
+  // it comes back once the wheel has rested, if the pointer is still on a thumb
+  cover.addEventListener("wheel", e => {
+    if (!hot || drag || e.ctrlKey) return;
+    e.preventDefault();
+    const el = hot.el, k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? (hot.v ? el.clientHeight : el.clientWidth) : 1;
+    hide();
+    wheeled = true;
+    el.scrollBy({left: e.deltaX * k, top: e.deltaY * k, behavior: "instant"});
+  }, {passive: false});
+  addEventListener("wheel", () => {
+    if (!wheeled) return;
+    clearTimeout(wheelJob);
+    wheelJob = setTimeout(() => {
+      wheeled = false;
+      const b = barAt(document.elementFromPoint(px, py), px, py);
+      if (b) show(b);
+    }, 150);
+  }, {capture: true, passive: true});
+  // the pointer on the cover is still over the bar's scroller: its ancestors hear no leave or enter for that, and
+  // when it comes off the cover, each one it really left hears its leave
+  for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointerout", "pointerleave", "mouseout", "mouseleave"]) {
+    addEventListener(type, e => {
+      if (!owner) return;
+      if (e.target === cover) {
+        if (type !== "pointerout" && type !== "mouseout") return;
+        const to = e.relatedTarget, Ev = type === "pointerout" ? PointerEvent : MouseEvent;
+        for (let a = owner; a && a !== d && !(to && a.contains(to)); a = a.parentElement)
+          a.dispatchEvent(new Ev(type === "pointerout" ? "pointerleave" : "mouseleave",
+            {clientX: e.clientX, clientY: e.clientY, relatedTarget: to, pointerId: e.pointerId, pointerType: "mouse", isPrimary: true}));
+        return;
+      }
+      if (e.relatedTarget === cover && e.target.contains && e.target.contains(owner)) e.stopImmediatePropagation();
+    }, true);
+  }
+})();
+/* } thumb drag */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+// how long a piece has run, in words: 45 s, 14 min, 2 h 5 min
+function lasted(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(t / 60), h = Math.floor(m / 60);
+  return t < 60 ? t + " s" : m < 60 ? m + " min" : h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+}
+const since = ms => ms ? lasted(Date.now() - ms) : "";
+// a Workflow's agents under one line naming it, indented under it
+const row = (b, i, all) => (b.wf && (!i || all[i - 1].wf !== b.wf) ?
+                              `<div class="xw"><div class="xl"><b>Workflow</b>${b.flow ? " " + esc(b.flow) : ""}</div></div>` : "") +
+                           `<div class="xq${b.wf ? " in" : ""}"><div class="xl"><b>${esc(b.kind)}</b>${b.what ? " · " + esc(b.what) : ""}` +
+                           (b.since ? ` · <span data-since="${b.since}">${since(b.since)}</span>` : "") + "</div></div>";
+const group = g => `<div class="xh"><div class="xl">${g.last ? "Last Prompt" : g.prompt ? "Earlier Prompt" : "Prompt not found"}</div>` +
+                   (g.prompt ? `<div class="x3">${esc(g.prompt)}</div>` : "") + "</div>" + g.bg.map(row).join("");
+let shown = "";
+window.col = {
+  // the groups, newest prompt first, each with its rows oldest first; returns the height they need, in css px
+  fill(groups) {
+    const h = groups.map(group).join("");
+    if (h !== shown) { shown = h; document.getElementById("box").innerHTML = h; document.body.scrollTop = 0; }
+    return Math.ceil(document.getElementById("box").getBoundingClientRect().height);
+  },
+  // hidden: the pointer is no longer in it, whatever the last event said
+  reset() { inside = false; },
+};
+setInterval(() => { for (const e of document.querySelectorAll("[data-since]")) e.textContent = since(+e.dataset.since); }, 1000);
+let bridged = false, inside = false;
+const tell = on => { if (bridged && on !== inside) { inside = on; window.pywebview.api.hover(on); } };
+document.documentElement.addEventListener("mouseenter", () => tell(true));
+document.documentElement.addEventListener("mouseleave", () => tell(false));
+addEventListener("pointermove", () => tell(true));
+addEventListener("pywebviewready", () => { bridged = true; window.pywebview.api.ready(); });
+</script>
+</body>
+</html>

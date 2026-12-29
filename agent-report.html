@@ -1,0 +1,482 @@
+<!-- Report a Bug: the form, drawn inside the Field Agents panel where the cards are, as the settings view is. Not a
+     page of its own: agent-panel.pyw puts this part into agent-panel.html at its "report" mark (agent-panel-report.py
+     page()). The bug button in the foot (#bug) asks agent-panel.pyw for a report (Api.report_open(): the pictures of
+     the claude-plus windows open at that moment, taken BEFORE this view opens, masked; the version, the PC, the log
+     and the last actions, masked), then shows it here: "What happened?", an optional e-mail, and every part of what
+     Send sends, exactly: the version lines, each picture as it will be sent (Show Text sends that one unmasked,
+     Remove leaves it out, Add Back puts it back), the log and the actions behind a disclosure. Nothing leaves the PC
+     before Send. On top it drops under the bug button, 320 px wide, as the settings do.
+     Rules followed (mindmap design.md and children): design-forms.md (× inside each field; Esc in a field puts back
+     what it held when entered, else closes the view; no browser autofill on the e-mail box; the words box starts
+     one line high and grows as it is typed; the form keeps itself: what was typed stays until it is sent),
+     design-form-validation.md (the form is noValidate; a wrong e-mail is marked when the field is left, an empty
+     "What happened?" at the press of Send, on the field with its reason under it, shaken at every refused press
+     (a colour flash under reduced motion), the first marked field brought into view and focused; Send stays
+     pressable), design.md (a refusal from the server written under Send as role=alert; in a narrow card an action
+     spans its width; what opens, appears or leaves is animated; Esc, the back arrow and the bug button again close
+     the view and give the keyboard back to the bug button; one corner radius), user-facing-text.md (labels name
+     what they touch, headings Title Case, every button has a tooltip saying what it does, a question ends with
+     "?"), waiting.md (Send's short wait: the button says Sending… with a spinner, no changing lines for a wait of
+     seconds), tooltip.md (data-tip, the panel's own tooltip). -->
+<style>
+#report { display: none; }
+body.report:not(.top) #find, body.report:not(.top) #list, body.report #prefs { display: none; }
+body.report #report {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden;
+  padding: 0 var(--edge) 12px; animation: drop .16s var(--ease); overflow-wrap: break-word;
+}
+#report:focus { outline: 0; }
+body.top.report #report {
+  position: fixed; z-index: 4; top: calc(var(--strip) + 6px); width: 320px; max-height: 420px; flex: none;
+  padding: 0 12px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-card);
+  transform-origin: top right;
+}
+#rback { flex: none; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--r-small); background: none;
+  color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out; }
+#rback:hover { color: var(--blue); background: var(--surface2); }
+#rback:active { transform: scale(.97); }
+#report .rl { display: block; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text); }
+#report .rl .ropt { font-weight: 400; color: var(--muted); }
+#report .rl + .rfield { margin-top: 4px; }
+#report .rfield {
+  display: flex; align-items: flex-start; padding: 0 4px 0 10px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-ctl); cursor: text;
+}
+#report .rfield:focus-within { border-color: var(--sel-line); }
+#report .rfield.bad { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
+#report .rfield.shake { animation: shake .4s; }
+#report .rfield.flash { animation: rflash .6s; }
+@keyframes rflash { from { background: var(--red-tint); } }
+#report .rfield input, #report .rfield textarea {
+  flex: 1; min-width: 0; border: 0; outline: 0; padding: 7px 0; background: none; font: inherit; color: var(--text);
+  line-height: 18px;
+}
+#report .rfield textarea { resize: none; overflow: hidden; height: 32px; user-select: text; }
+#report .rfield input::placeholder, #report .rfield textarea::placeholder { color: var(--faint); }
+#report .rclr {
+  flex: none; width: 26px; height: 26px; margin-top: 3px; padding: 0; border: 0; border-radius: var(--r-small);
+  background: none; color: var(--muted); display: grid; place-items: center;
+}
+#report .rclr[hidden] { display: none; }
+#report .rclr:hover { color: var(--blue); background: var(--surface2); }
+#report .rwhy { margin-top: 4px; font-size: 11px; color: var(--red); animation: drop .16s var(--ease); }
+#report .rwhy[hidden] { display: none; }
+#report .rhint { margin-top: 4px; font-size: 11px; color: var(--muted); text-wrap: pretty; }
+#report .rh { margin: 16px 0 2px; font-size: 12px; font-weight: 600; text-wrap: balance; }
+#report .rcard { margin-top: 8px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-card); }
+#report .rcard > b, #report .rtitle b { font-size: 12px; font-weight: 600; }
+#report .rlines { margin-top: 2px; font-size: 11px; color: var(--text); }
+#report .rlines div { overflow-wrap: anywhere; }
+#report .rtitle { display: flex; align-items: baseline; gap: 8px; }
+#report .rstate { margin-left: auto; flex: none; font-size: 11px; color: var(--muted); }
+#report .rstate.open { color: var(--text); font-weight: 600; }
+#report .rshot { display: block; width: 100%; max-height: 300px; margin-top: 6px; object-fit: contain;
+  object-position: top left; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--surface2);
+  cursor: zoom-in; }
+#report .rshot.big { max-height: none; cursor: zoom-out; }
+#report .rbtns { display: flex; gap: 6px; margin-top: 6px; }
+#report .rbtn {
+  flex: 1; display: flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--panel); color: var(--blue);
+  font: inherit; font-size: 12px; font-weight: 600; transition: transform .16s ease-out, background-color .16s;
+}
+#report .rbtn:hover { background: var(--hover-bg); }
+#report .rbtn:active { transform: scale(.97); }
+#report .rgone { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
+#report .rgone .rbtn { flex: none; }
+#report .rimg.leave { animation: rleave .16s var(--ease) forwards; }
+@keyframes rleave { to { opacity: 0; transform: translateY(-4px); } }
+#report .rmore {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--text); text-align: left;
+}
+#report .rmore::before { content: ""; flex: none; width: 0; height: 0; border-left: 5px solid currentColor;
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .16s var(--ease); }
+#report .rmore[aria-expanded="true"]::before { transform: rotate(90deg); }
+#report .rmore:hover { color: var(--blue); }
+#report .rread { display: grid; grid-template-rows: 0fr; visibility: hidden;
+  transition: grid-template-rows .14s var(--ease), visibility 0s .14s; }
+#report .rread.open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .2s var(--ease); }
+#report .rread > div { min-height: 0; overflow: hidden; }
+#report .rread pre { margin: 6px 0 0; max-height: 240px; overflow: auto; padding: 6px; font: 10.5px/1.45 Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface2); border-radius: var(--r-small);
+  user-select: text; cursor: auto; }
+#rsend {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; margin-top: 14px;
+  border: 1px solid var(--blue); border-radius: var(--r-ctl); background: var(--blue); color: var(--on-accent);
+  font: inherit; font-weight: 600; transition: transform .16s ease-out, filter .16s;
+}
+#rsend:hover { filter: brightness(1.08); }
+#rsend:active { transform: scale(.97); }
+#rsend[aria-disabled="true"] { cursor: default; filter: none; transform: none; opacity: .85; }
+#report .rspin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: rspin 1s linear infinite; }
+@keyframes rspin { to { transform: rotate(360deg); } }
+#rerr { margin-top: 8px; font-size: 11px; color: var(--red); animation: drop .16s var(--ease); }
+#rerr:empty { display: none; }
+#rform[hidden], #rdone[hidden] { display: none; }
+#rdone { margin-top: 8px; animation: drop .16s var(--ease); }
+#rdone p { padding: 8px 10px; background: var(--green-tint); border-radius: var(--r-ctl); text-wrap: pretty; }
+#rdone .rbtn { width: 100%; min-height: 32px; margin-top: 8px; }
+/* the bug button in the foot, beside the gear and like it */
+#bug {
+  flex: none; min-width: 22px; min-height: 24px; margin-left: -8px; padding: 0; border: 0; border-radius: var(--r-small);
+  background: none; color: var(--muted); display: grid; place-items: center; transition: transform .16s ease-out;
+}
+#bug:hover, #bug[aria-expanded="true"] { color: var(--blue); background: var(--surface2); }
+#bug:active { transform: scale(.97); }
+#bug.busy { cursor: progress; }
+#bug.busy svg { animation: rpulse .8s ease-in-out infinite alternate; }
+@keyframes rpulse { to { opacity: .45; } }
+body.top #bug { margin-left: -4px; min-width: var(--tab); min-height: var(--tab); border-radius: var(--r-ctl); }
+@media (prefers-reduced-motion: reduce) {
+  #report .rfield.shake { animation: rflash .6s; }
+  #bug.busy svg, #report .rspin { animation: none; }
+  body.report #report, #rdone, #report .rwhy, #rerr, #report .rimg.leave { animation: none; }
+  #report .rread, #report .rread.open { transition: none; }
+  #report .rflash, #report .rfield.flash { animation: rflash .6s !important; }
+}
+/* The bug inbox (the maintainer's PC only, agent-panel-bugs.py): one line per report, as the size limits notice is
+   drawn (#sizes): the line, then Open Summary and Dismiss sharing the card's width (design.md "In a narrow card, an
+   action spans the card's width"); leaving, it fades while its height closes. */
+#bugs { margin: 8px var(--edge) 0; padding: 6px 10px 10px; border-radius: var(--r-ctl); background: var(--panel);
+  border: 1px solid var(--line); font-size: 11px; line-height: 1.45; color: var(--text); animation: rise .16s var(--ease);
+  overflow: hidden; box-shadow: var(--upd-lift, 0 0 transparent); }
+#bugs[hidden] { display: none; }
+#bugs .bline + .bline { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+#bugs .sbtns { display: flex; gap: 8px; margin-top: 6px; }
+#bugs .sbtns .btn { flex: 1 1 0; padding: 4px 10px; overflow-wrap: anywhere; }
+#bugs .bline.going { opacity: 0; transition: opacity .12s linear; }
+body.top #bugs { position: fixed; top: calc(var(--strip) + 6px + var(--updh, 0px) + var(--sizesh, 0px)); right: 16px;
+  width: 360px; margin: 0; --upd-lift: var(--shadow-pop); }
+</style>
+<section id="report" tabindex="-1" aria-labelledby="report-h">
+  <div class="phead">
+    <button id="rback" type="button" aria-label="Back to the sessions" data-tip
+      data-full="Back to the sessions (Esc). What you typed is kept until you send it.">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4"/></svg>
+    </button>
+    <h2 id="report-h">Report a Bug</h2>
+  </div>
+  <form id="rform" novalidate autocomplete="off" onsubmit="return false">
+    <label class="rl" for="rtext">What happened?</label>
+    <div class="rfield" id="rtext-f">
+      <textarea id="rtext" name="cp-report-words" rows="1" maxlength="4000" autocomplete="off" data-1p-ignore
+        data-lpignore="true" data-form-type="other" aria-describedby="rtext-why rtext-hint"
+        placeholder="What you did, and what went wrong"></textarea>
+      <button type="button" class="rclr" data-for="rtext" tabindex="-1" aria-label="Clear the words" data-tip
+        data-full="Clear the words" hidden><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="rwhy" id="rtext-why" role="alert" hidden></div>
+    <p class="rhint" id="rtext-hint">What did you expect, and what happened instead?</p>
+    <label class="rl" for="rmail" style="margin-top: 12px">Your E-mail <span class="ropt">(optional)</span></label>
+    <div class="rfield" id="rmail-f">
+      <input id="rmail" type="search" inputmode="email" name="cp-report-reach" maxlength="254" autocomplete="off"
+        autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"
+        data-form-type="other" aria-describedby="rmail-why rmail-hint" placeholder="Left empty, nobody writes back">
+      <button type="button" class="rclr" data-for="rmail" tabindex="-1" aria-label="Clear the e-mail" data-tip
+        data-full="Clear the e-mail" hidden><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="rwhy" id="rmail-why" role="alert" hidden></div>
+    <p class="rhint" id="rmail-hint">Only to ask you about this report.</p>
+    <h3 class="rh">What Will Be Sent</h3>
+    <p class="rhint">Nothing leaves this PC until you press Send. Grey boxes cover your own text: session names,
+      replies, screenshots and file names.</p>
+    <div class="rcard"><b>Version and PC</b><div class="rlines" id="rabout"></div></div>
+    <div id="rimgs"></div>
+    <div class="rcard"><button type="button" class="rmore" id="rlog-b" aria-expanded="false" aria-controls="rlog-r"
+      data-tip data-full="Shows the lines of Field Agents' log that will be sent, with paths, names and keys masked"></button>
+      <div class="rread" id="rlog-r"><div><pre id="rlog"></pre></div></div></div>
+    <div class="rcard"><button type="button" class="rmore" id="racts-b" aria-expanded="false" aria-controls="racts-r"
+      data-tip data-full="Shows the buttons and keys you pressed last, and the errors shown; never what you typed"></button>
+      <div class="rread" id="racts-r"><div><pre id="racts"></pre></div></div></div>
+    <button type="button" id="rsend" data-tip
+      data-full="Sends your words and everything listed above to the maintainer of claude-plus-fa">Send</button>
+    <div id="rerr" role="alert"></div>
+  </form>
+  <div id="rdone" hidden>
+    <p role="status">Thank you. Your report was sent.</p>
+    <button type="button" class="rbtn" id="rdone-back" data-tip data-full="Back to the sessions">Back to the Sessions</button>
+  </div>
+</section>
+<script>
+// ----- Report a Bug: the view (see the comment at the top of this part) -----
+(() => {
+  const R = id => document.getElementById(id);
+  const call = () => window.pywebview && window.pywebview.api;
+  const draft = {text: "", mail: ""};  // kept while the panel runs, until a report is sent
+  let view = null, sending = false, tried = false, entry = {};
+  const open = () => document.body.classList.contains("report");
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const MAIL = /^[^\s@<>"',;:\\()]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+  const TEXTS = {
+    empty: "Fill this in.",
+    long: "Shorten it to 4,000 characters.",
+    email: "Not an e-mail address. It is written name@example.com.",
+  };
+
+  function grow() { const t = R("rtext"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
+  function clears() { for (const b of document.querySelectorAll("#report .rclr")) b.hidden = !R(b.dataset.for).value; }
+  // a field's mark: its own reason under it, derived from its value, so it clears itself as the value is fixed
+  function why(id) {
+    const v = R(id).value.trim();
+    if (id === "rtext") return !v ? (tried ? "empty" : "") : v.length > 4000 ? "long" : "";
+    return v && !MAIL.test(v) ? "email" : "";
+  }
+  function mark(id, key) {
+    R(id + "-f").classList.toggle("bad", !!key);
+    const w = R(id + "-why");
+    w.textContent = key ? TEXTS[key] : "";
+    w.hidden = !key;
+    R(id).setAttribute("aria-invalid", key ? "true" : "false");
+  }
+  function shake(id) {
+    const f = R(id + "-f"), c = reduced() ? "flash" : "shake";
+    f.classList.remove("shake", "flash"); void f.offsetWidth; f.classList.add(c);
+    setTimeout(() => f.classList.remove(c), 700);
+  }
+
+  function lines(el, list) { el.replaceChildren(...list.map(t => { const d = document.createElement("div"); d.textContent = t; return d; })); }
+  function disclosure(id, label, text) {
+    R(id + "-b").textContent = label;
+    R(id).textContent = text || "(nothing)";
+    R(id + "-b").setAttribute("aria-expanded", "false");
+    R(id + "-r").classList.remove("open");
+  }
+  function drawImages() {
+    const box = R("rimgs");
+    box.replaceChildren(...view.images.map(i => {
+      const c = document.createElement("div");
+      c.className = "rcard rimg";
+      c.dataset.key = i.key;
+      if (!i.on) {
+        c.innerHTML = `<div class="rgone"><span></span><button type="button" class="rbtn radd" data-tip></button></div>`;
+        c.querySelector("span").textContent = `${i.title} picture removed.`;
+        const b = c.querySelector(".radd");
+        b.textContent = "Add Back";
+        b.dataset.full = "Puts this picture back into the report";
+        return c;
+      }
+      c.innerHTML = `<div class="rtitle"><b></b><span class="rstate"></span></div><img class="rshot" alt="" data-tip>
+        <div class="rbtns"><button type="button" class="rbtn rshow" data-tip></button><button type="button" class="rbtn rdrop" data-tip></button></div>`;
+      c.querySelector("b").textContent = i.title;
+      const st = c.querySelector(".rstate");
+      st.textContent = i.show ? "Text readable" : "Text covered";
+      st.classList.toggle("open", i.show);
+      const img = c.querySelector("img");
+      img.src = i.src;
+      img.alt = `${i.title}, as it will be sent`;
+      img.dataset.full = "Click to see it at its full height";
+      const s = c.querySelector(".rshow");
+      s.textContent = i.show ? "Cover Text" : "Show Text";
+      s.dataset.full = i.show ? "Covers your own text in this picture again"
+                              : "Sends this picture with your text readable; the picture here shows exactly that";
+      const d = c.querySelector(".rdrop");
+      d.textContent = "Remove";
+      d.dataset.full = "Leaves this picture out of the report";
+      return c;
+    }));
+  }
+  function draw(v) {
+    view = v;
+    lines(R("rabout"), v.about);
+    drawImages();
+    disclosure("rlog", v.log_lines ? `Field Agents' Log (${v.log_lines} lines)` : "Field Agents' Log (empty)", v.log);
+    disclosure("racts", v.actions.length ? `Your Last ${v.actions.length} Actions` : "Your Last Actions (none)", v.actions.join("\n"));
+    R("rform").hidden = false;
+    R("rdone").hidden = true;
+    R("rerr").textContent = "";
+    R("rtext").value = draft.text;
+    R("rmail").value = draft.mail;
+    tried = false;
+    mark("rtext", ""); mark("rmail", why("rmail"));
+    clears();
+    sendIdle();
+  }
+  function sendIdle() {
+    sending = false;
+    const b = R("rsend");
+    b.removeAttribute("aria-disabled");
+    b.textContent = "Send";
+  }
+
+  async function openReport() {
+    const bug = R("bug");
+    if (bug.classList.contains("busy")) return;
+    if (open()) { closeReport(true); return; }
+    try { tipHide(); closeMenu(); sayGone(); closePrefs(false); } catch (e) {}
+    bug.classList.add("busy");
+    bug.setAttribute("aria-busy", "true");
+    let v = null;
+    try { v = call() ? await call().report_open() : null; } catch (e) { v = null; }
+    bug.classList.remove("busy");
+    bug.removeAttribute("aria-busy");
+    if (!v || v.err) { try { say(null, (v && v.t) || "The report could not be prepared. Try again.", true); } catch (e) {} return; }
+    draw(v);
+    document.body.classList.add("report");
+    bug.setAttribute("aria-expanded", "true");
+    bug.dataset.full = "Back to the sessions (Esc)";
+    try { render(); } catch (e) {}
+    place();
+    requestAnimationFrame(() => { grow(); R("rtext").focus({preventScroll: true}); });
+  }
+  function closeReport(back) {
+    if (!open()) return;
+    draft.text = R("rtext").value;
+    draft.mail = R("rmail").value;
+    const had = R("report").contains(document.activeElement);
+    document.body.classList.remove("report");
+    const bug = R("bug");
+    bug.setAttribute("aria-expanded", "false");
+    bug.dataset.full = BUG_TIP;
+    try { tipHide(); render(); } catch (e) {}
+    if (back || had) bug.focus({preventScroll: true});
+    view = null;
+    if (call()) call().report_close();
+  }
+  window.reportView = {open: () => document.body.classList.contains("report"), close: closeReport};
+  // on top: under the bug button, its right edge on the button's, inside the window
+  function place() {
+    const p = R("report");
+    if (!document.body.classList.contains("top") || !open()) { p.style.left = ""; return; }
+    const g = R("bug").getBoundingClientRect(), w = p.offsetWidth;
+    p.style.left = Math.max(8, Math.min(g.right - w, innerWidth - w - 8)) + "px";
+  }
+
+  async function send() {
+    if (sending) return;
+    tried = true;
+    const bad = ["rtext", "rmail"].map(id => [id, why(id)]).filter(([, k]) => k);
+    for (const [id, k] of bad) { mark(id, k); shake(id); }
+    if (bad.length) {
+      const first = R(bad[0][0]);
+      first.scrollIntoView({block: "nearest"});
+      first.focus({preventScroll: true});
+      return;
+    }
+    sending = true;
+    const b = R("rsend");
+    b.setAttribute("aria-disabled", "true");
+    b.innerHTML = '<span class="rspin" aria-hidden="true"></span>Sending…';
+    R("rerr").textContent = "";
+    let r = null;
+    try { r = await call().report_send(R("rtext").value, R("rmail").value); } catch (e) { r = null; }
+    if (r && r.ok) {
+      draft.text = draft.mail = "";
+      R("rform").hidden = true;
+      R("rdone").hidden = false;
+      R("report").scrollTop = 0;
+      R("rdone-back").focus({preventScroll: true});
+      sendIdle();
+      return;
+    }
+    sendIdle();
+    if (r && r.fields) { for (const [id, k] of Object.entries({rtext: r.fields.text, rmail: r.fields.email})) if (k) { mark(id, k); shake(id); } return; }
+    R("rerr").textContent = (r && r.t) || "The report could not be sent. Press Send again.";
+    R("rerr").scrollIntoView({block: "nearest"});
+  }
+
+  // ----- the bug inbox's lines (state.bugs: agent-panel.pyw bugs_view(); null on every PC but the maintainer's) -----
+  let bugsKey = "";
+  function drawBugs(list) {
+    const el = R("bugs");
+    if (!el) return;
+    const key = JSON.stringify(list || null);
+    if (key === bugsKey) return;
+    bugsKey = key;
+    if (!list || !list.length) { el.hidden = true; el.replaceChildren(); document.body.style.removeProperty("--bugsh"); return; }
+    el.replaceChildren(...list.map(b => {
+      const d = document.createElement("div");
+      d.className = "bline";
+      d.dataset.id = b.id;
+      d.innerHTML = `<div role="status"></div><div class="sbtns"></div>`;
+      d.firstChild.textContent = b.t;
+      const btns = d.lastChild;
+      if (b.open) btns.insertAdjacentHTML("beforeend", `<button type="button" class="btn" data-a="open" data-tip data-full="Opens what came of it: the session's summary, the branch and what to check">Open Summary</button>`);
+      btns.insertAdjacentHTML("beforeend", `<button type="button" class="btn" data-a="dismiss" data-tip data-full="Hides this line. The report and its branch stay">Dismiss</button>`);
+      return d;
+    }));
+    el.hidden = false;
+    if (document.body.classList.contains("top")) requestAnimationFrame(() => document.body.style.setProperty("--bugsh", el.offsetHeight + 6 + "px"));
+  }
+  addEventListener("DOMContentLoaded", () => {
+    const el = R("bugs");
+    if (!el || !window.app) return;
+    const up = window.app.update;
+    window.app.update = st => { up(st); drawBugs(st.bugs); };
+    el.addEventListener("click", e => {
+      const b = e.target.closest("button[data-a]"), line = b && b.closest(".bline");
+      if (!line || !call()) return;
+      try { tipHide(); } catch (x) {}
+      const id = Number(line.dataset.id);
+      if (b.dataset.a === "open") { call().bugs_open(id).then(r => { if (r && r.err) try { say(null, r.t, true); } catch (x) {} }); return; }
+      line.classList.add("going");
+      setTimeout(() => call().bugs_dismiss(id), reduced() ? 0 : 130);
+    });
+  });
+
+  const BUG_TIP = "Report a Bug: tell the maintainer what went wrong. You see everything before it is sent.";
+  addEventListener("DOMContentLoaded", () => {
+    const bug = R("bug");
+    if (!bug) return;
+    bug.dataset.full = BUG_TIP;
+    bug.onclick = openReport;
+    R("rback").onclick = () => closeReport(true);
+    R("rdone-back").onclick = () => closeReport(true);
+    R("rsend").onclick = send;
+    R("rtext").addEventListener("input", () => { grow(); clears(); if (tried || R("rtext-f").classList.contains("bad")) mark("rtext", why("rtext")); });
+    R("rmail").addEventListener("input", () => { clears(); if (R("rmail-f").classList.contains("bad")) mark("rmail", why("rmail")); });
+    R("rmail").addEventListener("blur", () => mark("rmail", why("rmail")));  // a wrong address is said once it is left
+    for (const id of ["rtext", "rmail"]) R(id).addEventListener("focus", () => { entry[id] = R(id).value; });
+    for (const b of document.querySelectorAll("#report .rclr")) {
+      b.addEventListener("mousedown", e => e.preventDefault());
+      b.onclick = () => { const f = R(b.dataset.for); f.value = ""; f.dispatchEvent(new Event("input")); f.focus(); };
+    }
+    R("rform").addEventListener("click", e => {
+      const more = e.target.closest(".rmore");
+      if (more) {
+        const on = more.getAttribute("aria-expanded") !== "true";
+        more.setAttribute("aria-expanded", String(on));
+        R(more.getAttribute("aria-controls")).classList.toggle("open", on);
+        return;
+      }
+      const shot = e.target.closest(".rshot");
+      if (shot) { shot.classList.toggle("big"); return; }
+      const card = e.target.closest(".rimg");
+      if (!card || !view) return;
+      const key = card.dataset.key, i = view.images.find(x => x.key === key);
+      if (e.target.closest(".rshow")) {
+        call().report_image(key, !i.show).then(r => { if (r && r.src) { i.show = !i.show; i.src = r.src; drawImages(); } });
+      } else if (e.target.closest(".rdrop, .radd")) {
+        const on = !!e.target.closest(".radd");
+        call().report_keep(key, on).then(() => {
+          i.on = on;
+          if (!on && !reduced()) { card.classList.add("leave"); setTimeout(drawImages, 160); } else drawImages();
+        });
+      }
+    });
+    addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !open() || e.defaultPrevented) return;
+      const t = document.activeElement;
+      // Esc in a field first puts back what it held when it was entered
+      if (t && (t.id === "rtext" || t.id === "rmail") && t.value !== (entry[t.id] ?? t.value)) {
+        e.preventDefault();
+        t.value = entry[t.id];
+        t.dispatchEvent(new Event("input"));
+        return;
+      }
+      e.preventDefault();
+      closeReport(true);
+    });
+    // on top a click outside closes it, as the settings do
+    addEventListener("mousedown", e => {
+      if (open() && document.body.classList.contains("top") && !e.target.closest("#report, #bug, .pop, .tip")) closeReport(false);
+    }, true);
+    addEventListener("resize", place);
+  });
+})();
+</script>

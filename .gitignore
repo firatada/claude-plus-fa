@@ -1,0 +1,7 @@
+.env
+__pycache__/
+handoff.md
+# the release signing keys (tools/signing.py) live outside every repo; never one of them in here
+claude-plus-fa-release.key
+claude-plus-fa-spare.key
+*.key.backup

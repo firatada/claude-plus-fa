@@ -1,0 +1,1342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Agents Screenshots</title>
+<!-- The Agent Panel's strip of the last three screenshots and the pinned ones (the maintainer, 2026-11-15 and 16), and the large preview
+     a click on one opens. agent-panel.pyw loads this page twice: as the strip, and with window.MODE = "view" as the
+     preview. Both float over every window without ever taking the keyboard.
+     Strip: the pinned ones in the order they were pinned, then the last three others, newest first, wrapping into further rows when
+     agent-panel.pyw makes the window narrower than one row (it would leave the screen). Pin keeps a screenshot in the
+     strip however many newer ones come (agent-panel.pyw stores it); a click on its blue Pin unpins it. Pressing anywhere and moving drags the whole strip (agent-panel.pyw moves the window while
+     the button is held and tells, on release, whether it was a drag); a press released in place is a click. A click
+     on a picture shows it large at once (the preview holds all three pictures at full size already); a click on the
+     same picture closes it. Copy puts the file's current path and its OCR text on the clipboard as text, so a prompt
+     gets a few tokens instead of a picture. The window is exactly the strip (rounded by a window region).
+     Numbers (2026-11-17): every card carries a badge at the left of its top row, before Pin (Copy at the right). The
+     two groups count apart: the recent ones 1, 2, 3 from the newest back (a new screenshot becomes 1), the pinned ones
+     1, 2, ... in the order they were pinned (an unpin closes the gap), their badge led by a pin glyph so a pinned 1
+     never reads as the recent 1. agent-panel.pyw sends the numbers; the preview's head shows the same badge.
+     Preview: the picture at up to its own size, its name, a Copy as Text button (2026-11-20: the strip's Copy, the
+     same call and feedback; the preview stays open), a Copy as Image button (2026-11-22: the picture itself on the
+     clipboard, for Paint, Word, a browser or a chat app; the strip's cards keep their one Copy, as text), a Delete button (the file to the Recycle Bin, wherever it
+     is now, no question asked: the Recycle Bin is the undo; the strip then fills up with the next older one) and an
+     Open button (the default viewer). A click on it, a click outside it, or Esc closes it. Spark tokens as in agent-panel.html. Sizes: agent-panel.pyw SHOT_W, SHOT_H,
+     SHOT_PAD, VIEW_HEAD, VIEW_PAD.
+     Text cards (2026-11-17, the maintainer: "write it inside, no thumbnail, the thumbnail is useless"): a card shows
+     no picture, only the window or session title (up to 3 lines, then an ellipsis) and, on its own last line, the
+     time (agent-panel.pyw shot_label() reads both from the file name). The badge, Pin and Copy sit in a row across
+     the card's top, above the text, so none of them covers it. The preview is the only place the picture appears.
+     Pointing at a card shows the full file name in the panel's tooltip (agent-panel.html .tip: 400 ms, gone after
+     3 s or on a press); the strip window is exactly the strip, so it sits inside it, over the card's title, its
+     foot just above the time.
+     The strip holds the screenshots alone (2026-11-23): the session tabs and the line naming the session sit at
+     the top of the reply window (agent-reply.html), a window of its own left of the strip, so the two read as two
+     edged surfaces. While a session is open the strip's columns leave the reply window its width and the
+     screenshots wrap into rows (agent-panel.pyw sends the columns with shotStrip.update(items, cols, h)); a full row
+     is as wide as the reply window, its cards spread over it. A card is only as tall as its content (the
+     maintainer, 2026-12-07: no empty band): its top row, the name on one line under it, the time small right under
+     the name; agent-panel.pyw sends that height h, and every row takes it. The
+     selections for the ":" reply are marked inside the reply window, not listed here.
+     Close (2026-12-02, the maintainer): an x in the strip's top-right corner, level with the cards' top edge, in a slim
+     column of its own right of them (agent-panel.pyw SHOT_X), so it covers no card's Copy. It closes the strip
+     alone; the panel's screenshot strip button opens it again.
+     Sizing and moving (2026-12-06, the maintainer): grips on every edge and corner size the strip; rows it is too
+     short for scroll inside it. Dragged, it moves alone: dropped beside the Reply window's side it joins it again
+     (one top and height, moved by the Reply window's head), elsewhere it stands apart (agent-panel.pyw sized(),
+     snap()).
+-->
+<style>
+:root {
+  --panel: #ffffff; --line: #e8e8e8; --text: #0a1a40; --muted: #4b5672; --blue: #1b4df5; --green: #16a34a;
+  --red-deep: #be123c; --red: #e11d48; --violet: #5c3bcd; --hit: #dbe4ff; --r-card: 14px; --r-small: 6px; --tip-bg: rgba(10, 26, 64, .88); --shadow-tip: 0 6px 16px rgba(10, 26, 64, .2);
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+/* states { selected, active and focused: one light set for every page (asked 2026-12-06: a heavy accent line round a
+   selected chip read as a ballpoint pen line). A selected or active control keeps its own 1 px border, drawn in
+   --sel-line, a blue lighter than the accent (3.1:1 on the tint, 3.4:1 on white, 3.3:1 on #f9f9f9), with the light
+   accent tint, and its words semibold where it has words; no outline, shadow or second line on it, so nothing moves.
+   Keyboard focus is a 2 px ring 2 px out; hover a quiet tint. A frame round answered blocks (an area, table rows) is
+   the same 1 px edge over its own see-through tint. tools/test-states.py keeps this block the same in every page. */
+:root { --sel-line: #6383f5; --sel-bg: #edf2ff; --hover-bg: #f4f6fb; --focus-line: #1b4df5; --focus-w: 2px;
+  --focus-gap: 2px; }
+:focus-visible { outline: var(--focus-w) solid var(--focus-line); outline-offset: var(--focus-gap); }
+/* } states */
+html, body { height: 100%; }
+body {
+  background: var(--panel); color: var(--text); font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+  overflow: hidden; user-select: none; cursor: default;
+}
+button { font: inherit; cursor: pointer; }
+#strip {
+  height: 100%; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; padding: 4px 30px 4px 6px;
+  overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
+}  /* 30 = SHOT_PAD + SHOT_X: the close button's column; 4 = SHOT_VPAD */  /* no edge of its own: the window's Halo draws it (hairline and shadow), round its rounded region */
+/* rows the window is too short for scroll inside it (sized by the user, or held short by the screen); the
+   scroll bar stays in the close button's column, clear of the cards */
+#strip::-webkit-scrollbar { width: 6px; }
+#strip::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+/* the grips (2026-12-06): every edge and corner sizes the window (agent-panel.pyw follows the pointer while the
+   button is held; the strip alone, never the Reply window). 6 px bands over the strip's own
+   padding, 12 px corners clear of the close button; a double click forgets that size. Over the cards, under the
+   tooltip; never in the preview. */
+.grip { position: fixed; z-index: 15; }
+.grip[data-edge="l"] { top: 0; left: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.grip[data-edge="r"] { top: 0; right: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.grip[data-edge="t"] { left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; }
+.grip[data-edge="b"] { left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
+.grip[data-edge="lt"] { left: 0; top: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip[data-edge="rb"] { right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.grip[data-edge="rt"] { right: 0; top: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+.grip[data-edge="lb"] { left: 0; bottom: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+body.view .grip { display: none; }
+body.sizing, body.sizing * { cursor: var(--sizing) !important; }
+body.moving, body.moving * { cursor: grabbing !important; }
+/* a card: SHOT_W x --h (150 wide so the top row holds a pinned 2-digit badge, Pin and "Reading…"; --h from
+   agent-panel.pyw, 64 = 8 + top row 20 + 3 + title 13 + time 12 + 8). The whole card is the button that opens the
+   preview; its text starts under the top row: the title on one line, cut with an ellipsis (the tooltip has the full
+   name), then the time small right under it, never cut */
+/* the screenshots: as many columns as agent-panel.pyw allows, wrapping into rows; a window wider than the columns
+   (a full row matched to the reply window's width) spreads them over it, every row on the same columns */
+#shots { flex: 1 1 100%; display: grid; grid-template-columns: repeat(var(--cols, 1), 150px); justify-content: space-between; align-content: start; gap: 4px 6px; }
+.shot { position: relative; flex: none; width: 150px; height: var(--h, 64px); }
+.pic {
+  width: 100%; height: 100%; padding: 30px 8px 7px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text); text-align: left; display: flex; flex-direction: column;
+  transition: transform .16s ease-out;
+}
+.pic:hover { background: var(--hover-bg); }
+.pic.open { border-color: var(--sel-line); background: var(--sel-bg); }  /* the one the preview shows */
+.pic:active { transform: scale(.97); }
+.pic .t {
+  flex: none; font: 600 11px/13px "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pic .w { flex: none; display: flex; gap: 4px; color: var(--muted); font: 400 10px/12px "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; }
+.pic .w > * { flex: none; }
+/* once pasted, on the time's line: the latest [Image #N], "+n" for the other pastes, and the session it went into
+   when that is not obvious; only the session's name is ever cut */
+.pic .w b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pic .w .to { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pic .w .new { animation: fade .2s ease-out; }
+/* a number read in the prompt box and not sent yet: the time's grey, so it reads as not done; sent, it takes the
+   text's colour (.sent: from the grey, 0.2 s); taken out of the box, it fades where it stood (.bye, 0.12 s) */
+.pic .w b.draft { color: var(--muted); }
+.pic .w b.sent { animation: sent .2s ease-out; }
+.pic .w .bye { animation: bye .12s ease-out forwards; }
+@keyframes sent { from { color: var(--muted); } }
+@keyframes bye { to { opacity: 0; } }
+/* the top row: badge, Pin, then Copy at the right; a press between them is a press on the card */
+.bar { position: absolute; top: 8px; left: 6px; right: 6px; height: 20px; display: flex; align-items: center;
+  gap: 4px; pointer-events: none; }
+.bar > * { flex: none; }
+.copy, .pin {
+  height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--panel); color: var(--muted); pointer-events: auto;
+}
+.copy { margin-left: auto; }
+.copy:hover, .pin:hover, #close:hover { color: var(--blue); border-color: var(--blue); }
+/* the strip's close button: Pin's box, square, in the corner, its top edge the first row of cards' top edge (4 =
+   SHOT_VPAD); over the top grips, so the whole box takes the click */
+#close {
+  z-index: 16; position: absolute; top: 4px; right: 6px; width: 20px; height: 20px; padding: 0; display: grid;
+  place-items: center; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel);
+  color: var(--muted); transition: transform .16s ease-out;
+}
+#close:active { transform: scale(.97); }
+#close svg { width: 8px; height: 8px; }
+.pin.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.copy.done { color: var(--green); border-color: var(--green); }
+/* the number badge: dark with a white edge, readable on a light or a dark screenshot; the pinned one adds a pin */
+.num {
+  flex: none; height: 16px; min-width: 16px; padding: 0 4px; display: inline-flex; align-items: center;
+  justify-content: center; gap: 2px; border-radius: 4px; background: rgba(10, 26, 64, .86); color: #fff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .8); font: 700 10px/1 "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.num svg { width: 9px; height: 9px; fill: currentColor; }
+#badge:empty { display: none; }
+.copy.fail { color: var(--red-deep); }
+.tip {
+  position: fixed; z-index: 20; max-width: calc(100vw - 8px); padding: 5px 8px; border-radius: var(--r-small);
+  background: var(--tip-bg); color: #fff; font: 400 11px/1.35 "Segoe UI", system-ui, sans-serif;
+  white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: var(--shadow-tip);
+  animation: fade .12s ease-out;
+}
+@keyframes fade { from { opacity: 0; } }
+/* the preview: a 36 px head (name, Delete, Copy as Text, Copy as Image, Open) over the picture, 8 px round it */
+#view { display: none; height: 100%; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-card); }
+body.view #strip { display: none; }
+body.view #view { display: flex; }
+#head { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; }
+#name { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+#open, #del, #copy, #copyimg {
+  flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--panel); color: var(--muted);
+}
+/* the two copies sit between Delete and Open, each as wide as its own label, so "Reading…", "Copied" or "Not copied"
+   never move a button; Delete keeps 16 px from them, away from the corner where a hurried press lands */
+#copy { min-width: 86px; }
+#copyimg { min-width: 96px; }
+#del { margin-right: 8px; }
+#open:hover, #copy:hover, #copyimg:hover { color: var(--blue); border-color: var(--blue); }
+#copy.done, #copyimg.done { color: var(--green); border-color: var(--green); }
+#copy.fail, #copyimg.fail { color: var(--red-deep); }
+#del:hover, #del.fail { color: var(--red-deep); border-color: var(--red-deep); }
+#big { flex: 1; min-height: 0; padding: 0 8px 8px; }
+#big img { display: none; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; }
+#big img.on { display: block; }
+/* a new screenshot (asked 2026-12-28: "the user cannot tell where it was added"). Only one the keeper saved while the
+   panel runs (agent-panel.pyw shot_arrivals()), never what was there at start. Its card opens in its place (scale and
+   fade, 220 ms) while the cards it pushed along glide to their new places and the one it pushed out fades; then three
+   pulses in about 1.5 s (design-interaction.md "The result comes to you": a deeper light blue under a 3 px ring in the
+   accent, the update line's pulse); then a quiet mark that stays: a 2 px --blue edge inside the card and a solid "New"
+   tag after Pin. Several new at once: the older ones keep a 1 px --sel-line edge and an outlined tag, no pulses. The
+   ring stands at most 1 px out of the card, so the 4 px gaps keep every neighbour clear; nothing changes a size, so
+   nothing moves. The mark goes once the card is pointed at for 400 ms or pressed, SHOT_NEW_FOR after it came, or when
+   a newer one takes it (agent-panel.pyw). Reduced motion: no opening, glide or pulses, the mark alone. */
+#shots { position: relative; }  /* the card pushed out fades where it stood */
+.pic { transition: transform .16s ease-out, border-color .2s ease-out, box-shadow .2s ease-out; }
+.shot.fresh .pic { border-color: var(--sel-line); }
+.shot.fresh.top .pic { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+.new-tag {
+  flex: none; height: 16px; padding: 0 5px; display: inline-flex; align-items: center; border: 1px solid var(--blue);
+  border-radius: 4px; background: var(--panel); color: var(--blue); font: 700 10px/1 "Segoe UI", system-ui, sans-serif;
+  pointer-events: none;
+}
+.shot.top .new-tag { background: var(--blue); color: #fff; }
+.new-tag.bye { animation: bye .15s ease-out forwards; }
+@keyframes bye { to { opacity: 0; } }
+.shot.landing { animation: shot-open .22s cubic-bezier(.23, 1, .32, 1) backwards; animation-delay: var(--d, 0ms); }
+@keyframes shot-open { from { opacity: 0; transform: scale(.86); } }
+.shot.landing.top .pic { animation: shot-ring 1.72s linear, shot-pulse .5s ease-in-out 3;
+  animation-delay: var(--d, 0ms), calc(var(--d, 0ms) + .22s); }
+@keyframes shot-ring { 0%, 99% { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue), inset 0 0 0 1px var(--blue); } }
+@keyframes shot-pulse { 50% { background-color: var(--hit); } }
+.shot.ghost { position: absolute; pointer-events: none; z-index: 0; }
+/* a new card out of sight while the pointer is on the strip (or it is dragged or sized): nothing scrolls under the
+   pointer; a blue sign in the close button's column, at the edge the card is past, says so, and a click on it scrolls
+   there. Once the pointer leaves, the strip scrolls to the card by itself. */
+#newer {
+  position: fixed; z-index: 16; right: 8px; width: 16px; height: 16px; padding: 0; display: none; place-items: center;
+  border: 0; border-radius: 50%; background: var(--blue); color: #fff; animation: fade .12s ease-out;
+}
+#newer.up { display: grid; top: 28px; }
+#newer.down { display: grid; bottom: 4px; }
+body.view #newer { display: none; }
+#newer svg { width: 8px; height: 8px; }
+#newer.up svg { transform: rotate(180deg); }
+/* ----- numbered notes on the preview (asked 2026-12-28: notes for PowerPoint, Excel, a PDF, any program) -----
+   Add Note in the head turns the picture into the canvas: a click puts a point, a drag a box; each gets the next
+   number (a red disc with a white edge, readable on a light, a dark or a busy picture) and a small field beside it.
+   The foot (only while there are notes or Add Note is on) holds what goes with them: the session they go to, Send
+   to Session and Copy with Notes, and the line that says what each press did. */
+#view { position: relative; }
+#addnote { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--panel); color: var(--muted); transition: transform .16s ease-out; }
+#addnote:hover { color: var(--blue); border-color: var(--blue); }
+#addnote.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+#addnote:active, #send:active, #copynotes:active, #to:active { transform: scale(.97); }
+#big { position: relative; }
+#big.adding { cursor: crosshair; }
+#marks { position: absolute; inset: 0; pointer-events: none; }
+.mk {
+  position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--red);
+  color: #fff; box-shadow: 0 0 0 2px #fff, 0 1px 4px 1px rgba(10, 26, 64, .45); font: 700 12px/22px "Segoe UI", system-ui, sans-serif;
+  text-align: center; font-variant-numeric: tabular-nums; pointer-events: auto; cursor: pointer;
+}
+.mk.wide { width: 26px; margin-left: -13px; border-radius: 11px; }  /* two digits */
+.mk.open { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--blue), 0 1px 4px 1px rgba(10, 26, 64, .45); }
+.mk.pop { animation: mk-pop .16s cubic-bezier(.23, 1, .32, 1); }
+.mk.gone { animation: bye .12s ease-out forwards; pointer-events: none; }
+@keyframes mk-pop { from { transform: scale(.5); opacity: 0; } }
+.bx { position: absolute; border: 2px solid var(--red); box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff; pointer-events: none; }
+.bx.drawing { border-style: dashed; }
+.bx.gone { animation: bye .12s ease-out forwards; }
+/* the note's field beside its number: right of it, left when there is no room, kept inside the window */
+.nf {
+  position: absolute; z-index: 5; width: 240px; padding: 6px 8px 5px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); box-shadow: 0 6px 16px rgba(10, 26, 64, .2); pointer-events: auto; cursor: default;
+  animation: nf-in .16s cubic-bezier(.23, 1, .32, 1);
+}
+@keyframes nf-in { from { opacity: 0; transform: translateY(-4px); } }
+.nf.bye { animation: bye .1s ease-out forwards; pointer-events: none; }
+.nf .nh { display: flex; align-items: center; gap: 6px; height: 20px; margin-bottom: 4px; color: var(--muted);
+  font: 600 11px/20px "Segoe UI", system-ui, sans-serif; }
+.nf textarea {
+  display: block; width: 100%; min-height: 28px; max-height: 50vh; padding: 5px 7px; resize: none; overflow-y: hidden;
+  border: 1px solid var(--sel-line); border-radius: var(--r-small); background: #fff; color: var(--text);
+  font: 400 12px/16px "Segoe UI", system-ui, sans-serif; user-select: text; cursor: text; outline: none;
+}
+.nf textarea.bad { border-color: var(--red-deep); }
+.nf .hint { margin-top: 3px; color: var(--muted); font: 400 10px/14px "Segoe UI", system-ui, sans-serif; }
+.nf .hint.bad { color: var(--red-deep); }
+.nf .trash { margin-left: auto; width: 22px; height: 20px; padding: 0; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: var(--r-small); background: none; color: var(--red-deep); }
+.nf .trash:hover { background: #fde8ec; border-color: #f7c6d0; }
+.nf .trash svg { width: 12px; height: 12px; }
+.nf .ask { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--text);
+  font: 600 11px/1.3 "Segoe UI", system-ui, sans-serif; }
+.nf .ask span { flex: 1; }
+.nf .ask button { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--panel); color: var(--muted); }
+.nf .ask .yes { background: var(--red-deep); border-color: var(--red-deep); color: #fff; }
+#foot { flex: none; height: 36px; display: none; align-items: center; gap: 8px; padding: 0 8px 0 12px; border-top: 1px solid var(--line); }
+body.foot #foot { display: flex; animation: fade .16s ease-out; }
+#fsay { flex: 1; min-width: 0; color: var(--muted); font: 400 11px/13px "Segoe UI", system-ui, sans-serif;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#fsay.bad { color: var(--red-deep); }
+#fsay.good { color: var(--green); }
+#to, #send, #copynotes { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-small);
+  background: var(--panel); color: var(--muted); transition: transform .16s ease-out; }
+#to { flex: 0 1 auto; min-width: 72px; max-width: 170px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 9px; color: var(--text); }
+#to .nm { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#to svg { flex: none; width: 8px; height: 8px; color: var(--muted); }
+#to:hover, #copynotes:hover { color: var(--blue); border-color: var(--blue); }
+#send { min-width: 112px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border-color: var(--blue); background: var(--blue); color: #fff; }
+#copynotes { min-width: 108px; }
+#copynotes.done { color: var(--green); border-color: var(--green); }
+#send.off, #copynotes.off, #to.off { opacity: .5; }
+#send.off:active, #copynotes.off:active, #to.off:active { transform: none; }
+.spin { width: 9px; height: 9px; border: 1.5px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%;
+  animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+/* the sessions to send to: a list over the foot, out of the picker's button, inside the window */
+#menu {
+  position: absolute; z-index: 8; display: none; min-width: 180px; max-width: calc(100% - 16px); max-height: calc(100% - 84px);
+  overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  box-shadow: 0 6px 16px rgba(10, 26, 64, .2); transform-origin: bottom;
+}
+#menu.on { display: block; animation: menu-in .16s cubic-bezier(.23, 1, .32, 1); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+#menu .mh { padding: 4px 8px 5px; color: var(--muted); font: 600 11px/1.3 "Segoe UI", system-ui, sans-serif; }
+#menu .mi { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 4px 8px; border: 0; border-radius: var(--r-small);
+  background: none; color: var(--text); text-align: left; font: 400 12px/1.3 "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+#menu .mi:hover { background: var(--hover-bg); }
+#menu .mi[aria-checked="true"] { background: var(--sel-bg); font-weight: 600; }
+#menu .mi .ck { flex: none; width: 10px; color: var(--blue); }
+body.view .tip { max-width: min(320px, calc(100vw - 8px)); }
+@media (prefers-reduced-motion: reduce) {
+  .pic, .tip, #close, .pic .w .new, .pic .w b.sent { transition: none; animation: none; } .pic:active, #close:active { transform: none; }
+  .shot.landing, .shot.landing.top .pic, .new-tag.bye, #newer { animation: none; }
+  .mk.pop, .mk.gone, .bx.gone, .nf, .nf.bye, body.foot #foot, #menu.on { animation: none; }
+  #addnote, #send, #copynotes, #to { transition: none; } #addnote:active, #send:active, #copynotes:active, #to:active { transform: none; }
+}
+</style>
+</head>
+<body>
+<div id="strip"><div id="shots"></div><button type="button" id="close" aria-label="Close the screenshot strip" data-full="Close the screenshot strip"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+<button type="button" id="newer"><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M4 1v6M1.5 4.5L4 7l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<div class="grip" data-edge="l" aria-hidden="true"></div><div class="grip" data-edge="r" aria-hidden="true"></div><div class="grip" data-edge="t" aria-hidden="true"></div><div class="grip" data-edge="b" aria-hidden="true"></div><div class="grip" data-edge="lt" aria-hidden="true"></div><div class="grip" data-edge="rt" aria-hidden="true"></div><div class="grip" data-edge="lb" aria-hidden="true"></div><div class="grip" data-edge="rb" aria-hidden="true"></div>
+<div id="view"><div id="head"><span id="badge" class="num" aria-hidden="true"></span><span id="name"></span><button type="button" id="addnote" aria-pressed="false" data-tip="Number a spot or a box on the picture and write a note beside it. Click a spot, or drag a box.">Add Note</button><button type="button" id="del" aria-label="Delete: move it to the Recycle Bin">Delete</button><button type="button" id="copy">Copy as Text</button><button type="button" id="copyimg">Copy as Image</button><button type="button" id="open">Open</button></div><div id="big"><div id="marks"></div></div><div id="foot"><span id="fsay" role="status"></span><button type="button" id="to" aria-haspopup="menu" aria-expanded="false"><span class="nm"></span><svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5L4 5.5 7 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" id="send"><span class="lb">Send to Session</span></button><button type="button" id="copynotes" data-tip="Copies the picture with its numbers and the numbered notes: programs that take text get the notes and the picture's path, programs that take a picture get the picture.">Copy with Notes</button></div><div id="menu" role="menu" aria-label="Send to which session?"></div></div>
+<script>
+/* thumb drag { the same block, word for word, in agent-reply.html, agent-panel.html, agent-shots.html and
+   agent-column.html (tools/test-thumb-drag.py keeps the copies equal; memory/look.md § Scroll bars). Chromium on
+   Windows puts a held scroll bar thumb back where its drag began once the pointer is some eight bar widths to the
+   side (measured 2026-12-29: 80 px off a 10 px bar, 140 px off an 8 px one), and the page sees no pointer move while
+   its bar is dragged. So while the mouse rests on a thumb a see-through cover lies over it and takes the press; the
+   drag it starts sets the scroll from the pointer's height (or, on a sideways bar, its x) alone, wherever the pointer
+   goes, until the button is let go. The track, the arrows, wheel, keys and touch stay the bar's own. Nothing runs at
+   rest: the cover is placed from pointer moves and goes with the pointer. */
+(() => {
+  const d = document.documentElement, cover = document.createElement("div");
+  cover.id = "thumbcover";
+  cover.setAttribute("aria-hidden", "true");
+  // under the windows' grips (z-index 15), so a grip beside a bar stays at hand
+  cover.style.cssText = "position:fixed;z-index:14;display:none;box-sizing:border-box;margin:0;padding:0;border:0;" +
+    "background:none;cursor:default;user-select:none;-webkit-user-select:none;touch-action:none";
+  d.appendChild(cover);
+  let hot = null, drag = null, owner = null, put0 = "", px = -1, py = -1, wheelJob = 0, wheeled = false;
+  const inside = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+  // the thumb of el's bar (v: the vertical one) in client px, as Chromium draws it (measured at scales 1 to 2.25):
+  // a bar in scrollbar-width/-color has square arrow ends and its thumb inset by a fifth of its width, at least 1.1
+  // widths long; a ::-webkit-scrollbar bar has no ends and a thumb at least 17 px long. Null without a thumb. The
+  // page's own (viewport) bar is drawn over everything, so no cover can lie on it: a page scrolls an element.
+  function thumb(el, v) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const x0 = r.left + el.clientLeft, y0 = r.top + el.clientTop, cw = el.clientWidth, ch = el.clientHeight;
+    const t = Math.round(v ? r.width - el.clientLeft - cw - parseFloat(cs.borderRightWidth) :
+      r.height - el.clientTop - ch - parseFloat(cs.borderBottomWidth));
+    const seen = v ? ch : cw, total = v ? el.scrollHeight : el.scrollWidth, max = total - seen;
+    if (t <= 0 || max < 1 || !seen) return null;
+    const own = cs.scrollbarWidth === "auto" && cs.scrollbarColor === "auto" &&
+      getComputedStyle(el, "::-webkit-scrollbar").width !== "auto";
+    const end = own ? 0 : t + Math.round(t / 5), least = own ? 17 : Math.ceil(t * 1.1);
+    const len = seen - 2 * end, at = v ? el.scrollTop : el.scrollLeft;
+    if (len <= least) return null;
+    const size = Math.min(len, Math.max(least, Math.round(len * seen / total)));
+    const pos = (v ? y0 : x0) + end + (len - size) * Math.min(1, Math.max(0, at / max)), across = v ? x0 + cw : y0 + ch;
+    return {v, max, k: max / Math.max(1, len - size),
+      rect: v ? {x: across, y: pos - 1, w: t, h: size + 2} : {x: pos - 1, y: across, w: size + 2, h: t}};
+  }
+  // the thumb under (x, y) when t, the element there, is a scroller and (x, y) is on its thumb
+  function barAt(t, x, y) {
+    if (!t || t.nodeType !== 1 || t === cover || t === d) return null;
+    if (t.tagName !== "TEXTAREA") {
+      const cs = getComputedStyle(t);
+      if (!/auto|scroll/.test(cs.overflowY + cs.overflowX)) return null;
+    }
+    for (const v of [true, false]) {
+      const g = thumb(t, v);
+      if (g && inside(g.rect, x, y)) return Object.assign(g, {el: t});
+    }
+    return null;
+  }
+  function place(r) {
+    const k = r.x + " " + r.y + " " + r.w + " " + r.h;
+    if (k === put0) return;
+    put0 = k;
+    Object.assign(cover.style, {left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px"});
+  }
+  function show(b) {
+    if (hot && hot.el !== b.el) hot.el.classList.remove("thumbhot");
+    b.el.classList.add("thumbhot");  // the page draws the thumb as hovered (the cover takes the bar's own hover)
+    hot = b; owner = b.el; cover.thumbFor = b.el;
+    place(b.rect);
+    if (cover.style.display !== "block") { cover.style.display = "block"; addEventListener("scroll", onScroll, true); }
+  }
+  function hide() {
+    if (drag || !hot) return;
+    hot.el.classList.remove("thumbhot");
+    hot = null; put0 = "";
+    cover.style.display = "none";
+    removeEventListener("scroll", onScroll, true);
+  }
+  // the thumb moved under a resting pointer (keys, a page's own scroll): the cover follows it or goes
+  function onScroll(e) {
+    if (drag || !hot || e.target !== hot.el) return;
+    const g = thumb(hot.el, hot.v);
+    if (g && inside(g.rect, px, py)) place(g.rect); else hide();
+  }
+  addEventListener("pointermove", e => {
+    px = e.clientX; py = e.clientY;
+    if (drag) return;
+    if (e.pointerType !== "mouse" || e.buttons) { hide(); return; }
+    if (e.target === cover) {
+      const g = hot && thumb(hot.el, hot.v);
+      if (g && inside(g.rect, px, py)) place(g.rect); else hide();
+      return;
+    }
+    const b = barAt(e.target, px, py);
+    if (b) show(b); else hide();
+  }, {capture: true, passive: true});
+  // a press on the cover keeps the keyboard where it was and selects nothing; its click is no click on the page
+  addEventListener("mousedown", e => { if (e.target === cover) e.preventDefault(); }, true);
+  for (const type of ["click", "dblclick", "auxclick"]) addEventListener(type, e => { if (e.target === cover) e.stopImmediatePropagation(); }, true);
+  cover.addEventListener("pointerdown", e => {
+    const g = e.button === 0 && hot && thumb(hot.el, hot.v);
+    if (!g) return;
+    try { cover.setPointerCapture(e.pointerId); } catch (_) {}
+    const p = hot.v ? e.clientY : e.clientX;
+    drag = {el: hot.el, v: hot.v, id: e.pointerId, p0: p, p, s0: hot.v ? hot.el.scrollTop : hot.el.scrollLeft, max: g.max, k: g.k};
+    hot.el.classList.add("thumbheld");  // a page that mirrors this scroll elsewhere lets the held bar lead
+  });
+  cover.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const {el, v} = drag, p = v ? e.clientY : e.clientX;
+    let g = thumb(el, v);
+    if (!g) return;
+    // the content or the window changed under the held thumb: go on from here, so nothing jumps
+    if (g.max !== drag.max || Math.abs(g.k - drag.k) > 1e-6) Object.assign(drag, {p0: drag.p, s0: v ? el.scrollTop : el.scrollLeft, max: g.max, k: g.k});
+    const s = Math.min(g.max, Math.max(0, drag.s0 + (p - drag.p0) * g.k));
+    if (v) el.scrollTop = s; else el.scrollLeft = s;
+    drag.p = p;
+    g = thumb(el, v);
+    if (g) place(g.rect);
+  });
+  function end(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.el.classList.remove("thumbheld");
+    drag = null;
+    const g = hot && thumb(hot.el, hot.v);
+    if (g && inside(g.rect, e.clientX, e.clientY)) place(g.rect); else hide();
+  }
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cover.addEventListener(type, end);
+  // the wheel over the cover turns the bar's scroller, then the cover steps aside so the next turns are the bar's own;
+  // it comes back once the wheel has rested, if the pointer is still on a thumb
+  cover.addEventListener("wheel", e => {
+    if (!hot || drag || e.ctrlKey) return;
+    e.preventDefault();
+    const el = hot.el, k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? (hot.v ? el.clientHeight : el.clientWidth) : 1;
+    hide();
+    wheeled = true;
+    el.scrollBy({left: e.deltaX * k, top: e.deltaY * k, behavior: "instant"});
+  }, {passive: false});
+  addEventListener("wheel", () => {
+    if (!wheeled) return;
+    clearTimeout(wheelJob);
+    wheelJob = setTimeout(() => {
+      wheeled = false;
+      const b = barAt(document.elementFromPoint(px, py), px, py);
+      if (b) show(b);
+    }, 150);
+  }, {capture: true, passive: true});
+  // the pointer on the cover is still over the bar's scroller: its ancestors hear no leave or enter for that, and
+  // when it comes off the cover, each one it really left hears its leave
+  for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointerout", "pointerleave", "mouseout", "mouseleave"]) {
+    addEventListener(type, e => {
+      if (!owner) return;
+      if (e.target === cover) {
+        if (type !== "pointerout" && type !== "mouseout") return;
+        const to = e.relatedTarget, Ev = type === "pointerout" ? PointerEvent : MouseEvent;
+        for (let a = owner; a && a !== d && !(to && a.contains(to)); a = a.parentElement)
+          a.dispatchEvent(new Ev(type === "pointerout" ? "pointerleave" : "mouseleave",
+            {clientX: e.clientX, clientY: e.clientY, relatedTarget: to, pointerId: e.pointerId, pointerType: "mouse", isPrimary: true}));
+        return;
+      }
+      if (e.relatedTarget === cover && e.target.contains && e.target.contains(owner)) e.stopImmediatePropagation();
+    }, true);
+  }
+})();
+/* } thumb drag */
+/*MODE*/
+const api = () => window.pywebview.api;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+const strip = document.getElementById("strip");
+const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3H8v2h1v6l-3 3v2h5v6l1 1 1-1v-6h5v-2l-3-3V5h1z"/></svg>';
+const badge = s => (s.pin ? PIN : "") + s.num;  // the badge's inside: a pin glyph for the pinned sequence
+const label = s => (s.pin ? "pinned " : "") + s.num + ", " + s.name;
+const shots = document.getElementById("shots");
+
+// the strip's Copy and the preview's Copy as Text (how "copy": path and OCR text), the preview's Copy as Image
+// (how "copy_image": the picture itself): one feedback, then the button's own label back
+function copy(btn, at, how = "copy") {
+  const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
+  btn.textContent = how === "copy" ? "Reading…" : "Copying…";
+  btn.classList.remove("done", "fail");
+  api()[how](at).catch(() => false).then(ok => {
+    btn.textContent = ok ? "Copied" : "Not copied";
+    btn.classList.add(ok ? "done" : "fail");
+    setTimeout(() => { btn.textContent = label; btn.classList.remove("done", "fail"); }, 1600);
+  });
+}
+
+function pin(btn, at) {  // shown at once; agent-panel.pyw stores it and redraws the strip in its new place
+  const on = !btn.classList.contains("on");
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on);
+  api().pin(at);
+}
+
+// the time's line of a card; paste: {n, more, to, all, draft} once the screenshot went into a prompt (shot_pastes();
+// draft: read in the prompt box, not sent yet). A number that arrives while the card is on screen fades in, one
+// sent takes its full colour, one taken out of the box fades out; what the first draw holds is simply there.
+let numbers = null;  // at -> [the number last drawn, whether it was a draft], null when none
+function line(s) {
+  const p = s.paste, was = numbers && numbers[s.at];
+  if (!p) {
+    return `<span>${esc(s.when)}</span>` + (was && !still.matches  // the number that left, fading where it stood
+      ? `<span class="bye">·</span><b class="bye${was[1] ? " draft" : ""}">#${was[0]}</b>` : "");
+  }
+  const cls = [p.draft ? "draft" : "", numbers && (!was || was[0] !== p.n) ? "new" : "",
+               was && was[0] === p.n && was[1] && !p.draft ? "sent" : ""].filter(Boolean).join(" ");
+  return `<span>${esc(s.when)}</span><span>·</span><b${cls ? ` class="${cls}"` : ""}>#${p.n}</b>` +
+    (p.more ? `<span>+${p.more}</span>` : "") + (p.to ? `<span>·</span><span class="to">${esc(p.to)}</span>` : "");
+}
+
+// ----- a new screenshot: its arrival and its mark (the CSS above says what each looks like) -----
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const ARRIVE = 1720;  // ms: the opening (220) and three pulses (3 x 500)
+const landed = {};    // at -> performance.now() when its arrival began in this page: a redraw goes on from there
+const seenAt = new Set();  // pointed at or pressed here: unmarked at once, whatever agent-panel.pyw still sends
+let marks = {};       // at -> the rank drawn (0 the newest), absent when not new
+let drawn = null;     // what the cards say apart from their marks: the same again only patches the marks
+const cardOf = at => shots.querySelector(`.shot:not(.ghost)[data-at="${at}"]`);
+
+// brings one card to the rank r (null: not new); was: the rank it had, so a mark that ends fades out
+function mark(el, s, r) {
+  const at = el.dataset.at, was = marks[at];
+  el.classList.toggle("fresh", r != null);
+  el.classList.toggle("top", r === 0);
+  el.querySelector(".pic").setAttribute("aria-label", (r != null ? "New screenshot. " : "") + el.dataset.label);
+  let tag = el.querySelector(".new-tag");
+  if (r != null) {
+    if (!tag || tag.classList.contains("bye")) {
+      if (tag) tag.remove();
+      el.querySelector(".pin").insertAdjacentHTML("afterend", '<span class="new-tag" aria-hidden="true">New</span>');
+    }
+    if (!(at in landed)) landed[at] = performance.now();  // its first showing: the strip may have been hidden when it came
+    const t = performance.now() - landed[at];
+    if (t < ARRIVE && !still.matches && !el.classList.contains("landing")) {
+      el.style.setProperty("--d", -Math.round(t) + "ms");  // a redraw mid-arrival goes on where it was
+      el.classList.add("landing");
+      setTimeout(() => el.classList.remove("landing"), ARRIVE - t + 50);  // over: the quiet mark alone
+    }
+  } else if (tag && !tag.classList.contains("bye")) {
+    if (still.matches) tag.remove();
+    else { tag.classList.add("bye"); setTimeout(() => tag.remove(), 160); }
+  }
+  if (r == null) el.classList.remove("landing");
+  if (r != null) marks[at] = r; else delete marks[at];
+  return was;
+}
+
+function see(el) {  // pointed at or pressed: its mark goes, here at once, in agent-panel.pyw for good
+  const at = el.dataset.at;
+  if (seenAt.has(at) || !el.classList.contains("fresh")) return;
+  seenAt.add(at);
+  const tag = el.querySelector(".new-tag");
+  if (tag) tag.remove();  // at once: a press on Copy turns it into "Reading…", which needs the room
+  mark(el, null, null);
+  keepInSight();
+  api().seen(Number(at));
+}
+
+// the newest new card in sight: scrolled to, unless the pointer is on the strip or it is dragged or sized, when
+// nothing may move under the pointer and the sign at that edge says a new one is there
+let inside = false;
+const busy = () => inside || pressed || strip.matches(":hover") || document.body.classList.contains("sizing") ||
+  document.body.classList.contains("moving");
+const newer = document.getElementById("newer");
+function hidden(el) {  // -1 above the visible rows, 1 below, 0 in sight; its layout box (the opening scales it)
+  const r = el.getBoundingClientRect(), s = strip.getBoundingClientRect();
+  const top = (r.top + r.bottom) / 2 - el.offsetHeight / 2, bottom = top + el.offsetHeight;
+  return top < s.top - 1 ? -1 : bottom > s.top + strip.clientHeight + 1 ? 1 : 0;
+}
+function bring(el) {
+  const r = el.getBoundingClientRect(), s = strip.getBoundingClientRect(), side = hidden(el);
+  if (!side) return;
+  const top = (r.top + r.bottom) / 2 - el.offsetHeight / 2 - s.top;
+  const to = strip.scrollTop + (side < 0 ? top - 4 : top + el.offsetHeight + 4 - strip.clientHeight);
+  const far = Math.abs(to - strip.scrollTop) > 1.5 * strip.clientHeight;  // far: there at once
+  strip.scrollTo({top: to, behavior: still.matches || far ? "auto" : "smooth"});
+}
+function keepInSight() {
+  const el = shots.querySelector(".shot.fresh.top:not(.ghost)") || shots.querySelector(".shot.fresh:not(.ghost)");
+  const side = el && !document.body.classList.contains("view") ? hidden(el) : 0;
+  if (side && !busy()) { bring(el); newer.className = ""; return; }
+  const was = newer.className;
+  newer.className = side < 0 ? "up" : side > 0 ? "down" : "";
+  if (newer.className && newer.className !== was) {
+    const where = side < 0 ? "above" : "below";
+    newer.dataset.full = `A new screenshot is ${where}. Click to scroll to it.`;
+    newer.setAttribute("aria-label", `Show the new screenshot ${where}`);
+  }
+}
+newer.addEventListener("click", () => {
+  const el = shots.querySelector(".shot.fresh.top:not(.ghost)") || shots.querySelector(".shot.fresh:not(.ghost)");
+  if (el) bring(el);
+  newer.className = "";
+  tipHide();
+});
+addEventListener("pointerover", () => { inside = true; });
+document.documentElement.addEventListener("mouseleave", () => { inside = false; setTimeout(keepInSight, 0); });
+let scrollJob = null;
+strip.addEventListener("scroll", () => { clearTimeout(scrollJob); scrollJob = setTimeout(keepInSight, 80); });
+addEventListener("resize", () => keepInSight());
+
+// the cards moved along by a change glide from where they stood (a card pushed out fades there): only when the
+// window kept its size and place (glide), else they already stand where they stood on screen
+function glideFrom(old) {
+  if (!old) return;
+  const base = shots.getBoundingClientRect();
+  for (const [at, o] of Object.entries(old)) {
+    const el = cardOf(at);
+    if (el) {
+      const r = el.getBoundingClientRect(), dx = o.r.left - r.left, dy = o.r.top - r.top;
+      if (!dx && !dy) continue;
+      const a = el.animate([{transform: `translate(${dx}px, ${dy}px)`}, {transform: "none"}],
+        {duration: 220, easing: "cubic-bezier(.23, 1, .32, 1)"});
+      setTimeout(() => { try { a.finish(); } catch (_) {} }, 400);  // never left half way (no frames: headless)
+    } else {
+      const g = o.el;
+      g.classList.add("ghost");
+      g.classList.remove("landing");
+      Object.assign(g.style, {left: o.r.left - base.left + "px", top: o.r.top - base.top + "px", width: o.r.width + "px"});
+      shots.prepend(g);
+      g.animate([{opacity: 1}, {opacity: 0}], {duration: 120, easing: "ease-out", fill: "forwards"});
+      setTimeout(() => g.remove(), 200);
+    }
+  }
+}
+
+// items: [{at, name, pin, num, title, when, paste, new}] (no picture: the preview alone shows one), the pinned ones first by pin order, then the recent ones newest first; num
+// counts within each group from 1; new: the rank of its mark (0 the newest), null when it is not new;
+// agent-panel.pyw sizes the window; h: a card's height (SHOT_H); glide: the window kept its size and place
+window.shotStrip = {
+  update(items, cols, h, glide) {
+    const say = JSON.stringify([items.map(s => Object.assign({}, s, {new: null})), cols, h]);
+    const rank = s => (seenAt.has(String(s.at)) ? null : s.new == null ? null : s.new);
+    if (say === drawn) {  // only the marks changed: patched in place, so a tooltip, a press or Copy's words stay
+      for (const s of items) { const el = cardOf(s.at); if (el) mark(el, s, rank(s)); }
+      keepInSight();
+      return;
+    }
+    drawn = say;
+    let old = null;
+    if (glide && !still.matches) {
+      old = {};
+      for (const el of shots.querySelectorAll(".shot:not(.ghost)")) old[el.dataset.at] = {el, r: el.getBoundingClientRect()};
+    }
+    const before = marks;
+    shots.style.setProperty("--cols", Math.max(1, cols || 0));
+    shots.style.setProperty("--h", (h || 64) + "px");
+    shots.innerHTML = items.map(s => `<div class="shot" data-at="${s.at}" data-label="${esc("Enlarge " + label(s) + (s.paste ? ". " + s.paste.all : ""))}" data-full="${esc(s.name + (s.paste ? "\n" + s.paste.all : ""))}">
+      <button type="button" class="pic" data-at="${s.at}" aria-label="Enlarge ${esc(label(s) + (s.paste ? ". " + s.paste.all : ""))}"><span class="t">${esc(s.title)}</span><span class="w">${line(s)}</span></button>
+      <div class="bar"><span class="num" aria-hidden="true">${badge(s)}</span>
+      <button type="button" class="pin${s.pin ? " on" : ""}" data-at="${s.at}" aria-pressed="${s.pin}" aria-label="Pin ${esc(s.name)}: keep it in the strip">Pin</button>
+      <button type="button" class="copy" data-at="${s.at}" aria-label="Copy the path and text of ${esc(s.name)}">Copy</button></div>
+    </div>`).join("");
+    numbers = Object.fromEntries(items.map(s => [s.at, s.paste ? [s.paste.n, !!s.paste.draft] : null]));
+    setTimeout(() => shots.querySelectorAll(".w .bye").forEach(el => el.remove()), 160);  // faded: gone
+    marks = {};
+    for (const s of items) {
+      const el = cardOf(s.at), r = rank(s), was = before[String(s.at)];
+      if (was != null && r == null) {  // its mark ends with this redraw: drawn as it was, then faded out
+        mark(el, s, was);
+        el.offsetWidth;  // the marked look is computed first, so the change is a transition
+      }
+      mark(el, s, r);
+    }
+    glideFrom(old);
+    tipHide();
+    keepInSight();
+  },
+  open(at) {  // the picture the preview shows is outlined; null: none
+    strip.querySelectorAll(".pic").forEach(b => b.classList.toggle("open", Number(b.dataset.at) === at));
+  },
+};
+
+// ----- tooltip: the full file name, as the panel's (mindmap tooltip.md: opens on movement after ~400 ms, leaves by
+// itself after ~3 s or on any press); Pin and Copy name themselves, so pointing at them opens none -----
+let tip = null, tipTarget = null, tipJob = null, tipEnd = null, tipDone = null, lx = -1, ly = -1;
+function tipShow(el) {
+  tipJob = null;
+  if (!document.body.contains(el)) return;
+  tip = document.createElement("div");
+  tip.className = "tip";
+  tip.textContent = el.dataset.full;
+  document.body.append(tip);
+  // the window ends at the strip's edge: centred on the card, over the title it spells out in full, its foot just
+  // above the time so that stays readable, kept inside
+  const r = el.getBoundingClientRect(), t = el.querySelector(".w");
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  const x = Math.max(4, Math.min((r.left + r.right) / 2 - w / 2, innerWidth - w - 4));
+  const y = t ? Math.max(4, Math.min(t.getBoundingClientRect().top - 2 - h, innerHeight - h - 4))
+    : Math.max(4, Math.min(r.bottom + 4, innerHeight - h - 4));
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+  tipEnd = setTimeout(() => { tipDone = tipTarget; tipHide(); }, 3000);
+}
+function tipHide() {
+  clearTimeout(tipJob); clearTimeout(tipEnd);
+  tipJob = tipEnd = tipTarget = null;
+  if (tip) { tip.remove(); tip = null; }
+}
+addEventListener("pointermove", e => {  // only a real mouse that really moved: not a card redrawn under a still pointer
+  if (e.pointerType !== "mouse" || (e.clientX === lx && e.clientY === ly) || pressed) return;
+  if (document.body.classList.contains("view")) return;  // the preview has its own (viewTip() below)
+  lx = e.clientX; ly = e.clientY;
+  const f = e.target.closest(".shot.fresh");  // a new card pointed at for 400 ms (when its tooltip opens) is seen
+  if (f !== seenOn) { clearTimeout(seenJob); seenOn = f; seenJob = f ? setTimeout(() => { seenOn = null; see(f); }, 400) : null; }
+  const p = e.target.closest(".pin, .copy") ? null : e.target.closest(".shot, #close, #newer");
+  if (p !== tipDone) tipDone = null;
+  if (p && p === tipTarget) return;
+  tipHide();
+  if (p && p !== tipDone) { tipTarget = p; tipJob = setTimeout(() => tipShow(p), 400); }
+});
+let seenJob = null, seenOn = null;
+document.documentElement.addEventListener("mouseleave", () => { tipHide(); clearTimeout(seenJob); seenOn = null; });
+addEventListener("blur", tipHide);
+
+// A press anywhere on the strip: agent-panel.pyw follows the pointer and moves the window once it has gone a few
+// pixels. On release it says whether that happened; only a press released in place counts as a click.
+let pressed = null;
+strip.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const f = e.target.closest(".shot.fresh");
+  if (f) see(f);  // a press on a new card (Pin, Copy, the card) is seeing it
+  tipDone = tipTarget || e.target.closest(".shot");  // a press dismisses it, and it does not come back on that card
+  tipHide();
+  try { strip.setPointerCapture(e.pointerId); } catch (_) {}  // the release still arrives if the pointer leaves
+  // release() waits for press()'s answer, so the two never cross on their way to agent-panel.pyw
+  pressed = {b: e.target.closest("button"), x: e.screenX, y: e.screenY, n: api().press()};
+});
+strip.addEventListener("pointermove", e => {
+  if (pressed && Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) >= 4) document.body.classList.add("moving");
+});
+strip.addEventListener("pointerup", e => {
+  if (!pressed || e.button !== 0) return;
+  const {b, n} = pressed;
+  pressed = null;
+  n.then(id => api().release(id)).then(moved => {
+    document.body.classList.remove("moving");
+    keepInSight();  // a new card that came while it was held out of sight
+    if (moved || !b) return;
+    if (b.id === "close") { api().close(); return; }  // the strip alone; the panel's button opens it again
+    const at = Number(b.dataset.at);
+    if (b.classList.contains("copy")) copy(b, at);
+    else if (b.classList.contains("pin")) pin(b, at);
+    else api().enlarge(at);
+  });
+});
+strip.addEventListener("lostpointercapture", () => { pressed = null; document.body.classList.remove("moving"); });
+
+// The grips (every edge and corner): a press hands the side to agent-panel.pyw, which follows the pointer and sizes
+// the strip alone until the button is let go (the Reply window is never sized or moved by it); the cursor stays the resize cursor meanwhile. The press is the grip's alone: no drag of the
+// strip, no tooltip. A double click forgets that size (the width its screenshots', the height its rows').
+for (const g of document.querySelectorAll(".grip")) {
+  g.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    tipHide();
+    document.body.style.setProperty("--sizing", getComputedStyle(g).cursor);
+    document.body.classList.add("sizing");
+    api().resize(g.dataset.edge);
+  });
+  const done = () => { document.body.classList.remove("sizing"); keepInSight(); };
+  g.addEventListener("pointerup", done);
+  g.addEventListener("lostpointercapture", done);
+  g.addEventListener("dblclick", e => { e.preventDefault(); api().unsize(g.dataset.edge); });
+}
+
+// ----- the preview -----
+// every picture of the strip is kept here at full size, decoded, so showing one is instant; items:
+// [{at, name, pin, num, src?}], src only when the picture is new or changed
+const big = document.getElementById("big");
+const marksEl = document.getElementById("marks");
+const shown = {};  // at -> {img, name}
+let current = null;
+window.shotView = {
+  update(items) {
+    const keep = new Set(items.map(i => String(i.at)));
+    for (const at of Object.keys(shown)) if (!keep.has(at)) { shown[at].img.remove(); delete shown[at]; }
+    for (const i of items) {
+      if (i.src) {
+        if (shown[i.at]) shown[i.at].img.remove();
+        const img = new Image();
+        img.alt = "";
+        img.src = i.src;
+        img.decode().catch(() => {});
+        img.addEventListener("load", () => { if (String(current) === String(i.at)) drawMarks(); });
+        big.insertBefore(img, marksEl);
+        shown[i.at] = {img};
+      }
+      if (shown[i.at]) Object.assign(shown[i.at], {name: i.name, pin: i.pin, num: i.num});
+    }
+    if (current !== null && shown[current]) head(shown[current]);  // a new screenshot or an unpin renumbers it
+  },
+  // extra: {notes, foot} from agent-panel.pyw. The same picture again (the window placed anew because the foot came
+  // or went, or shown again after a send that failed) keeps everything open as it is.
+  show(at, extra) {
+    extra = extra || {};
+    if (at !== current) {
+      leaveNotes();
+      current = at;
+      for (const [k, v] of Object.entries(shown)) v.img.classList.toggle("on", Number(k) === at);
+      head(shown[at]);
+      notes = (extra.notes || []).map(n => ({x: n.x, y: n.y, w: n.w, h: n.h, text: n.text, at: n.at}));
+      setAdding(false, true);
+      say("");
+      marksEl.textContent = "";
+      loadSessions();
+    }
+    document.body.classList.toggle("foot", !!extra.foot);
+    requestAnimationFrame(drawMarks);
+  },
+  hide() {
+    leaveNotes();
+    setAdding(false, true);
+    closeMenu();
+    current = null;
+    notes = [];
+    marksEl.textContent = "";
+    document.body.classList.remove("foot");
+    for (const v of Object.values(shown)) v.img.classList.remove("on");
+  },
+  // what was typed in the last 300 ms and not handed over yet: agent-panel.pyw takes it as the panel quits
+  pending() { return pendingAt != null ? [{at: pendingAt, notes: notesOut()}] : []; },
+};
+function head(v) {
+  document.getElementById("name").textContent = v ? v.name : "";
+  vcopy.setAttribute("aria-label", v ? "Copy the path and text of " + v.name : "Copy as Text");
+  vimg.setAttribute("aria-label", v ? "Copy the picture of " + v.name : "Copy as Image");
+  document.getElementById("badge").innerHTML = v ? badge(v) : "";
+}
+const del = document.getElementById("del"), vcopy = document.getElementById("copy"), vimg = document.getElementById("copyimg");
+
+// ----- numbered notes: a point or a box on the picture, each with its note (agent-panel-shots.py keeps them) -----
+const addBtn = document.getElementById("addnote"), fsay = document.getElementById("fsay");
+const toBtn = document.getElementById("to"), sendBtn = document.getElementById("send");
+const copyBtn = document.getElementById("copynotes"), menu = document.getElementById("menu");
+const TRASH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M6.5 4V2.5h3V4M4.5 4l.6 9.5h5.8l.6-9.5M7 6.5v5M9 6.5v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let notes = [];        // the shown picture's notes {x, y, w, h, text, at} in its own pixels; their order is their numbers
+let adding = false;    // Add Note is on: a click on the picture puts a point, a drag a box
+let edit = null;       // the note whose field is open: {i, nf, ta}
+let pendingAt = null, saveJob = null;  // typed and not yet handed over (300 ms after typing stops)
+const MOVE = 4;        // px the pointer goes before a press becomes a box
+const count = () => notes.filter(n => n.text.trim()).length;
+const notesOut = () => notes.filter(n => n.text.trim()).map(n => ({x: n.x, y: n.y, w: n.w, h: n.h, text: n.text, at: n.at}));
+
+function saveSoon() {
+  pendingAt = current;
+  clearTimeout(saveJob);
+  saveJob = setTimeout(saveNow, 300);
+}
+function saveNow() {
+  clearTimeout(saveJob);
+  if (pendingAt == null) return;
+  const at = pendingAt;
+  pendingAt = null;
+  api().save_notes(at, notesOut()).then(r => { if (r && at === current) document.body.classList.toggle("foot", !!r.foot); })
+    .catch(() => {});
+}
+function leaveNotes() {  // another picture, the preview closed: the open field keeps what it holds, all handed over
+  if (edit) keepField(false, true);
+  saveNow();
+}
+
+// where the picture stands inside #big (object-fit: contain), in #big's pixels, and its scale
+function picRect() {
+  const v = shown[current];
+  if (!v) return null;
+  const img = v.img, nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!nw || !nh || !img.classList.contains("on")) return null;
+  const b = big.getBoundingClientRect(), r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const s = Math.min(r.width / nw, r.height / nh), w = nw * s, h = nh * s;
+  return {left: r.left - b.left + (r.width - w) / 2, top: r.top - b.top + (r.height - h) / 2, w, h, s, nw, nh};
+}
+function toPic(e, pr) {
+  const b = big.getBoundingClientRect();
+  const x = (e.clientX - b.left - pr.left) / pr.s, y = (e.clientY - b.top - pr.top) / pr.s;
+  return {x: Math.round(Math.min(Math.max(x, 0), pr.nw - 1)), y: Math.round(Math.min(Math.max(y, 0), pr.nh - 1))};
+}
+function onPic(e, pr) {
+  const b = big.getBoundingClientRect(), x = e.clientX - b.left - pr.left, y = e.clientY - b.top - pr.top;
+  return x >= -1 && y >= -1 && x <= pr.w + 1 && y <= pr.h + 1;
+}
+// a number's place on screen: a point's on the point, a box's on its top left corner, moved in so it stays whole
+function markAt(n, pr) {
+  const hold = (v, lo, size, half) => size <= 2 * half ? lo + size / 2 : Math.min(Math.max(v, lo + half), lo + size - half);
+  return {x: hold(pr.left + n.x * pr.s, pr.left, pr.w, 13), y: hold(pr.top + n.y * pr.s, pr.top, pr.h, 13)};
+}
+
+function drawMarks() {
+  for (const el of marksEl.querySelectorAll(".mk:not(.gone), .bx:not(.gone, .drawing)")) el.remove();
+  const pr = picRect();
+  if (!pr) return;
+  const frag = document.createDocumentFragment();
+  notes.forEach((n, i) => {
+    if (n.w && n.h) {
+      const bx = document.createElement("div");
+      bx.className = "bx";
+      Object.assign(bx.style, {left: pr.left + n.x * pr.s - 2 + "px", top: pr.top + n.y * pr.s - 2 + "px",
+        width: Math.max(n.w * pr.s, 2) + 4 + "px", height: Math.max(n.h * pr.s, 2) + 4 + "px"});
+      bx.dataset.i = i;
+      frag.append(bx);
+    }
+  });
+  notes.forEach((n, i) => {
+    const m = markAt(n, pr), mk = document.createElement("button");
+    mk.type = "button";
+    mk.className = "mk" + (i >= 9 ? " wide" : "") + (edit && edit.i === i ? " open" : "") + (n.fresh ? " pop" : "");
+    delete n.fresh;
+    mk.textContent = i + 1;
+    mk.dataset.i = i;
+    mk.tabIndex = -1;
+    mk.dataset.tip = n.text.trim() ? n.text : "Note " + (i + 1);
+    mk.setAttribute("aria-label", "Note " + (i + 1) + (n.text.trim() ? ": " + n.text : ""));
+    Object.assign(mk.style, {left: m.x + "px", top: m.y + "px"});
+    frag.append(mk);
+  });
+  marksEl.prepend(frag);
+  if (edit) placeField();
+  sayState();
+}
+
+// the field beside a number: right of it, left when there is no room, kept inside the window
+function placeField() {
+  const pr = picRect();
+  if (!edit || !pr) return;
+  const n = notes[edit.i], m = markAt(n, pr), nf = edit.nf, b = big.getBoundingClientRect();
+  const fw = Math.min(240, innerWidth - 16);
+  nf.style.width = fw + "px";
+  const h = nf.offsetHeight;
+  const minX = 8 - b.left, maxX = innerWidth - 8 - fw - b.left, minY = 4 - b.top, maxY = innerHeight - 4 - h - b.top;
+  let x = m.x + 20;
+  if (x > maxX) x = m.x - 20 - fw;
+  nf.style.left = Math.min(Math.max(x, minX), Math.max(minX, maxX)) + "px";
+  nf.style.top = Math.min(Math.max(m.y - 14, minY), Math.max(minY, maxY)) + "px";
+}
+function grow(ta) {  // a box for words grows as it is typed (design-forms.md); past half the window it scrolls
+  ta.style.height = "auto";
+  const max = innerHeight / 2;
+  ta.style.height = Math.min(ta.scrollHeight + 2, max) + "px";
+  ta.style.overflowY = ta.scrollHeight + 2 > max ? "auto" : "hidden";
+}
+function openField(i, isNew) {
+  if (edit) keepField(false, true);
+  const n = notes[i], nf = document.createElement("div");
+  nf.className = "nf";
+  nf.innerHTML = `<div class="nh"><span>Note ${i + 1}</span>${isNew ? "" : `<button type="button" class="trash" aria-label="Delete note ${i + 1}" data-tip="Delete note ${i + 1}">${TRASH}</button>`}</div>` +
+    `<textarea rows="1" spellcheck="false" aria-label="Note ${i + 1}" placeholder="What should change here?"></textarea>` +
+    `<div class="hint">Enter to keep · Shift+Enter for a new line · Esc to leave</div>`;
+  const ta = nf.querySelector("textarea");
+  ta.value = n.text;
+  marksEl.append(nf);
+  edit = {i, nf, ta};
+  grow(ta);
+  drawMarks();
+  ta.addEventListener("input", () => {
+    notes[edit.i].text = ta.value;
+    ta.classList.remove("bad");
+    const hint = nf.querySelector(".hint");
+    hint.classList.remove("bad");
+    hint.textContent = "Enter to keep · Shift+Enter for a new line · Esc to leave";
+    grow(ta);
+    placeField();
+    saveSoon();
+    sayState();
+  });
+  ta.addEventListener("keydown", e => {
+    if (e.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); keepField(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); keepField(false); }
+    else if (e.key === "Enter") requestAnimationFrame(() => { grow(ta); placeField(); });
+  });
+  nf.addEventListener("click", e => {
+    const t = e.target;
+    if (t.closest(".trash")) askDelete();
+    else if (t.closest(".yes")) removeNote(edit.i);
+    else if (t.closest(".keep")) { nf.querySelector(".ask").remove(); ta.focus({preventScroll: true}); }
+  });
+  focusField();
+}
+function focusField() {  // the preview takes the keyboard only while a field is open (agent-panel.pyw view_keys())
+  if (!edit) return;
+  edit.ta.focus({preventScroll: true});
+  const end = edit.ta.value.length;
+  edit.ta.setSelectionRange(end, end);
+  if (!document.hasFocus()) api().keys().then(() => { if (edit) edit.ta.focus({preventScroll: true}); }).catch(() => {});
+}
+addEventListener("focus", () => { if (edit) edit.ta.focus({preventScroll: true}); });
+// Enter keeps the note, Esc leaves: an empty field goes (its number with it), one with words keeps them, never lost
+function keepField(enter, quiet) {
+  if (!edit) return;
+  const {i, nf, ta} = edit;
+  const text = ta.value.replace(/\s+$/, "");
+  if (!text.trim() && enter) {
+    ta.classList.add("bad");
+    const hint = nf.querySelector(".hint");
+    hint.classList.add("bad");
+    hint.textContent = "Write a note first, or press Esc.";
+    return;
+  }
+  edit = null;
+  if (still.matches || quiet) nf.remove();
+  else { nf.classList.add("bye"); setTimeout(() => nf.remove(), 110); }
+  if (!text.trim()) { removeNote(i, true); return; }
+  notes[i].text = text;
+  saveSoon();
+  if (quiet) saveNow();
+  drawMarks();
+}
+function nudge() {  // a press elsewhere while the field holds words: the field stays and says so
+  if (!edit) return;
+  const nf = edit.nf, hint = nf.querySelector(".hint");
+  hint.textContent = "Press Enter to keep this note first, or Esc.";
+  if (!still.matches) nf.animate([{transform: "translateX(0)"}, {transform: "translateX(-4px)"}, {transform: "translateX(4px)"},
+    {transform: "translateX(0)"}], {duration: 240, easing: "ease-out"});
+  else nf.animate([{background: "var(--hit)"}, {background: "var(--panel)"}], {duration: 400});
+  focusField();
+}
+function askDelete() {
+  if (!edit || edit.nf.querySelector(".ask")) return;
+  const i = edit.i;
+  edit.nf.insertAdjacentHTML("beforeend", `<div class="ask"><span>Delete note ${i + 1}?</span><button type="button" class="keep">Keep</button><button type="button" class="yes">Yes, Delete</button></div>`);
+  edit.nf.querySelector(".keep").focus({preventScroll: true});
+  placeField();
+}
+// a note goes (the person's own delete, or its field left empty): its number fades, the later ones move up one
+function removeNote(i, already) {
+  if (edit && edit.i === i && !already) {
+    const nf = edit.nf;
+    edit = null;
+    if (still.matches) nf.remove(); else { nf.classList.add("bye"); setTimeout(() => nf.remove(), 110); }
+  }
+  const gone = [...marksEl.querySelectorAll(`.mk[data-i="${i}"], .bx[data-i="${i}"]`)];
+  notes.splice(i, 1);
+  if (edit && edit.i > i) edit.i--;
+  for (const el of gone) {
+    el.classList.add("gone");
+    el.removeAttribute("data-i");
+    setTimeout(() => el.remove(), still.matches ? 0 : 130);
+  }
+  saveSoon();
+  drawMarks();
+  if (edit) edit.nf.querySelector(".nh span").textContent = "Note " + (edit.i + 1);
+}
+
+// Add Note: on, the picture takes clicks and drags; off, a click on it closes the preview as before
+function setAdding(on, quiet) {
+  if (!on && edit) keepField(false, true);
+  adding = on;
+  addBtn.classList.toggle("on", on);
+  addBtn.setAttribute("aria-pressed", on);
+  big.classList.toggle("adding", on);
+  if (!quiet) {
+    if (on) document.body.classList.add("foot");
+    api().annotate(on, current).then(r => { if (r && current !== null) document.body.classList.toggle("foot", !!r.foot); })
+      .catch(() => {});
+  }
+  sayState();
+}
+let drag = null;
+big.addEventListener("pointerdown", e => {
+  if (e.button !== 0 || !adding || e.target.closest(".nf, .mk")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const pr = picRect();
+  if (!pr || !onPic(e, pr)) return;
+  if (edit && edit.ta.value.trim()) { nudge(); return; }
+  if (edit) keepField(false, true);
+  drag = {p: toPic(e, pr), x: e.clientX, y: e.clientY, box: null};
+  try { big.setPointerCapture(e.pointerId); } catch (_) {}
+});
+big.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const pr = picRect();
+  if (!pr || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < MOVE && !drag.box) return;
+  const q = toPic(e, pr), x = Math.min(drag.p.x, q.x), y = Math.min(drag.p.y, q.y);
+  if (!drag.box) { drag.box = document.createElement("div"); drag.box.className = "bx drawing"; marksEl.append(drag.box); }
+  Object.assign(drag.box.style, {left: pr.left + x * pr.s - 2 + "px", top: pr.top + y * pr.s - 2 + "px",
+    width: Math.abs(q.x - drag.p.x) * pr.s + 4 + "px", height: Math.abs(q.y - drag.p.y) * pr.s + 4 + "px"});
+});
+function endDrag(e, cancel) {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.box) d.box.remove();
+  const pr = picRect();
+  if (cancel || !pr) return;
+  const q = toPic(e, pr);
+  let n = {x: d.p.x, y: d.p.y, w: 0, h: 0, text: "", at: Date.now() / 1000, fresh: true};
+  if (d.box && Math.abs(q.x - d.p.x) >= 2 && Math.abs(q.y - d.p.y) >= 2)
+    n = Object.assign(n, {x: Math.min(d.p.x, q.x), y: Math.min(d.p.y, q.y), w: Math.abs(q.x - d.p.x), h: Math.abs(q.y - d.p.y)});
+  if (notes.length >= 50) { say("A picture holds at most 50 notes.", "bad"); return; }
+  notes.push(n);
+  openField(notes.length - 1, true);
+}
+big.addEventListener("pointerup", e => endDrag(e));
+big.addEventListener("pointercancel", e => endDrag(e, true));
+big.addEventListener("lostpointercapture", e => { if (drag) endDrag(e); });
+marksEl.addEventListener("pointerdown", e => {  // a number: its note opens to change or delete it
+  const mk = e.target.closest(".mk");
+  if (!mk || e.button !== 0 || mk.classList.contains("gone")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  tipHide();
+  const i = Number(mk.dataset.i);
+  if (edit && edit.i === i) { focusField(); return; }
+  if (edit && edit.ta.value.trim()) keepField(false, true);
+  if (!adding) setAdding(true);
+  openField(i, false);
+});
+addEventListener("resize", () => { if (document.body.classList.contains("view")) { drawMarks(); placeMenu(); } });
+
+// the foot's line: how many notes, what a press did (a refusal stays until the next press, a success 5 s)
+let sayJob = null, said = false;
+function say(t, how) {
+  clearTimeout(sayJob);
+  said = !!t;
+  fsay.textContent = t || "";
+  fsay.className = how || "";
+  if (t && how === "good") sayJob = setTimeout(() => { said = false; sayState(); }, 5000);
+  if (!t) sayState();
+}
+function sayState() {
+  const n = count(), off = !n || sending;
+  sendBtn.classList.toggle("off", off || !target);
+  sendBtn.setAttribute("aria-disabled", off || !target);
+  copyBtn.classList.toggle("off", off);
+  copyBtn.setAttribute("aria-disabled", off);
+  sendBtn.dataset.tip = sending ? "Pasting into the session now. Press again once it is done." : !n ? "Add a note first."
+    : target ? `Pastes the picture with its numbers and the ${n} numbered note${n === 1 ? "" : "s"} into the prompt of ${nameOf(target)}; you press Enter there.`
+    : "Choose the session to send to.";
+  if (said) return;
+  fsay.className = "";
+  fsay.textContent = n ? `${n} note${n === 1 ? "" : "s"}` + (adding ? " · click or drag on the picture for another" : "")
+    : adding ? "Click a spot, or drag a box, on the picture." : "";
+}
+
+// the session the notes go to: the one shown in the Reply window, until another is chosen here
+let sessions = [], target = null, chosen = false;
+const nameOf = sid => (sessions.find(s => s.sid === sid) || {}).name || "the session";
+function loadSessions() {
+  return api().sessions().then(v => {
+    sessions = (v && v.list) || [];
+    if (!chosen || !sessions.some(s => s.sid === target)) {
+      chosen = false;
+      target = (sessions.find(s => s.sid === (v && v.shown)) || {}).sid || null;
+    }
+    drawTo();
+  }).catch(() => {});
+}
+function drawTo() {
+  const nm = toBtn.querySelector(".nm");
+  nm.textContent = target ? nameOf(target) : sessions.length ? "Choose a Session" : "No Session Open";
+  toBtn.classList.toggle("off", !sessions.length);
+  toBtn.setAttribute("aria-disabled", !sessions.length);
+  toBtn.dataset.tip = !sessions.length ? "No Claude Code session is open to send to." :
+    target ? `Sends to ${nameOf(target)}. Click to choose another session.` : "Click to choose the session to send to.";
+  toBtn.setAttribute("aria-label", target ? "Send to " + nameOf(target) + ": choose another session" : "Choose the session to send to");
+  sayState();
+}
+let menuOpen = false;
+function openMenu() {
+  loadSessions().then(() => {
+    if (!sessions.length) { say("No Claude Code session is open to send to.", "bad"); return; }
+    menu.innerHTML = '<div class="mh">Send to which session?</div>' + sessions.map(s =>
+      `<button type="button" class="mi" role="menuitemradio" aria-checked="${s.sid === target}" data-sid="${esc(s.sid)}"><span class="ck">${s.sid === target ? "✓" : ""}</span><span>${esc(s.name)}</span></button>`).join("");
+    menuOpen = true;
+    menu.classList.add("on");
+    toBtn.setAttribute("aria-expanded", "true");
+    placeMenu();
+  });
+}
+function placeMenu() {
+  if (!menuOpen) return;
+  const r = toBtn.getBoundingClientRect(), v = document.getElementById("view").getBoundingClientRect();
+  menu.style.bottom = v.bottom - r.top + 4 + "px";
+  menu.style.left = Math.max(8, Math.min(r.left - v.left, v.width - menu.offsetWidth - 8)) + "px";
+}
+function closeMenu() {
+  if (!menuOpen) return;
+  menuOpen = false;
+  menu.classList.remove("on");
+  toBtn.setAttribute("aria-expanded", "false");
+}
+menu.addEventListener("click", e => {
+  const mi = e.target.closest(".mi");
+  if (!mi) return;
+  target = mi.dataset.sid;
+  chosen = true;
+  closeMenu();
+  drawTo();
+});
+
+// Send to Session: the marked copy and the numbered notes in one paste into the chosen session's prompt (never
+// Enter); agent-panel.pyw closes the preview so the terminal is in sight, and shows it again with the reason if it
+// failed. Copy with Notes: the same on the clipboard.
+let sending = false;
+function ready(what) {
+  if (edit) keepField(false, true);
+  if (sending) { say("Still pasting into " + nameOf(target) + ". Press again once it is done.", "bad"); return false; }
+  if (!count()) { say("Add a note first: press Add Note, then click the picture.", "bad"); return false; }
+  if (what === "send" && !target) {
+    if (sessions.length) { say("Choose the session to send to.", "bad"); openMenu(); }
+    else say("No Claude Code session is open to send to. Use Copy with Notes.", "bad");
+    return false;
+  }
+  return true;
+}
+function send() {
+  if (!ready("send")) return;
+  const at = current, out = notesOut(), lb = sendBtn.querySelector(".lb");
+  pendingAt = null;
+  clearTimeout(saveJob);
+  sending = true;
+  sendBtn.style.minWidth = sendBtn.offsetWidth + "px";
+  lb.textContent = "Pasting…";
+  sendBtn.insertAdjacentHTML("afterbegin", '<span class="spin" aria-hidden="true"></span>');
+  say("Pasting into " + nameOf(target) + "…");
+  sayState();  // the buttons say it is running
+  api().send(at, target, out).catch(() => ({err: true, t: "The paste failed. Use Copy with Notes."})).then(r => {
+    sending = false;
+    sayState();
+    lb.textContent = "Send to Session";
+    const sp = sendBtn.querySelector(".spin");
+    if (sp) sp.remove();
+    if (r && r.err) say(r.t, "bad");
+    else say((r && r.t) || "", "good");
+  });
+}
+function copyNotes() {
+  if (!ready("copy")) return;
+  const label = copyBtn.dataset.label || (copyBtn.dataset.label = copyBtn.textContent);
+  pendingAt = null;
+  clearTimeout(saveJob);
+  copyBtn.textContent = "Copying…";
+  copyBtn.classList.remove("done");
+  api().copy_notes(current, notesOut()).catch(() => false).then(ok => {
+    copyBtn.textContent = ok ? "Copied" : "Not copied";
+    copyBtn.classList.toggle("done", !!ok);
+    const n = count();
+    say(ok ? `Copied the picture with its numbers and the ${n} note${n === 1 ? "" : "s"}.` : "Not copied: the clipboard was busy. Try again.", ok ? "good" : "bad");
+    setTimeout(() => { copyBtn.textContent = label; copyBtn.classList.remove("done"); }, 1600);
+  });
+}
+
+document.getElementById("view").addEventListener("click", e => {
+  const t = e.target;
+  if (t.closest("#open")) api().open(current);
+  else if (t.closest("#copy")) copy(vcopy, current);  // as the strip's Copy; the preview stays
+  else if (t.closest("#copyimg")) copy(vimg, current, "copy_image");
+  else if (t.closest("#del")) {
+    // agent-panel.pyw closes the preview once the file is in the Recycle Bin; a refusal shows here for a moment
+    api().delete(current).then(ok => {
+      if (ok) return;
+      del.textContent = "Failed";
+      del.classList.add("fail");
+      setTimeout(() => { del.textContent = "Delete"; del.classList.remove("fail"); }, 1600);
+    });
+  }
+  else if (t.closest("#addnote")) { closeMenu(); setAdding(!adding); }
+  else if (t.closest("#to")) { if (menuOpen) closeMenu(); else openMenu(); }
+  else if (t.closest("#send")) { closeMenu(); send(); }
+  else if (t.closest("#copynotes")) { closeMenu(); copyNotes(); }
+  else if (t.closest("#menu, .nf, .mk, #foot")) return;
+  else if (menuOpen) closeMenu();
+  else if (adding && t.closest("#big")) return;  // the picture is the canvas while Add Note is on
+  else api().close();
+});
+// Esc (the preview has the keyboard only while Add Note is on): the list, then the question, then the field, then
+// Add Note, then the preview itself
+document.addEventListener("keydown", e => {
+  if (!document.body.classList.contains("view") || e.key !== "Escape") return;
+  e.preventDefault();
+  const ask = edit && edit.nf.querySelector(".ask");
+  if (menuOpen) closeMenu();
+  else if (ask) { ask.remove(); edit.ta.focus({preventScroll: true}); }
+  else if (edit) keepField(false);
+  else if (adding) setAdding(false);
+  else api().close();
+});
+// the preview's tooltips: the shared look, late, gone by themselves, below the head's buttons, above the rest
+document.getElementById("view").addEventListener("pointermove", e => {
+  if (e.pointerType !== "mouse" || (e.clientX === lx && e.clientY === ly) || drag) return;
+  lx = e.clientX; ly = e.clientY;
+  const p = e.target.closest("[data-tip]");
+  if (p !== tipDone) tipDone = null;
+  if (p && p === tipTarget) return;
+  tipHide();
+  if (p && p !== tipDone) { tipTarget = p; tipJob = setTimeout(() => viewTip(p), 400); }
+});
+document.getElementById("view").addEventListener("pointerdown", () => { tipDone = tipTarget; tipHide(); }, true);
+function viewTip(el) {
+  tipJob = null;
+  if (!document.body.contains(el)) return;
+  tip = document.createElement("div");
+  tip.className = "tip";
+  tip.textContent = el.dataset.tip;
+  document.body.append(tip);
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  const x = Math.max(4, Math.min((r.left + r.right) / 2 - w / 2, innerWidth - w - 4));
+  const below = el.closest("#head") ? r.bottom + 6 : r.top - 6 - h;
+  tip.style.left = x + "px";
+  tip.style.top = Math.max(4, Math.min(below < 4 ? r.bottom + 6 : below, innerHeight - h - 4)) + "px";
+  tipEnd = setTimeout(() => { tipDone = tipTarget; tipHide(); }, 3000);
+}
+
+if (window.MODE === "view") document.body.classList.add("view");
+addEventListener("pywebviewready", () => api().ready());
+</script>
+</body>
+</html>

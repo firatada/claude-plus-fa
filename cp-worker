@@ -1,0 +1,4 @@
+#!/bin/sh
+# Work on API credit, for Git Bash: runs a Claude Code worker on the API credit in this folder (cp-worker.py).
+# Part of claude-plus; cp-worker.cmd is the same for cmd and PowerShell.
+exec python "$HOME/.claude/hooks/cp-worker.py" "$@"
